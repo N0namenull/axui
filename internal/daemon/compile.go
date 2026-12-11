@@ -38,7 +38,7 @@ func (d *Daemon) compileWithTopologyLocked(cfg *model.Config, topology netfilter
 		NativeRuleSetDir:  d.nativeSRSDir,
 		NDMSMembers:       routing.members,
 		ProtectedPrefixes: topology.ProtectedPrefixes, IngressInterfaces: topology.Ingress.Interfaces,
-		AcceptedScope: acceptedScope, ScopeGuard: guard,
+		AcceptedScope: acceptedScope, ScopeGuard: guard, Micro: model.Micro,
 	})
 }
 

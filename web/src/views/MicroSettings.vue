@@ -6,7 +6,7 @@ import { store, selectableTargets } from '../store'
 
 const { t } = useI18n()
 const cfg = computed(() => store.state.config!)
-const targetOptions = computed(() => selectableTargets())
+const targetOptions = computed(() => selectableTargets(null, false))
 
 const dnsRouteOptions = computed(() => [
   { label: t('features.dnsDirect'), value: 'direct' },
@@ -16,6 +16,16 @@ const interceptOptions = [
   { label: t('settings.modeRedirect'), value: 'redirect' },
   { label: t('settings.modeTproxy'), value: 'tproxy' },
 ]
+
+function commitUpstreams(value: string) {
+  cfg.value.dns.upstreams = value.split(/\r\n?|\n/).map((s) => s.trim()).filter(Boolean)
+}
+
+function setDnsRoute(route: '' | 'direct' | 'connection') {
+  cfg.value.dns.route = route
+  // A direct route must not keep a stale connection target.
+  if (route !== 'connection') cfg.value.dns.connection = undefined
+}
 </script>
 
 <template>
@@ -46,12 +56,12 @@ const interceptOptions = [
           :value="cfg.dns.upstreams.join('\n')"
           type="textarea"
           :autosize="{ minRows: 2 }"
-          @change="(v: string) => (cfg.dns.upstreams = v.split(/\r\n?|\n/).map((s) => s.trim()).filter(Boolean))"
+          @update:value="commitUpstreams"
         />
       </div>
       <div class="row">
         <label>{{ t('settings.dnsRouteTitle') }}</label>
-        <NSelect v-model:value="cfg.dns.route" :options="dnsRouteOptions" />
+        <NSelect :value="cfg.dns.route" :options="dnsRouteOptions" @update:value="setDnsRoute" />
       </div>
       <div v-if="cfg.dns.route === 'connection'" class="row">
         <label>{{ t('settings.dnsConnectionInvalid') }}</label>

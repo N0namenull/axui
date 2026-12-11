@@ -3,70 +3,98 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"testing"
 
 	"github.com/ordo-systems/keen-proxy/internal/journal"
 )
 
 // memoryLimit, gcPercent, and maxProcs read back the runtime state installed
-// by configureRuntime; the test binary uses the same process.
+// by configureRuntime in a helper subprocess. They must not run in the test
+// binary: debug.SetMemoryLimit(-1) and debug.SetGCPercent(-1) clear the very
+// limits under test and would disable GC for the rest of the process.
 func memoryLimit() int64 { return debug.SetMemoryLimit(-1) }
 
 func gcPercent() int { return debug.SetGCPercent(-1) }
 
 func maxProcs() int { return runtime.GOMAXPROCS(0) }
 
+// TestMicroRuntime subprocess entry: configureRuntime, then print the memory
+// limit, GC percent, and GOMAXPROCS that are actually in effect. The parent
+// does not set KEENPROXY_RUNTIME_REPORT, so this is a no-op there.
+func TestMicroRuntime(t *testing.T) {
+	if os.Getenv("KEENPROXY_RUNTIME_REPORT") != "1" {
+		return
+	}
+	configureRuntime()
+	fmt.Printf("%d %d %d\n", memoryLimit(), gcPercent(), maxProcs())
+	os.Exit(0)
+}
+
+// runRuntimeReport launches a clean helper subprocess with the given extra
+// environment and returns the "limit gc procs" line configureRuntime left in
+// effect. GOMEMLIMIT, GOGC, and GOMAXPROCS are cleared from the base so the
+// report reflects configureRuntime alone unless the caller overrides them.
+func runRuntimeReport(t *testing.T, extraEnv ...string) (int64, int, int) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMicroRuntime$")
+	env := []string{"KEENPROXY_RUNTIME_REPORT=1"}
+	for _, key := range []string{"GOMEMLIMIT", "GOGC", "GOMAXPROCS"} {
+		if _, ok := os.LookupEnv(key); !ok {
+			continue
+		}
+		env = append(env, key+"="+os.Getenv(key))
+	}
+	env = append(env, extraEnv...)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("runtime helper failed: %v; output %q", err, out)
+	}
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) != 3 {
+		t.Fatalf("runtime helper output %q is not three integers", out)
+	}
+	var limit, gc, procs int64
+	if _, err := fmt.Sscanf(strings.Join(fields, " "), "%d %d %d", &limit, &gc, &procs); err != nil {
+		t.Fatalf("runtime helper output %q: %v", out, err)
+	}
+	return limit, int(gc), int(procs)
+}
+
 // TestMicroRuntimeDefaults pins the production micro runtime defaults:
 // 48 MiB soft GC budget, 20 GC percent, and at most two Ps, without any
 // environment overrides.
 func TestMicroRuntimeDefaults(t *testing.T) {
-	for _, key := range []string{"GOMEMLIMIT", "GOGC", "GOMAXPROCS"} {
-		if value, ok := os.LookupEnv(key); ok {
-			t.Skipf("%s=%s overrides the production defaults", key, value)
-		}
+	limit, gc, procs := runRuntimeReport(t)
+	if limit != 48<<20 {
+		t.Errorf("memory limit = %d, want %d", limit, 48<<20)
 	}
-	prevLimit, prevGC, prevProcs := memoryLimit(), gcPercent(), maxProcs()
-	t.Cleanup(func() {
-		debug.SetMemoryLimit(prevLimit)
-		debug.SetGCPercent(prevGC)
-		runtime.GOMAXPROCS(prevProcs)
-	})
-	configureRuntime()
-	if got := memoryLimit(); got != 48<<20 {
-		t.Errorf("memory limit = %d, want %d", got, 48<<20)
+	if gc != 20 {
+		t.Errorf("GC percent = %d, want 20", gc)
 	}
-	if got := gcPercent(); got != 20 {
-		t.Errorf("GC percent = %d, want 20", got)
-	}
-	if got := maxProcs(); got > 2 {
-		t.Errorf("GOMAXPROCS = %d, want at most 2", got)
+	if procs > 2 {
+		t.Errorf("GOMAXPROCS = %d, want at most 2", procs)
 	}
 }
 
 // TestMicroRuntimeEnvironmentOverrides proves explicit environment values win
 // over the production defaults.
 func TestMicroRuntimeEnvironmentOverrides(t *testing.T) {
-	prevLimit, prevGC, prevProcs := memoryLimit(), gcPercent(), maxProcs()
-	t.Cleanup(func() {
-		debug.SetMemoryLimit(prevLimit)
-		debug.SetGCPercent(prevGC)
-		runtime.GOMAXPROCS(prevProcs)
-	})
-	t.Setenv("GOMEMLIMIT", "16MiB")
-	t.Setenv("GOGC", "5")
-	t.Setenv("GOMAXPROCS", "1")
-	configureRuntime()
-	if got := memoryLimit(); got != 16<<20 {
-		t.Errorf("memory limit = %d, want 16MiB", got)
+	limit, gc, procs := runRuntimeReport(t, "GOMEMLIMIT=16MiB", "GOGC=5", "GOMAXPROCS=1")
+	if limit != 16<<20 {
+		t.Errorf("memory limit = %d, want %d", limit, 16<<20)
 	}
-	if got := gcPercent(); got != 5 {
-		t.Errorf("GC percent = %d, want 5", got)
+	if gc != 5 {
+		t.Errorf("GC percent = %d, want 5", gc)
 	}
-	if got := maxProcs(); got != 1 {
-		t.Errorf("GOMAXPROCS = %d, want 1", got)
+	if procs != 1 {
+		t.Errorf("GOMAXPROCS = %d, want 1", procs)
 	}
 }
 

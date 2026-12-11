@@ -10,9 +10,10 @@ const { t } = useI18n()
 const cfg = computed(() => store.state.config!)
 const networks = computed(() => cfg.value.networks ?? [])
 const clients = computed(() => cfg.value.clients ?? [])
-const targetOptions = computed(() => selectableTargets())
+const targetOptions = computed(() => selectableTargets(null, false))
 
 const modeOptions = [
+  { label: t('clients.mInherit'), value: '' },
   { label: t('clients.mSplit'), value: 'split' },
   { label: t('clients.mFull'), value: 'full' },
   { label: t('clients.mOff'), value: 'off' },
@@ -42,7 +43,7 @@ function removeClient(c: Client) {
 
     <h2>{{ t('clients.newNetwork') }}</h2>
     <div class="list">
-      <div v-for="n in networks" :key="n.cidr" class="row">
+      <div v-for="(n, index) in networks" :key="index" class="row">
         <NInput v-model:value="n.name" :placeholder="t('clients.newNetwork')" class="name" />
         <NInput v-model:value="n.cidr" placeholder="192.168.1.0/24" class="cidr" />
         <NSelect v-model:value="n.mode" :options="modeOptions" class="mode" />
@@ -58,7 +59,7 @@ function removeClient(c: Client) {
 
     <h2>{{ t('clients.newDevice') }}</h2>
     <div class="list">
-      <div v-for="c in clients" :key="c.mac" class="row">
+      <div v-for="(c, index) in clients" :key="index" class="row">
         <NInput v-model:value="c.name" :placeholder="t('clients.newDevice')" class="name" />
         <NInput v-model:value="c.mac" placeholder="aa:bb:cc:dd:ee:ff" class="mac" />
         <NInput v-model:value="c.ip" placeholder="192.168.1.50" class="ip" />

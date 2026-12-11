@@ -307,7 +307,11 @@ jobs:
         run: |
           # -o only acknowledges both successful gate steps in this job.
           # Missing targets remain fatal; this is not a bypass.
-          make -o memory-stress -o memory-regression build-router build-router-lite RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$(git rev-parse HEAD)"
+          if [[ "${{ steps.contract.outputs.micro }}" == true ]]; then
+            make -o memory-stress -o memory-regression build-router build-router-lite build-router-micro RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$(git rev-parse HEAD)"
+          else
+            make -o memory-stress -o memory-regression build-router build-router-lite RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$(git rev-parse HEAD)"
+          fi
       - name: Preserve release verification evidence
         if: always() && env.RECOVERY == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -400,7 +404,10 @@ jobs:
             done
           done
           actual=()
+          # Without nullglob an unmatched pattern stays literal and breaks the
+          # strict comparison for tags that ship no micro payload.
           for file in keenproxy-linux-* keenproxy-lite-linux-* keenproxy-micro-linux-*; do
+            [ -e "$file" ] || continue
             case "$file" in keenproxy-linux-test) continue ;; esac
             actual+=("$file")
           done

@@ -21,6 +21,7 @@ an RSS/VmHWM above 64 MiB fails the run; nothing is skipped.
 import argparse
 import json
 import os
+from pathlib import Path
 import shutil
 import signal
 import subprocess
@@ -44,7 +45,6 @@ DRAIN_WAIT = protocol.DRAIN_WAIT
 SAMPLE_INTERVAL = protocol.SAMPLE_INTERVAL
 INTERCEPT_PORT_BASE = protocol.INTERCEPT_PORT_BASE
 TAG = protocol.TAG
-FEED = "micro-gate"
 # The daemon limit charged to the router cgroup; every sample and VmHWM must
 # stay at or below this. 64 MiB = 64 * 1024 * 1024 bytes.
 RSS_LIMIT_BYTES = 64 * 1024 * 1024
@@ -139,14 +139,32 @@ class MicroFixture(scenario.Fixture):
         self.holder_pid = None
 
     def setup(self):
-        scenario.command(["ip", "netns", "add", self.router])
-        self.cleanup.add(lambda: scenario.command(["ip", "netns", "del", self.router]))
+        # Mirror ProtocolFixture: create the router, client, and wan netns with
+        # veth links, addresses, and routes, then publish the fixture handshake
+        # for the router entrypoint. Only the daemon runs inside the router ns.
+        for name in (self.router, self.client, self.wan):
+            self.cleanup.add(lambda name=name: self.remove_namespace(name))
+            scenario.command(["ip", "netns", "add", name])
+            self.ip(name, "link", "set", "lo", "up")
+        for name, peer, address, remote in ((self.client, "lan0", "192.168.77.1/24", "192.168.77.10/24"),
+                                            (self.wan, "wan0", "198.51.100.1/24", "198.51.100.2/24")):
+            self.ip(self.router, "link", "add", peer, "type", "veth", "peer", "name", "eth0", "netns", name)
+            self.ip(self.router, "addr", "add", address, "dev", peer)
+            self.ip(self.router, "link", "set", peer, "up")
+            self.ip(name, "addr", "add", remote, "dev", "eth0")
+            self.ip(name, "link", "set", "eth0", "up")
         self.install_routes()
+        self.execute(self.router, "sysctl", "-w", "net.ipv4.ip_forward=1")
+        for target in scenario.TARGETS:
+            self.ip(self.wan, "addr", "add", target + "/32", "dev", "lo")
         if not Path("/dev/net/tun").exists():
             Path("/dev/net").mkdir(parents=True, exist_ok=True)
             os.mknod("/dev/net/tun", 0o20666, os.makedev(10, 200))
         self.launch(self.wan, "echo", sys.executable, self.script, "_echo", self.directory / "server-active.json")
         config, server = self.configuration()
+        # The router container is a separate mount namespace: it reads the config
+        # and server from the shared results directory, so they live there.
+        self.handshake.mkdir(parents=True, exist_ok=True)
         config_path, server_path = self.handshake / "config.yaml", self.handshake / "server.json"
         scenario.save_json(config_path, config)
         scenario.save_json(server_path, server)
@@ -183,15 +201,19 @@ class MicroFixture(scenario.Fixture):
 
     def configuration(self):
         connection = protocol.awg_connection()
+        # The daemon runs inside the router container and reads the token from
+        # the shared handshake directory; point token_file there so the API
+        # auth matches the token the controller writes.
         config = {"schema_version": 1,
-                  "api": {"listen": "127.0.0.1:8086", "token_file": str(self.directory / "token")},
+                  "api": {"listen": "127.0.0.1:8086", "token_file": str(self.handshake / "token")},
                   "lan": {"interface": "lan0", "wan": "wan0"},
                   "dns": {"listen": "0.0.0.0:5354", "upstreams": ["udp://198.51.100.2:53"],
                           "fallback": "198.51.100.2:53"},
                   "geoip": {"databases": [{"id": "dbip", "enabled": False}]},
                   "intercept": {"mode": "tproxy"},
                   "connections": [connection],
-                  "subscriptions": [{"id": FEED, "url": "https://example.invalid/feed", "disabled": True}],
+                  # Micro rejects any subscriptions entry; the failover prober
+                  # is disabled in micro, so no feed is needed.
                   "groups": [{"name": "micro", "target": TAG, "entries": [scenario.TARGETS[0]]}],
                   "networks": [{"name": "Synthetic LAN", "cidr": "192.168.77.0/24", "mode": "split"}]}
         return config, protocol.server_configuration("amneziawg")
@@ -318,7 +340,8 @@ def wait_port(fixture, tcp_port):
     def applied():
         fixture.healthy()
         output = fixture.execute(fixture.router, "iptables", "-t", "nat", "-S", "KEENPROXY_TCP")
-        return f"--dport {tcp_port}" in output
+        # The REDIRECT target emits --to-ports, not --dport.
+        return f"--to-ports {tcp_port}" in output
     scenario.wait_for(applied, 15, "interception on the freshly applied TCP port " + str(tcp_port))
 
 

@@ -59,6 +59,11 @@ func (f *fakeDaemon) Apply(ctx context.Context, c *model.Config) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	// The real daemon Apply validates the variant too; mirror it so variant
+	// rejections surface as semantic errors instead of silently applying.
+	if err := c.ValidateVariant(); err != nil {
+		return err
+	}
 	f.applied, f.cfg = c, c
 	if f.afterApply != nil {
 		return f.afterApply(c)

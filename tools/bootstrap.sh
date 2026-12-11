@@ -945,6 +945,11 @@ if [ ! -f "$config" ]; then
     else
         printf 'schema_version: 1\n' > "$work/config.yaml"
     fi
+    if [ "$variant" = micro ]; then
+        # Micro rejects enabled GeoIP databases, but a fresh configuration
+        # defaults the built-in dbip database to enabled; disable it explicitly.
+        printf 'geoip:\n  databases:\n    - {id: dbip, enabled: false}\n' >> "$work/config.yaml"
+    fi
     config_source="$work/config.yaml"
 fi
 chmod 755 "$work/$asset"

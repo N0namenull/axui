@@ -25,9 +25,16 @@ import uuid
 TAGS = ("wg1", "wg2")
 TARGETS = ("203.0.113.81", "203.0.113.82")
 PORT = 18080
+# The raw TCP/UDP echo listener shares this port so existing stress and
+# protocol traffic keeps dialing scenario.PORT. The VLESS server listens on
+# VLESS_PORT instead: binding a VLESS inbound on the same socket as the echo
+# server would collide on TARGETS[0]:PORT.
+ECHO_PORT = PORT
+VLESS_PORT = 18081
 # The echo server closes a connection after this much blocked I/O. Stress
-# diagnostics read the recorded timeouts to tell fixture shutdown from a stall.
-ECHO_IDLE_TIMEOUT = 5
+# diagnostics read the recorded timeouts to tell fixture shutdown from a
+# stall, so it must outlast the longest loaded phase.
+ECHO_IDLE_TIMEOUT = 45
 ECHO_TIMEOUT_EVENTS = 64
 
 
@@ -39,14 +46,20 @@ def parse_status(text):
     values = {}
     for line in text.splitlines():
         parts = line.split()
-        if parts and parts[0] in ("VmRSS:", "RssAnon:"):
+        if parts and parts[0] in ("VmRSS:", "RssAnon:", "VmHWM:"):
             if len(parts) != 3 or parts[2] != "kB" or not parts[1].isdigit():
                 raise ScenarioError("invalid procfs memory field: " + line)
             values[parts[0]] = int(parts[1]) * 1024
     rss, anon = values.get("VmRSS:", 0), values.get("RssAnon:", 0)
     if not 0 < anon <= rss:
         raise ScenarioError("missing or inconsistent procfs RSS/anonymous RSS")
-    return {"rss_bytes": rss, "anon_bytes": anon}
+    # VmHWM is optional here: some procfs readers omit it. stress.read_memory
+    # requires it and enforces the ceiling; parse_status stays fail-soft so the
+    # RSS/anon contract is unchanged.
+    hwm = values.get("VmHWM:")
+    if hwm is not None and hwm < rss:
+        raise ScenarioError("VmHWM below current RSS")
+    return {"rss_bytes": rss, "anon_bytes": anon, "hwm_bytes": hwm}
 
 
 def phase_metrics(samples):
@@ -496,8 +509,10 @@ def echo_server(active_path):
         def handle(self):
             update(1)
             try:
-                self.request.settimeout(ECHO_IDLE_TIMEOUT)
+                # Refresh the idle deadline on every successful recv so an
+                # actively streaming connection is never closed mid-load.
                 while True:
+                    self.request.settimeout(ECHO_IDLE_TIMEOUT)
                     data = self.request.recv(65536)
                     if not data:
                         return

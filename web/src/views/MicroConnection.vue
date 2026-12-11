@@ -2,10 +2,10 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NInput, NSelect, NSwitch, NAlert, useMessage } from 'naive-ui'
-import { Plus, Trash2, Upload, Power } from '@lucide/vue'
-import { store, targets, targetLabel, selectableTargets } from '../store'
+import { Trash2, Upload } from '@lucide/vue'
+import { store, targetLabel } from '../store'
 import { api } from '../api'
-import { selectAmneziaProfile, removeConnection } from '../connectionDraft'
+import { classifyConnectionImport, selectAmneziaProfile, removeConnection } from '../connectionDraft'
 import { protocolOf } from '../conn'
 import type { Connection } from '../types'
 
@@ -25,9 +25,14 @@ async function importProfile() {
   if (!text) return
   importing.value = true
   try {
-    // A .conf is sent as a vpn://-style URI; the backend decodes the Amnezia envelope.
-    const uri = text.startsWith('vpn://') ? text : `vpn://amneziawg?conf=${encodeURIComponent(text)}`
-    const { profiles } = await api.importAmnezia(uri)
+    // Classify locally: a vpn:// envelope is decoded by the backend, while a
+    // raw .conf is used directly as the AmneziaWG profile. The micro build
+    // imports AmneziaWG only, so there is no other protocol to detect.
+    const classified = classifyConnectionImport(text, '', 'amneziawg')
+    const profiles = classified.kind === 'vpn'
+      ? (await api.importAmnezia(classified.uri)).profiles
+      : classified.profiles
+    if (!profiles.length) throw new Error('amnezia_unsupported_profile')
     if (profiles.length === 1) {
       addProfile(selectAmneziaProfile(profiles, 0), suggestedName(profiles[0]!))
     } else {

@@ -218,7 +218,12 @@ def validate_final(state):
 
 
 def tcp_stream(index, stop, stop_path, target, publish_stream):
-    """One non-blocking echo stream verified byte-for-byte against its page."""
+    """One non-blocking echo stream verified byte-for-byte against its page.
+
+    The stream keeps sending the page and verifying the echo for the whole
+    run so a loaded phase always has fresh progress; a single one-shot page
+    would idle and be closed by the echo server mid-load.
+    """
     page = stress.build_page(index, 16384)
     verified = 0
     try:
@@ -238,13 +243,17 @@ def tcp_stream(index, stop, stop_path, target, publish_stream):
                     if not chunk:
                         raise ProtocolError("echo closed on stream " + str(index))
                     verified += stress.verify_span(page, verified, chunk)
+                    publish_stream(index, verified, now)
                 for ready in writable:
                     try:
                         sent = ready.send(pending)
                     except BlockingIOError:
                         continue
                     pending = pending[sent:]
-                publish_stream(index, verified, now)
+                    if not pending:
+                        # The page was fully handed to the socket; queue the
+                        # next one so the stream keeps generating traffic.
+                        pending = page
     except Exception as exc:
         raise ProtocolError("TCP stream " + str(index) + " failed: " + str(exc)) from exc
 
@@ -262,8 +271,12 @@ def protocol_traffic(state_path, stop_path):
         with lock:
             if state["last"][index] == 0.0:
                 state["live"] += 1
+                state["connected"] += 1
+            delta = verified - state["verified"][index]
             state["last"][index] = now
             state["verified"][index] = verified
+            if delta > 0:
+                state["tcp_bytes"] += delta
 
     def publish():
         with lock:
@@ -333,16 +346,21 @@ def awg_profile(private, server_public, index=1, mtu=MTU):
 
 def server_configuration(protocol):
     """sing-box peer for the WAN namespace: raw TCP/UDP echo, the VLESS server,
-    or the AWG endpoint the measured daemon dials."""
+    or the AWG endpoint the measured daemon dials.
+
+    The echo listener owns TARGETS[0]:ECHO_PORT. The VLESS server listens on
+    TARGETS[0]:VLESS_PORT instead of the echo socket so the two inbounds never
+    collide on the same address and port.
+    """
     server = {"log": {"level": "warn"},
               "outbounds": [{"type": "direct", "tag": "direct"}],
               "route": {"final": "direct"},
               "inbounds": [{"type": "direct", "tag": "echo",
-                            "listen": scenario.TARGETS[0], "listen_port": scenario.PORT}]}
+                            "listen": scenario.TARGETS[0], "listen_port": scenario.ECHO_PORT}]}
     if protocol == "vless":
         # Plain TCP VLESS without TLS keeps the comparison off the external network.
         server["inbounds"].append({"type": "vless", "tag": "vless-server",
-                                   "listen": scenario.TARGETS[0], "listen_port": scenario.PORT,
+                                   "listen": scenario.TARGETS[0], "listen_port": scenario.VLESS_PORT,
                                    "users": [{"uuid": VLESS_UUID}]})
     elif protocol == "amneziawg":
         server["endpoints"] = [awg_endpoint()]
@@ -365,11 +383,16 @@ def awg_keys():
 
 
 def awg_endpoint(index=1):
-    """The WAN-side WireGuard endpoint the measured daemon tunnels to."""
+    """The WAN-side WireGuard endpoint the measured daemon tunnels to.
+
+    The header values mirror awg_profile so both ends of the tunnel agree on
+    the AmneziaWG parameters; a mismatch would drop the handshake.
+    """
     _, server_private, client_public, _ = awg_keys()
     return {"type": "wireguard", "tag": TAG, "system": True, "name": "cmpwg" + str(index),
             "address": ["10.71." + str(index) + ".1/30"], "private_key": server_private,
             "listen_port": 51820 + index, "mtu": MTU,
+            "jc": 1, "jmin": 16, "jmax": 32, "s1": 8, "s2": 8, "h1": 101, "h2": 102, "h3": 103, "h4": 104,
             "peers": [{"public_key": client_public,
                        "allowed_ips": ["10.71." + str(index) + ".2/32"]}]}
 
@@ -383,7 +406,7 @@ def awg_connection():
 def vless_connection(server=None, port=None):
     return {"id": TAG, "type": "singbox",
             "outbound": {"type": "vless", "server": server or scenario.TARGETS[0],
-                         "server_port": port or scenario.PORT, "uuid": VLESS_UUID}}
+                         "server_port": port or scenario.VLESS_PORT, "uuid": VLESS_UUID}}
 
 
 def intercept_ports(cycle):
@@ -630,7 +653,8 @@ def wait_port(fixture, tcp_port):
     def applied():
         fixture.healthy()
         output = fixture.execute(fixture.router, "iptables", "-t", "nat", "-S", "KEENPROXY_TCP")
-        return f"--dport {tcp_port}" in output
+        # The REDIRECT target emits --to-ports, not --dport.
+        return f"--to-ports {tcp_port}" in output
     scenario.wait_for(applied, 15, "interception on the freshly applied TCP port " + str(tcp_port))
 
 

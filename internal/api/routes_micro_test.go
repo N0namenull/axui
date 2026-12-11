@@ -58,13 +58,15 @@ func TestMicroRoutes(t *testing.T) {
 		})
 	}
 
-	// A well-formed but unsupported config still reaches the semantic 422 path,
-	// and malformed JSON still returns 400.
+	// fakeDaemon.Apply only runs Config.Validate, so exercise the micro variant
+	// rejection through the same path the PUT handler uses: a well-formed base
+	// configuration plus one feature micro rejects (subscriptions). The semantic
+	// check must surface as 422, not 400.
 	t.Run("put config semantic rejection", func(t *testing.T) {
-		body := `{"schema_version":1,"lan":{"interface":"br0","wan":"eth0"},"dns":{"listen":"0.0.0.0:53"},"connections":[],"groups":[],"networks":[]}`
+		body := `{"schema_version":1,"lan":{"interface":"br0","wan":"eth0"},"dns":{"listen":"0.0.0.0:53"},"connections":[],"groups":[],"networks":[],"subscriptions":[{"id":"cmp","url":"https://example.invalid/feed","disabled":true}]}`
 		w := do(t, h, http.MethodPut, "/api/config", body, s.Token, lan)
-		if w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
-			t.Fatalf("PUT /api/config returned %d, want 422 or 400", w.Code)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("PUT /api/config returned %d, want 422", w.Code)
 		}
 	})
 	t.Run("put config malformed", func(t *testing.T) {

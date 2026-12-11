@@ -666,6 +666,9 @@ const en: Messages = {
     inUseGeoIP: 'This connection downloads GeoIP databases. Change “Download through” on the country databases page before deleting it.',
     amneziaPlaceholder: 'Paste an AmneziaWG .conf profile or a vpn:// link',
     chooseProfile: 'This export contains several profiles. Choose exactly one to import.',
+    name: 'Connection name',
+    import: 'Import',
+    empty: 'No connections yet. Import an AmneziaWG profile or add a connection.',
   },
   dialog: {
     editTitle: 'Edit connection',
@@ -754,6 +757,7 @@ const en: Messages = {
     mFull: 'full tunnel',
     mSplit: 'split',
     mOff: 'not included',
+    mInherit: 'inherit network',
     search: 'Search networks and clients…',
     addDevice: 'Add device',
     refresh: 'Refresh devices and LANs',

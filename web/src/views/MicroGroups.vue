@@ -62,14 +62,14 @@ function commitUDP(g: Group, value: string) {
           type="textarea"
           :placeholder="t('groups.entriesHint')"
           :autosize="{ minRows: 2 }"
-          @change="(v: string) => commitEntries(g, v)"
+          @update:value="(v: string) => commitEntries(g, v)"
         />
         <NInput
           :value="(g.udp_ports ?? []).join('\n')"
           type="textarea"
           :placeholder="t('groups.udpPorts')"
           :autosize="{ minRows: 2 }"
-          @change="(v: string) => commitUDP(g, v)"
+          @update:value="(v: string) => commitUDP(g, v)"
         />
       </div>
       <p v-if="!groups.length" class="empty">{{ t('groups.noDomainGroups') }}</p>

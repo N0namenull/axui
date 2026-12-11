@@ -1,9 +1,14 @@
 # Local UI demo for the micro build: one synthetic AmneziaWG profile and a
-# minimal routing draft. Edits are stored in memory only.
+# minimal routing draft. Edits are stored in memory only. The keys below are
+# deterministic synthetic values (base64 of constant bytes), never real keys.
 api: {listen: "127.0.0.1:8086", token_file: "bin/demo/token"}
 lan: {interface: br0, wan: eth3}
 dns:
   upstreams: ["https://1.1.1.1/dns-query"]
+# Micro rejects enabled GeoIP databases; disable the built-in default.
+geoip:
+  databases:
+    - {id: dbip, enabled: false}
 intercept: {mode: tproxy}
 connections:
   - id: awg
@@ -11,7 +16,7 @@ connections:
     type: amneziawg
     amneziawg: |
       [Interface]
-      PrivateKey = <client-private-key-base64>
+      PrivateKey = ycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJyck=
       Address = 10.77.0.2/32
       MTU = 1280
       Jc = 3
@@ -24,7 +29,7 @@ connections:
       H3 = 3001-3010
       H4 = 4001-4010
       [Peer]
-      PublicKey = <server-public-key-base64>
+      PublicKey = ysrKysrKysrKysrKysrKysrKysrKysrKysrKysrKyso=
       Endpoint = vpn.example.com:51820
       AllowedIPs = 0.0.0.0/0, ::/0
       PersistentKeepalive = 25

@@ -38,6 +38,7 @@ const nav = computed(() =>
     ? [
         { to: '/', label: t('ui.overview'), active: route.path === '/' },
         { to: '/network/connections', label: t('nav.connections'), active: route.path.startsWith('/network') },
+        { to: '/network/clients', label: t('nav.clients'), active: route.path.startsWith('/network/clients') },
         { to: '/lists/groups', label: t('ui.rules'), active: route.path.startsWith('/lists') },
       ]
     : [
@@ -211,8 +212,7 @@ async function logout() {
         :to="item.to"
         :class="{ active: item.active }"
         >{{ item.label }}</router-link
-      ><router-link to="/settings">{{ t('nav.settings') }}</router-link
-      ><router-link to="/network/clients">{{ t('nav.clients') }}</router-link>
+      ><router-link to="/settings">{{ t('nav.settings') }}</router-link>
     </nav>
     <nav v-if="secondary.length" class="subnav">
       <router-link

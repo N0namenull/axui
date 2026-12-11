@@ -233,7 +233,14 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Micro 128 MiB gate
-        run: make memory-micro
+        run: |
+          # Older drafts checked out through source_ref may lack the micro
+          # targets; only certify the micro gate when it exists.
+          if make -qp memory-micro >/dev/null 2>&1; then
+            make memory-micro
+          else
+            echo 'No memory-micro target in this revision; skipping the micro gate.'
+          fi
       - name: Preserve micro evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -279,7 +286,14 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Router cross-builds
-        run: make build-router-ci build-router-lite-ci build-router-micro-ci
+        run: |
+          # Older drafts checked out through source_ref may lack the micro
+          # targets; build them only when they exist.
+          if make -qp build-router-micro-ci >/dev/null 2>&1; then
+            make build-router-ci build-router-lite-ci build-router-micro-ci
+          else
+            make build-router-ci build-router-lite-ci
+          fi
 
   integration:
     name: Network integration

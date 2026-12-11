@@ -409,12 +409,13 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 		}
 	}
 	phase = timing.begin("geo databases")
-	d.adoptLegacyGeo(cfg)
-	d.reloadGeoLocked(cfg)
-	if model.Micro {
-		// Micro never downloads or loads GeoIP databases; reloadGeoLocked
-		// would otherwise read every enabled built-in asset.
-		cfg.GeoIP.Databases = nil
+	// A blocked pre-flight never starts the embedded core, and micro never
+	// downloads or loads GeoIP databases; reloadGeoLocked would otherwise
+	// open every enabled database. Skip the reload entirely so the saved
+	// configuration round-trips unchanged through GET and PUT.
+	if blocked == nil && !model.Micro {
+		d.adoptLegacyGeo(cfg)
+		d.reloadGeoLocked(cfg)
 	}
 	timing.end("geo databases", phase, len(d.geo.errs) == 0)
 	phase = timing.begin("LAN topology and neighbors")

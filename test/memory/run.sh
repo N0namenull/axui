@@ -283,7 +283,7 @@ cleanup() {
     if [ "$CONTAINER_OWNED" = 1 ]; then
         remove_owned_container
     fi
-    if [ "$MODE" = protocols ]; then
+    if [ "$MODE" = protocols ] || [ "$MODE" = micro ]; then
         remove_protocol_containers || cleanup_status=1
     fi
     remove_owned_handoff || cleanup_status=1
@@ -418,8 +418,8 @@ start_router() {
         --cpus 2 --cpuset-cpus 0-1 \
         -e GOMAXPROCS=2 -e GOGC=20 -e GOMEMLIMIT=48MiB \
         -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
-        -v "$OUT/results/protocols:/results" "$IMAGE" \
-        --entrypoint sh -c '
+        -v "$OUT/results/protocols:/results" \
+        --entrypoint sh "$IMAGE" -c '
             set -eu
             handshake=/results/handshake
             request=$handshake/request.json
@@ -433,7 +433,7 @@ start_router() {
                 fi
                 sleep 0.2
             done
-            holder_pid=$(python3 -c "import json,sys; print(json.load(sys.argv[1])[\"holder_pid\"])" "$request")
+            holder_pid=$(python3 -c "import json,sys; from pathlib import Path; print(json.loads(Path(sys.argv[1]).read_text())[\"holder_pid\"])" "$request")
             config=$handshake/config.yaml
             [ -f "$config" ] || { echo "router entrypoint: missing config $config" >&2; exit 1; }
             mkdir -p "$handshake/rulesets"
@@ -523,8 +523,8 @@ start_router_micro() {
         --memory "$MICRO_MEMORY" --memory-swap "$MICRO_MEMORY" \
         --cpus 2 --cpuset-cpus 0-1 \
         -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
-        -v "$OUT/results/micro:/results" "$IMAGE" \
-        --entrypoint sh -c '
+        -v "$OUT/results/micro:/results" \
+        --entrypoint sh "$IMAGE" -c '
             set -eu
             handshake=/results/handshake
             request=$handshake/request.json
@@ -537,7 +537,7 @@ start_router_micro() {
                 fi
                 sleep 0.2
             done
-            holder_pid=$(python3 -c "import json,sys; print(json.load(sys.argv[1])[\"holder_pid\"])" "$request")
+            holder_pid=$(python3 -c "import json,sys; from pathlib import Path; print(json.loads(Path(sys.argv[1]).read_text())[\"holder_pid\"])" "$request")
             config=$handshake/config.yaml
             [ -f "$config" ] || { echo "router entrypoint: missing config $config" >&2; exit 1; }
             mkdir -p "$handshake/rulesets"
