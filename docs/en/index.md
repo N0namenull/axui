@@ -1,5 +1,5 @@
 ---
-title: AxUI
+title: KeenProxy
 hide:
   - navigation
   - toc
@@ -10,17 +10,21 @@ hide:
 <section class="kp-hero" markdown>
 <div class="kp-hero__text" markdown>
 
-![AxUI logo](../assets/logo.png){ .kp-hero__logo width="72" }
+![KeenProxy logo](../assets/logo.png){ .kp-hero__logo width="72" }
 
 # Your network, your routes
 
-Selective traffic routing designed for routers with 128 MiB RAM. Choose which devices, domains, addresses and UDP ports use one VLESS tunnel, connect directly or are blocked. A Linux-container memory gate is evidence for its tested workload, not a hardware certification.
+Selective traffic routing for Keenetic and Netcraze routers running Entware. Choose which devices, domains, addresses, and countries use a tunnel, connect directly, or are blocked — from one web panel.
 
 <div class="kp-actions" markdown>
-[Get started](getting-started.md){ .md-button .md-button--primary }
+[:material-play: Try the demo](demo/){ .md-button .md-button--primary }
+[Get started](getting-started.md){ .md-button }
 </div>
 
 </div>
+
+[![KeenProxy web panel overview with synthetic traffic](../assets/screenshots/readme-overview.png){ .kp-hero__shot }](demo/)
+
 </section>
 
 <section class="kp-section" markdown>
@@ -40,25 +44,25 @@ Split routing, full tunneling, or direct access per network, with per-device ove
 <div class="kp-card" markdown>
 :material-earth:{ .kp-card__icon }
 
-### Domain, IP and UDP-port groups
+### Domain, IP, and country groups
 
-Route manual domain, CIDR and UDP-port entries through VLESS, Direct or Block.
+Route by domain, CIDR, or country — including exclusions such as “everything except Russia”.
 </div>
 
 <div class="kp-card" markdown>
 :material-vpn:{ .kp-card__icon }
 
-### One lightweight connection
+### Many connection types
 
-One embedded VLESS connection over TCP, using no transport security, TLS or Reality. No external client is required.
+WireGuard, AmneziaWG, embedded TrustTunnel, sing-box profiles, provider subscriptions, and connections through an existing router interface. TrustTunnel does not require a separate client.
 </div>
 
 <div class="kp-card" markdown>
 :material-shield-sync:{ .kp-card__icon }
 
-### Bounded by design
+### Failover
 
-Configuration limits and production runtime controls target the 64 MiB daemon memory gate.
+Fall back to another connection when one goes down, and return after it has recovered.
 </div>
 
 <div class="kp-card" markdown>
@@ -66,7 +70,7 @@ Configuration limits and production runtime controls target the 64 MiB daemon me
 
 ### DNS and blocklists
 
-A local UDP/TCP DNS frontend with DoH/DoT resolvers, selectable DNS routing and block groups.
+A local DNS frontend with DoH/DoT resolvers, selectable DNS routing, and DNS-only blocklists.
 </div>
 
 <div class="kp-card" markdown>
@@ -74,7 +78,7 @@ A local UDP/TCP DNS frontend with DoH/DoT resolvers, selectable DNS routing and 
 
 ### Review before Apply
 
-Every change goes into one shared draft. Apply it when ready, or discard it; validation names invalid fields.
+Every change goes into one shared draft. Apply it when ready, or discard it; journals explain the result.
 </div>
 
 </div>
@@ -90,13 +94,13 @@ Every change goes into one shared draft. Apply it when ready, or discard it; val
 <div class="kp-step" markdown>
 ### Add a connection
 
-Paste one VLESS link and preview its parsed settings.
+Import a WireGuard file or a connection link, or use the wizard.
 </div>
 
 <div class="kp-step" markdown>
 ### Define groups
 
-Collect domains, addresses or UDP ports and pick where they go.
+Collect domains, addresses, or countries and pick where they go.
 </div>
 
 <div class="kp-step" markdown>
@@ -107,7 +111,7 @@ Select which networks and clients follow the rules, then apply the draft.
 
 </div>
 
-AxUI also watches its interception rules. On compatible Keenetic/Netcraze firmware, a netfilter hook requests a check after firewall changes; a periodic watchdog remains active everywhere, including OpenWrt. [How rule recovery works](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
+KeenProxy also watches its interception rules. On compatible Keenetic/Netcraze firmware, a netfilter hook requests a check after firewall changes; a periodic watchdog remains active everywhere, including OpenWrt. [How rule recovery works](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
 
 </section>
 
@@ -118,11 +122,18 @@ AxUI also watches its interception rules. On compatible Keenetic/Netcraze firmwa
 <div class="kp-gallery" markdown>
 
 <figure markdown>
+[![Domain groups, targets, and address observations](../assets/screenshots/en-rules.png)](user-guide.md#3-add-a-routing-group)
 <figcaption>Rules</figcaption>
 </figure>
 
 <figure markdown>
-<figcaption>Connection</figcaption>
+[![Connection profiles and routing targets](../assets/screenshots/en-connections.png)](user-guide.md#2-configure-a-connection)
+<figcaption>Connections</figcaption>
+</figure>
+
+<figure markdown>
+[![Diagnostics for a selected connection](../assets/screenshots/en-diagnostics.png)](user-guide.md#7-verify-the-result)
+<figcaption markdown>Diagnostics. [How to download the ZIP on your router](troubleshooting.md#download-the-diagnostic-zip).</figcaption>
 </figure>
 
 </div>
@@ -131,16 +142,18 @@ AxUI also watches its interception rules. On compatible Keenetic/Netcraze firmwa
 
 <section class="kp-cta" markdown>
 
-## Explore the panel
+## Try it in your browser
 
-The overview describes the Micro workflow and its routing policies.
+The demo runs the real web panel with synthetic data. No router or credentials are required.
 
 <div class="kp-actions" markdown>
-[Read the overview](overview.md){ .md-button .md-button--primary }
+[:material-play: Open the demo](demo/){ .md-button .md-button--primary }
+[Read the overview](overview.md){ .md-button }
 </div>
 
-<p class="kp-note">AxUI is experimental. Compatibility depends on the router architecture, firmware, kernel capabilities, and build features.</p>
+<p class="kp-note">KeenProxy is experimental. Compatibility depends on the router architecture, firmware, kernel capabilities, and build features.</p>
 
+If KeenProxy is useful to you, you can [support the project on Boosty](https://boosty.to/ordosystems/donate).
 { .kp-note }
 
 </section>

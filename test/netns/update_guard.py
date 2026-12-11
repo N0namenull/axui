@@ -9,21 +9,21 @@ from test_bootstrap import BootstrapFixture
 class UpdateGuardPackets(BootstrapFixture):
     def publish(self, tag: str, *, start: bool = True) -> None:
         asset = self.release(tag, start=start)
-        self.executable(asset.with_name('S99axui'), '''# AxUI Entware service
+        self.executable(asset.with_name('S99keenproxy'), '''# KeenProxy Entware service
 set -eu
-state="$AXUI_PREFIX/running"
+state="$KEENPROXY_PREFIX/running"
 case "$1" in
     check) test -f "$state" ;;
     start)
-        if [ -f "$AXUI_PREFIX/check-window" ]; then forwarding-is-blocked; fi
-        "$AXUI_PREFIX/bin/axui" --fixture-start
-        iptables -t nat -A PREROUTING -j AXUI_DNS
-        iptables -t nat -A PREROUTING -j AXUI_TCP
+        if [ -f "$KEENPROXY_PREFIX/check-window" ]; then forwarding-is-blocked; fi
+        "$KEENPROXY_PREFIX/bin/keenproxy" --fixture-start
+        iptables -t nat -A PREROUTING -j KEENPROXY_DNS
+        iptables -t nat -A PREROUTING -j KEENPROXY_TCP
         touch "$state" ;;
     stop)
         if [ -f "$state" ]; then
-            iptables -t nat -D PREROUTING -j AXUI_DNS
-            iptables -t nat -D PREROUTING -j AXUI_TCP
+            iptables -t nat -D PREROUTING -j KEENPROXY_DNS
+            iptables -t nat -D PREROUTING -j KEENPROXY_TCP
             rm -f "$state"
         fi
         forwarding-is-blocked ;;
@@ -46,13 +46,13 @@ esac
 set -eu
 probe() { ip netns exec client ping -n -c 1 -W 1 "$1" >/dev/null; }
 if probe 198.51.100.3 || probe 2001:db8:2::2; then
-    touch "$AXUI_PREFIX/leak"
+    touch "$KEENPROXY_PREFIX/leak"
     exit 1
 fi
 probe 192.168.77.1
 probe 2001:db8:1::1
 ''')
-        for chain in ('AXUI_DNS', 'AXUI_TCP'):
+        for chain in ('KEENPROXY_DNS', 'KEENPROXY_TCP'):
             subprocess.run(['iptables-legacy', '-t', 'nat', '-N', chain],
                            check=True)
         self.publish('v1.2.3')

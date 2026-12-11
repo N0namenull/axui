@@ -161,7 +161,7 @@ func TestManagedLinuxWithoutNDMDoesNotCreateArtifacts(t *testing.T) {
 			p := paths{
 				Core: filepath.Join(root, "ndm.core.socket"), Binary: exe, Config: filepath.Join(root, "config.yaml"),
 				HookDir:  filepath.Join(root, "opt/etc/ndm/netfilter.d"),
-				StateDir: filepath.Join(root, "var/run/axui/netfilter"),
+				StateDir: filepath.Join(root, "var/run/keenproxy/netfilter"),
 			}
 			if err := os.WriteFile(p.Config, nil, 0600); err != nil {
 				t.Fatal(err)

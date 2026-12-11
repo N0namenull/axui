@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/n0namenull/axui/internal/daemon"
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/daemon"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // routerInterface identifies a kernel device. Label is optional display metadata;
@@ -64,7 +64,11 @@ func (s *Server) interfaces(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+// validateDNSRouterVPN substitutes topology only for the offline demo.
 func (s *Server) validateDNSRouterVPN(cfg *model.Config) error {
+	if _, demo := s.D.(*Demo); demo {
+		return daemon.ValidateDNSRouterVPN(cfg, demoDNSVPN)
+	}
 	return daemon.ValidateDNSRouterVPN(cfg, nil)
 }
 

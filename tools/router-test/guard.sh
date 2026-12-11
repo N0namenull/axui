@@ -1,7 +1,7 @@
 #!/opt/bin/sh
 # Launched detached; restore the old services unless the operator verifies health.
 set -eu
-stage=/opt/axui-test-20261106
+stage=/opt/keenproxy-test-20261106
 if [ "${1:-}" = probe ]; then
     sleep 3
     : > "$stage/guard-probe-ok"

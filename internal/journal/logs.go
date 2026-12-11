@@ -37,7 +37,7 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 			add(a)
 		}
 		r.Attrs(add)
-		h.J.Add(Entry{Time: r.Time, Level: levelName(r.Level), Source: "axui", Message: b.String()})
+		h.J.Add(Entry{Time: r.Time, Level: levelName(r.Level), Source: "keenproxy", Message: b.String()})
 	}
 	return h.Handler.Handle(ctx, r)
 }

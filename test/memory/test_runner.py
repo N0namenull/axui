@@ -22,7 +22,7 @@ class EvidenceOwnershipTests(unittest.TestCase):
     def setUp(self):
         self.root = None
         self.addCleanup(self.remove_fixture)
-        self.root = Path(tempfile.mkdtemp(prefix="axui-handoff-"))
+        self.root = Path(tempfile.mkdtemp(prefix="keenproxy-handoff-"))
 
     def remove_fixture(self):
         if self.root is None:
@@ -170,7 +170,7 @@ docker() {
                  (0, 0, good_state, "absence", 1, 1)]
         for create, start, state, fault, expected, retained in cases:
             with self.subTest(create=create, start=start, state=state, fault=fault):
-                with tempfile.TemporaryDirectory(prefix="axui-helper-") as out:
+                with tempfile.TemporaryDirectory(prefix="keenproxy-helper-") as out:
                     Path(out, "results").mkdir()
                     Path(out, "container-tmp").mkdir()
                     body = f"""
@@ -204,7 +204,7 @@ normalize_evidence() { echo handoff-failed; return 1; }
 remove_owned_image() { echo image-remove; }
 """
         for original, expected in [(0, 1), (42, 42), (130, 130)]:
-            with self.subTest(original=original), tempfile.TemporaryDirectory(prefix="axui-cleanup-") as out:
+            with self.subTest(original=original), tempfile.TemporaryDirectory(prefix="keenproxy-cleanup-") as out:
                 body = f'OUT={out}; MODE=stress; CONTAINER_OWNED=1; IMAGE_OWNED=1; trap cleanup EXIT; exit {original}'
                 result = self.shell(definitions, body)
                 self.assertEqual(result.returncode, expected, result.stderr)
@@ -220,7 +220,7 @@ remove_owned_image() {
         for fault in ("state", "owner", "remove", "absence"):
             for original, expected in ((0, 1), (42, 42)):
                 with self.subTest(fault=fault, original=original):
-                    with tempfile.TemporaryDirectory(prefix="axui-api-failure-") as out:
+                    with tempfile.TemporaryDirectory(prefix="keenproxy-api-failure-") as out:
                         Path(out, "results").mkdir()
                         Path(out, "container-tmp").mkdir()
                         body = f"""
@@ -289,7 +289,7 @@ docker() {
         for fault in ("owner", "remove", "absence", "stop-remove"):
             for original, expected in ((0, 1), (42, 42)):
                 with self.subTest(fault=fault, original=original):
-                    with tempfile.TemporaryDirectory(prefix="axui-quiescence-") as out:
+                    with tempfile.TemporaryDirectory(prefix="keenproxy-quiescence-") as out:
                         body = f"""
 OUT={out}; OWNER=mine; CONTAINER=owned; CONTAINER_OWNED=1
 HANDOFF_OWNED=0; IMAGE_OWNED=1; MODE=stress; EVIDENCE_DIRTY=1

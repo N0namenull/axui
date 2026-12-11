@@ -57,7 +57,7 @@ func TestStore(t *testing.T) {
 }
 
 func TestStoreCommittedBeforeClose(t *testing.T) {
-	if path := os.Getenv("AXUI_TEST_UNCLOSED_FAKEIP"); path != "" {
+	if path := os.Getenv("KEENPROXY_TEST_UNCLOSED_FAKEIP"); path != "" {
 		s, err := Open(path)
 		if err != nil {
 			t.Fatal(err)
@@ -68,7 +68,7 @@ func TestStoreCommittedBeforeClose(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "fakeip.db")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestStoreCommittedBeforeClose$")
-	cmd.Env = append(os.Environ(), "AXUI_TEST_UNCLOSED_FAKEIP="+path)
+	cmd.Env = append(os.Environ(), "KEENPROXY_TEST_UNCLOSED_FAKEIP="+path)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("child process: %v\n%s", err, output)

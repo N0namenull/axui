@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // DiagnosticReason classifies a storage error for logs without including paths

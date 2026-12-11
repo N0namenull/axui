@@ -1,4 +1,4 @@
-module github.com/n0namenull/axui
+module github.com/ordo-systems/keen-proxy
 
 go 1.27.4
 

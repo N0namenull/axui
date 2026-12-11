@@ -1,0 +1,83 @@
+# Connection templates for the connections section of config.yaml.
+# Groups, networks and clients reference their IDs; replace all placeholder secrets.
+connections:
+  # 1. WireGuard fields correspond to the .conf format.
+  - id: fi
+    name: Finland
+    type: wireguard
+    wireguard:
+      private_key: <PrivateKey from [Interface]>
+      address: ["10.13.13.2/32"]
+      mtu: 1408
+      peer:
+        endpoint: 203.0.113.10:51820
+        public_key: <PublicKey from [Peer]>
+        keepalive: 25
+
+  # 2. Connection links: vless:// (including REALITY, ws, grpc, http,
+  #    httpupgrade, xhttp), VLESS encryption, vmess://, trojan://, ss://,
+  #    hysteria2:// and hy2:// (port hopping 20000-30000), tuic://, anytls://, socks5://.
+  - id: nl
+    name: Netherlands Reality
+    type: link
+    link: "vless://UUID@203.0.113.20:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk=KEY&sid=ab12&flow=xtls-rprx-vision#NL"
+
+  - id: hy
+    type: link
+    link: "hysteria2://PASSWORD@hy.example.com:443?sni=hy.example.com&obfs=salamander&obfs-password=OBFS"
+
+  # 3. Raw sing-box outbound/endpoint objects for protocols enabled in the build.
+  #    Omit tag: the compiler derives it from id. Check the upstream schema
+  #    and the selected full/lite registry before adding a raw protocol.
+  #    The ShadowTLS example below is not a supported DNS tunnel.
+  - id: shadowtls
+    type: singbox
+    outbound:
+      type: shadowtls
+      server: 203.0.113.30
+      server_port: 443
+      version: 3
+      password: PASSWORD
+      tls: {enabled: true, server_name: www.apple.com, utls: {enabled: true, fingerprint: chrome}}
+
+  # 4. TrustTunnel runs inside sing-box-lx without a separate process or SOCKS port.
+  #    Replace the placeholder with the complete server-exported TLV link.
+  - id: tt
+    name: TrustTunnel
+    type: link
+    link: "tt://?REPLACE_WITH_EXPORTED_LINK"
+
+  # 5. Experimental sing-box-lx AWG 2/3 client profile, kept intact for editing.
+  #    Use your server's keys and obfuscation values. DNS policy remains in KeenProxy;
+  #    TPROXY is needed for application UDP and participant UDP/443 stays rejected.
+  - id: awg
+    name: AmneziaWG
+    type: amneziawg
+    amneziawg: |
+      [Interface]
+      PrivateKey = <client-private-key-base64>
+      Address = 10.77.0.2/32
+      MTU = 1280
+      Jc = 3
+      Jmin = 40
+      Jmax = 80
+      S1 = 20
+      S2 = 30
+      H1 = 1001-1010
+      H2 = 2001-2010
+      H3 = 3001-3010
+      H4 = 4001-4010
+      [Peer]
+      PublicKey = <server-public-key-base64>
+      Endpoint = vpn.example.com:51820
+      AllowedIPs = 0.0.0.0/0, ::/0
+      PersistentKeepalive = 25
+
+  # 6. Bind client traffic to an existing router interface by its kernel name.
+  #    Replace wg0 with the router's device name. Do not use this profile for DNS.
+  - id: router-wg
+    name: Router WireGuard
+    type: singbox
+    outbound:
+      type: direct
+      bind_interface: wg0

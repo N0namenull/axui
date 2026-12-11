@@ -31,7 +31,7 @@ License texts for the sources listed below are under `LICENSES/` inside the noti
 
 The `discord` preset includes one exact `/32` per distinct public IPv4 address in the committed snapshots. These cover only the listed hostnames, not all Discord media endpoints or regions. No aliases or provider subnets are included.
 
-Addresses were observed via [Google Public DNS](https://dns.google/resolve). Finland retains the range reported in [AxUI #87](https://github.com/n0namenull/axui/issues/87). The other snapshots use candidate names from [Maks-gaming/discord-servers](https://github.com/Maks-gaming/discord-servers/blob/54ccc5b89a31b5e38514e4b6ac3414fa08a37024/data/voice-domain-list.txt), not its IP lists. The MIT notice is in `LICENSES/discord-servers.txt`.
+Addresses were observed via [Google Public DNS](https://dns.google/resolve). Finland retains the range reported in [KeenProxy #87](https://github.com/ordo-systems/keen-proxy/issues/87). The other snapshots use candidate names from [Maks-gaming/discord-servers](https://github.com/Maks-gaming/discord-servers/blob/54ccc5b89a31b5e38514e4b6ac3414fa08a37024/data/voice-domain-list.txt), not its IP lists. The MIT notice is in `LICENSES/discord-servers.txt`.
 
 - `tools/presets/data/discord-media.snapshot.txt`: 148 hostnames, observed at `2026-11-30T08:26:50Z`.
 - `tools/presets/data/discord-media/santiago.txt`: 27 hostnames, observed at `2026-11-30T09:00:43Z`.

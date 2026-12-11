@@ -1,0 +1,235 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ordo-systems/keen-proxy/internal/api"
+	"github.com/ordo-systems/keen-proxy/internal/compile"
+	"github.com/ordo-systems/keen-proxy/internal/configstore"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+)
+
+func TestStartupStateRequiresAnActiveDaemonOrAPIBindWhenParked(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { occupied.Close() })
+
+	for _, tc := range []struct {
+		name       string
+		addr       string
+		mode       string
+		listenFail bool
+	}{
+		{name: "parked and bound", addr: "127.0.0.1:0", mode: "management-only"},
+		{name: "parked but cannot bind", addr: occupied.Addr().String(), mode: "management-only", listenFail: true},
+		{name: "active even if API cannot bind", addr: occupied.Addr().String(), mode: "active", listenFail: true},
+		{name: "bound without startup outcome", addr: "127.0.0.1:0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := &model.Config{API: model.API{Listen: tc.addr, TokenFile: filepath.Join(dir, "token")}}
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			path := filepath.Join(dir, "startup-state")
+			state := make(chan string, 1)
+			listening := make(chan context.Context, 1)
+			if tc.mode != "" {
+				state <- tc.mode
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			called := false
+			err := serveAPI(ctx, cfg.API, api.NewDemo(cfg), nil, log, func(apiCtx context.Context) {
+				called = true
+				listening <- apiCtx
+				if tc.mode == "" {
+					cancel()
+				}
+				publishStartupState(ctx, state, listening, path, log)
+				cancel()
+			})
+			if (err != nil) != tc.listenFail || called == tc.listenFail {
+				t.Fatalf("serveAPI: error = %v, listening callback called = %t", err, called)
+			}
+			if tc.listenFail {
+				if tc.mode != "active" {
+					cancel()
+				}
+				publishStartupState(ctx, state, listening, path, log)
+			}
+			got, err := os.ReadFile(path)
+			if tc.mode == "active" || (tc.mode == "management-only" && !tc.listenFail) {
+				if want := fmt.Sprintf("%s %d\n", tc.mode, os.Getpid()); err != nil || string(got) != want {
+					t.Fatalf("startup state = %q, %v; want %q", got, err, want)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("unexpected startup state = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestNewAPITokenIsNotLogged(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	cfg := &model.Config{}
+	cfg.API.Listen = occupied.Addr().String()
+	cfg.API.TokenFile = filepath.Join(t.TempDir(), "token")
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	// Token creation runs before bind. A held port exercises that branch
+	// without starting an HTTP server.
+	if err := serveAPI(t.Context(), cfg.API, api.NewDemo(cfg), nil, log, nil); err == nil {
+		t.Fatal("occupied API listener unexpectedly started")
+	}
+	raw, err := os.ReadFile(cfg.API.TokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" || !strings.Contains(logs.String(), "login token created") {
+		t.Fatal("token creation did not complete")
+	}
+	if strings.Contains(logs.String(), token) {
+		t.Fatal("login token was logged")
+	}
+}
+
+func TestDryRunPropagatesProtectedPrefixes(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	raw := []byte("dns: {upstreams: [\"https://1.1.1.1/dns-query\"]}\n" +
+		"networks:\n  - {name: Home, cidr: 192.168.7.0/24, mode: split, target: direct}\n")
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	protected := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.7/32")}
+	out, err := dryRunOutput(configPath, filepath.Join(dir, "arp"), filepath.Join(dir, "rule-sets"), false, func(*model.Config) (netfilter.Topology, error) {
+		return netfilter.Topology{ProtectedPrefixes: protected}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out.Plan.ProtectedPrefixes, protected) {
+		t.Fatalf("ProtectedPrefixes = %v, want %v", out.Plan.ProtectedPrefixes, protected)
+	}
+	rules := out.Plan.Render()
+	for _, prefix := range protected {
+		if !strings.Contains(rules, "-d "+prefix.String()+" -j RETURN") {
+			t.Errorf("dry-run plan lost protected destination %s:\n%s", prefix, rules)
+		}
+	}
+
+	const profile = "synthetic-connection-secret"
+	const ruleSet = "synthetic-private-rule-set"
+	out.SingBox = []byte(profile)
+	out.RuleSets = map[string][]byte{"clients.json": []byte(ruleSet)}
+	for _, sensitive := range []bool{false, true} {
+		var got strings.Builder
+		writeDryRun(&got, out, t.TempDir(), sensitive)
+		text := got.String()
+		if strings.Contains(text, profile) != sensitive || strings.Contains(text, ruleSet) != sensitive ||
+			!strings.Contains(text, "# jumps\niptables") {
+			t.Fatalf("unexpected dry-run output (sensitive=%t): %q", sensitive, text)
+		}
+	}
+}
+
+func TestDryRunPreservesRoutingAcrossConfigMigration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	raw := []byte(`schema_version: 1
+groups:
+  - name: Block
+    target: block
+    entries: [blocked.example]
+  - name: Direct
+    target: direct
+    entries: [work.example, 198.51.100.0/24, excluded.example]
+    disabled_entries: [excluded.example]
+`)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dryRun := func() compile.Output {
+		t.Helper()
+		out, err := dryRunOutput(path, filepath.Join(dir, "arp"), filepath.Join(dir, "rule-sets"), false, func(*model.Config) (netfilter.Topology, error) {
+			return netfilter.Topology{}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := dryRun()
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(raw) {
+		t.Fatalf("read-only dry-run changed the legacy configuration: %q, %v", got, err)
+	}
+	if err := configstore.Migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	if after := dryRun(); !reflect.DeepEqual(before, after) {
+		t.Fatal("disk migration changed the compiled routing or firewall configuration")
+	}
+}
+
+func TestDryRunReportsProtectedPrefixReadFailure(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(configPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readErr := errors.New("route feed unavailable")
+	_, err := dryRunOutput(configPath, filepath.Join(dir, "arp"), filepath.Join(dir, "rule-sets"), true, func(*model.Config) (netfilter.Topology, error) {
+		return netfilter.Topology{}, readErr
+	})
+	if !errors.Is(err, readErr) {
+		t.Fatalf("dry-run must propagate protected prefix read failures: %v", err)
+	}
+
+	_, err = dryRunOutput(configPath, filepath.Join(dir, "arp"), filepath.Join(dir, "rule-sets"), true, func(*model.Config) (netfilter.Topology, error) {
+		return netfilter.Topology{ScopeUnavailable: "configured DNS address is not present"}, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "configured DNS address is not present") {
+		t.Fatalf("dry-run did not reject unavailable scope: %v", err)
+	}
+}
+
+func TestDryRunRejectsUnverifiedRouterVPNForDNS(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	cfg := &model.Config{Connections: []model.Connection{{
+		ID: "local", Name: "Local", Type: model.ConnSingBox,
+		Outbound: map[string]any{"type": "direct", "bind_interface": "lo"},
+	}}}
+	cfg.Defaults()
+	cfg.DNS.Route, cfg.DNS.Connection = "connection", "local"
+	cfg.DNS.Upstreams = []string{"tls://192.0.2.53"}
+	if err := configstore.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, err := dryRunOutput(path, "", dir, true, func(*model.Config) (netfilter.Topology, error) {
+		return netfilter.Topology{}, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "not a verified outbound VPN") {
+		t.Fatalf("dry-run accepted a non-VPN DNS interface: %v", err)
+	}
+}

@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/n0namenull/axui/tools"
+	"github.com/ordo-systems/keen-proxy/tools"
 	"golang.org/x/sys/unix"
 )
 
@@ -42,7 +42,7 @@ func newEntware(prefix, exe, config, goarch string, log *slog.Logger) *Manager {
 	if !ok || !managedPaths(prefix, exe, config) {
 		return nil
 	}
-	return newManager(filepath.Join(prefix, "share/axui/release"), filepath.Join(prefix, "var/lib/axui/updates"),
+	return newManager(filepath.Join(prefix, "share/keenproxy/release"), filepath.Join(prefix, "var/lib/keenproxy/updates"),
 		prefix, filepath.Join(prefix, "bin/sh"), arch, "entware", log)
 }
 
@@ -51,7 +51,7 @@ func newOpenWrt(root, exe, config, goarch string, log *slog.Logger) *Manager {
 	if !ok || !openWrtPaths(root, exe, config) {
 		return nil
 	}
-	return newManager(filepath.Join(root, "usr/share/axui/release"), filepath.Join(root, "usr/share/axui/updates"),
+	return newManager(filepath.Join(root, "usr/share/keenproxy/release"), filepath.Join(root, "usr/share/keenproxy/updates"),
 		root, filepath.Join(root, "bin/sh"), arch, "openwrt", log)
 }
 
@@ -85,27 +85,27 @@ func newManager(metadata, dir, prefix, shell, arch, platform string, log *slog.L
 }
 
 func managedPaths(prefix, exe, config string) bool {
-	if config != filepath.Join(prefix, "etc/axui/config.yaml") {
+	if config != filepath.Join(prefix, "etc/keenproxy/config.yaml") {
 		return false
 	}
-	expected, err := filepath.EvalSymlinks(filepath.Join(prefix, "bin/axui"))
+	expected, err := filepath.EvalSymlinks(filepath.Join(prefix, "bin/keenproxy"))
 	if err != nil || exe != expected {
 		return false
 	}
-	return regularFile(filepath.Join(prefix, "etc/init.d/S99axui"), true)
+	return regularFile(filepath.Join(prefix, "etc/init.d/S99keenproxy"), true)
 }
 
 func openWrtPaths(root, exe, config string) bool {
-	if config != filepath.Join(root, "etc/axui/config.yaml") {
+	if config != filepath.Join(root, "etc/keenproxy/config.yaml") {
 		return false
 	}
-	expected, err := filepath.EvalSymlinks(filepath.Join(root, "usr/bin/axui"))
+	expected, err := filepath.EvalSymlinks(filepath.Join(root, "usr/bin/keenproxy"))
 	if err != nil || exe != expected {
 		return false
 	}
-	service := filepath.Join(root, "etc/init.d/axui")
+	service := filepath.Join(root, "etc/init.d/keenproxy")
 	release := filepath.Join(root, "etc/openwrt_release")
-	if !regularFile(service, true) || !hasExactLine(service, "# AxUI OpenWrt service") {
+	if !regularFile(service, true) || !hasExactLine(service, "# KeenProxy OpenWrt service") {
 		return false
 	}
 	if !regularFile(release, false) || !openWrtIdentity(release) {
@@ -234,10 +234,13 @@ func (m *Manager) startWorker(current installState, target releaseIdentity, inst
 		return err
 	}
 	defer log.Close()
-	// The installer rejects a record whose installed release is no longer the
-	// single supported build, so a stale record aborts before any replacement.
-	args := []string{"-c", worker, "axui-update", m.shell, filepath.Join(m.dir, "job"), target.tag,
-		"--version", target.tag, "--expect-current", current.Current, "--expect-variant", "micro"}
+	args := []string{"-c", worker, "keenproxy-update", m.shell, filepath.Join(m.dir, "job"), target.tag,
+		"--version", target.tag, "--expect-current", current.Current, "--expect-variant", current.Variant}
+	if target.variant == "lite" {
+		args = append(args, "--lite")
+	} else if target.variant == "micro" {
+		args = append(args, "--micro")
+	}
 	cmd := exec.Command(m.shell, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, log, log
@@ -275,13 +278,13 @@ func installerInput(dir string, script []byte) (*os.File, error) {
 func workerEnv(base []string, platform, prefix string) []string {
 	env := make([]string, 0, len(base)+2)
 	for _, entry := range base {
-		if strings.HasPrefix(entry, "AXUI_PLATFORM=") || strings.HasPrefix(entry, "AXUI_PREFIX=") {
+		if strings.HasPrefix(entry, "KEENPROXY_PLATFORM=") || strings.HasPrefix(entry, "KEENPROXY_PREFIX=") {
 			continue
 		}
 		env = append(env, entry)
 	}
 	if platform != "" {
-		env = append(env, "AXUI_PLATFORM="+platform)
+		env = append(env, "KEENPROXY_PLATFORM="+platform)
 	}
-	return append(env, "AXUI_PREFIX="+prefix)
+	return append(env, "KEENPROXY_PREFIX="+prefix)
 }

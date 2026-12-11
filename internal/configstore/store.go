@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 )

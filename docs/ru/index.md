@@ -1,5 +1,5 @@
 ---
-title: AxUI
+title: KeenProxy
 hide:
   - navigation
   - toc
@@ -10,17 +10,21 @@ hide:
 <section class="kp-hero" markdown>
 <div class="kp-hero__text" markdown>
 
-![Логотип AxUI](../assets/logo.png){ .kp-hero__logo width="72" }
+![Логотип KeenProxy](../assets/logo.png){ .kp-hero__logo width="72" }
 
 # Ваша сеть — ваши маршруты
 
-Выборочная маршрутизация, рассчитанная на роутеры с 128 МиБ памяти. Выбирайте, какие устройства, домены, адреса и UDP-порты идут через один туннель VLESS, напрямую или блокируются. Проверка памяти в Linux-контейнере относится только к испытанной нагрузке и не является сертификацией аппаратного роутера.
+Выборочная маршрутизация трафика для роутеров Keenetic и Netcraze с Entware. Выбирайте, какие устройства, домены, адреса и страны идут через туннель, напрямую или блокируются, — в одной веб-панели.
 
 <div class="kp-actions" markdown>
-[Начать работу](getting-started.md){ .md-button .md-button--primary }
+[:material-play: Открыть демо](../demo/){ .md-button .md-button--primary }
+[Начать работу](getting-started.md){ .md-button }
 </div>
 
 </div>
+
+[![Обзор веб-панели KeenProxy с синтетическим трафиком](../assets/screenshots/ru-landing-overview.png){ .kp-hero__shot }](../demo/)
+
 </section>
 
 <section class="kp-section" markdown>
@@ -40,25 +44,25 @@ hide:
 <div class="kp-card" markdown>
 :material-earth:{ .kp-card__icon }
 
-### Группы доменов, IP и UDP-портов
+### Группы доменов, IP и стран
 
-Направляйте вручную заданные домены, CIDR и UDP-порты через VLESS, Direct или Block.
+Маршрутизация по домену, CIDR или стране — в том числе с исключениями вроде «всё, кроме России».
 </div>
 
 <div class="kp-card" markdown>
 :material-vpn:{ .kp-card__icon }
 
-### Одно лёгкое соединение
+### Разные типы соединений
 
-Одно встроенное соединение VLESS поверх TCP — без защиты транспорта, с TLS или Reality. Внешний клиент не нужен.
+WireGuard, AmneziaWG, встроенный TrustTunnel, профили sing-box, подписки поставщиков и подключения через готовый интерфейс роутера. Для TrustTunnel отдельный клиент не нужен.
 </div>
 
 <div class="kp-card" markdown>
 :material-shield-sync:{ .kp-card__icon }
 
-### Ограничения по архитектуре
+### Резервирование
 
-Лимиты конфигурации и производственные настройки рантайма рассчитаны на проверку демона с пределом 64 МиБ.
+Переход на другое соединение при отказе и возврат после восстановления.
 </div>
 
 <div class="kp-card" markdown>
@@ -66,7 +70,7 @@ hide:
 
 ### DNS и блок-листы
 
-Локальный DNS UDP/TCP с резолверами DoH/DoT, выбором маршрута DNS и группами блокировки.
+Локальный DNS-фронтенд с резолверами DoH/DoT, выбором маршрута для DNS и блок-листами на уровне DNS.
 </div>
 
 <div class="kp-card" markdown>
@@ -74,7 +78,7 @@ hide:
 
 ### Проверка перед применением
 
-Все изменения попадают в общий черновик. Примените его или отмените; проверка указывает неверные поля.
+Все изменения попадают в общий черновик. Примените его, когда готовы, или отмените; журналы объясняют результат.
 </div>
 
 </div>
@@ -90,13 +94,13 @@ hide:
 <div class="kp-step" markdown>
 ### Добавьте соединение
 
-Вставьте одну ссылку VLESS и проверьте разобранные параметры.
+Импортируйте файл WireGuard или ссылку подключения либо воспользуйтесь мастером.
 </div>
 
 <div class="kp-step" markdown>
 ### Создайте группы
 
-Соберите домены, адреса или UDP-порты и выберите, куда их направить.
+Соберите домены, адреса или страны и выберите, куда их направить.
 </div>
 
 <div class="kp-step" markdown>
@@ -107,7 +111,7 @@ hide:
 
 </div>
 
-AxUI также следит за своими правилами перехвата. На совместимых прошивках Keenetic/Netcraze хук netfilter запускает проверку после изменений firewall; периодический сторож работает везде, включая OpenWrt. [Как устроено восстановление правил](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
+KeenProxy также следит за своими правилами перехвата. На совместимых прошивках Keenetic/Netcraze хук netfilter запускает проверку после изменений firewall; периодический сторож работает везде, включая OpenWrt. [Как устроено восстановление правил](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
 
 </section>
 
@@ -118,11 +122,18 @@ AxUI также следит за своими правилами перехва
 <div class="kp-gallery" markdown>
 
 <figure markdown>
+[![Группы доменов, маршруты и наблюдаемые адреса](../assets/screenshots/ru-rules.png)](user-guide.md)
 <figcaption>Правила</figcaption>
 </figure>
 
 <figure markdown>
-<figcaption>Соединение</figcaption>
+[![Профили соединений и маршруты](../assets/screenshots/ru-connections.png)](user-guide.md)
+<figcaption>Соединения</figcaption>
+</figure>
+
+<figure markdown>
+[![Диагностика выбранного соединения](../assets/screenshots/ru-diagnostics.png)](user-guide.md)
+<figcaption markdown>Диагностика. [Как скачать ZIP на роутере](troubleshooting.md#download-the-diagnostic-zip).</figcaption>
 </figure>
 
 </div>
@@ -131,16 +142,18 @@ AxUI также следит за своими правилами перехва
 
 <section class="kp-cta" markdown>
 
-## Обзор панели
+## Попробуйте в браузере
 
-В обзоре описаны рабочий процесс Micro и политики маршрутизации.
+Демо запускает настоящую веб-панель с синтетическими данными. Роутер и учётные данные не нужны.
 
 <div class="kp-actions" markdown>
-[Читать обзор](overview.md){ .md-button .md-button--primary }
+[:material-play: Открыть демо](../demo/){ .md-button .md-button--primary }
+[Читать обзор](overview.md){ .md-button }
 </div>
 
-<p class="kp-note">AxUI — экспериментальный проект. Совместимость зависит от архитектуры роутера, прошивки, возможностей ядра и состава сборки.</p>
+<p class="kp-note">KeenProxy — экспериментальный проект. Совместимость зависит от архитектуры роутера, прошивки, возможностей ядра и состава сборки.</p>
 
+Если KeenProxy вам пригодился, можно [поддержать проект на Boosty](https://boosty.to/ordosystems/donate).
 { .kp-note }
 
 </section>

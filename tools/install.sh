@@ -2,7 +2,7 @@
 # Entware installer. Run with /opt/bin/sh on Keenetic (firmware /bin/sh differs).
 set -eu
 
-fail() { echo "axUI: $*" >&2; exit 1; }
+fail() { echo "keenProxy: $*" >&2; exit 1; }
 usage() {
     echo 'Usage: install.sh [--prefix /opt] --binary PATH'
     echo 'Installs files only; preserves configuration and does not start/restart services.'
@@ -24,20 +24,20 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 case "$prefix" in /*) ;; *) fail 'prefix must be an absolute path' ;; esac
-[ -n "$binary" ] && [ -f "$binary" ] && [ -x "$binary" ] || fail '--binary must name an executable AxUI build for this router'
+[ -n "$binary" ] && [ -f "$binary" ] && [ -x "$binary" ] || fail '--binary must name an executable KeenProxy build for this router'
 
-dest="$prefix/bin/axui"
+dest="$prefix/bin/keenproxy"
 if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then
     fail "destination must be absent or a regular file (not a symlink): $dest"
 fi
 
 # Stage beside the destination so replacement by rename is atomic.
 mkdir -p "$prefix/bin"
-staged=$(mktemp "$prefix/bin/.axui-install.XXXXXX")
+staged=$(mktemp "$prefix/bin/.keenproxy-install.XXXXXX")
 trap 'rm -f "$staged"' 0
 trap 'exit 1' HUP INT TERM
 
 cp "$binary" "$staged"
 chmod 755 "$staged"
 mv -f "$staged" "$dest"
-echo "Installed into $prefix/bin. Configuration preserved. Restart AxUI to load the new build."
+echo "Installed into $prefix/bin. Configuration preserved. Restart KeenProxy to load the new build."

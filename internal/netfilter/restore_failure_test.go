@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 func TestApplyReportsLegacyRestoreFailureLocation(t *testing.T) {
@@ -16,7 +16,7 @@ func TestApplyReportsLegacyRestoreFailureLocation(t *testing.T) {
 		{"rule", `/-j TPROXY/`, `"iptables-restore: line " NR " failed"`, "append_rule", ChainUDP, "TPROXY"},
 		{"commit", `/^COMMIT$/ && table == "*mangle"`, `"iptables-restore: line " NR " failed"`, "commit", "", ""},
 		{"legacy parameter error", `/-j TPROXY/`, `"Error occurred at line: " NR`, "append_rule", ChainUDP, "TPROXY"},
-		{"nft rule error", `/-j TPROXY/`, `"iptables-restore: line " NR ": RULE_APPEND failed (Invalid argument): rule in chain AXUI_UDP"`, "append_rule", ChainUDP, "TPROXY"},
+		{"nft rule error", `/-j TPROXY/`, `"iptables-restore: line " NR ": RULE_APPEND failed (Invalid argument): rule in chain KEENPROXY_UDP"`, "append_rule", ChainUDP, "TPROXY"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			restore := filepath.Join(t.TempDir(), "iptables-restore")

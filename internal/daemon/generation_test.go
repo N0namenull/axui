@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // pauseDomainContext holds refresh immediately after it reads the applied policy.
@@ -35,14 +35,12 @@ func (c *pauseDomainContext) Done() <-chan struct{} {
 
 func TestDomainRefreshDoesNotDialReplacementEngine(t *testing.T) {
 	var connects atomic.Int32
-	proxy := httptest.NewUnstartedServer(nil)
-	proxy.Config.ConnState = func(conn net.Conn, state http.ConnState) {
-		if state == http.StateNew {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
 			connects.Add(1)
-			_ = conn.Close()
 		}
-	}
-	proxy.Start()
+		w.WriteHeader(http.StatusBadGateway)
+	}))
 	defer proxy.Close()
 	d := New(Options{RuleSetDir: t.TempDir()})
 	defer d.eng.Close()
@@ -54,7 +52,7 @@ func TestDomainRefreshDoesNotDialReplacementEngine(t *testing.T) {
 	d.live.Store(cfg)
 	startCore := func(port string) {
 		t.Helper()
-		if changed, err := d.eng.Apply([]byte(fmt.Sprintf(`{"outbounds":[{"type":"vless","tag":"vpn","server":"127.0.0.1","server_port":%s,"uuid":"11111111-2222-3333-4444-555555555555"}]}`, port))); err != nil || !changed {
+		if changed, err := d.eng.Apply([]byte(fmt.Sprintf(`{"outbounds":[{"type":"http","tag":"vpn","server":"127.0.0.1","server_port":%s}]}`, port))); err != nil || !changed {
 			t.Fatalf("apply core: changed=%v err=%v", changed, err)
 		}
 	}
@@ -87,15 +85,15 @@ func TestDomainRefreshDoesNotDialReplacementEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := connects.Load(); got != 0 {
-		t.Fatalf("stale refresh opened %d connection(s) through the replacement core", got)
+		t.Fatalf("stale refresh sent %d CONNECT request(s) through the replacement core", got)
 	}
 	// The same policy admitted after the restart must still reach the selected
-	// proxy. The fixture closes each socket rather than serving DNS.
+	// proxy. This proxy deliberately declines CONNECT rather than serving DNS.
 	if _, err := d.RefreshDomains(ctx, []string{"one.test"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := connects.Load(); got != 1 {
-		t.Fatalf("fresh refresh opened %d connections, want 1", got)
+		t.Fatalf("fresh refresh sent %d CONNECT requests, want 1", got)
 	}
 }
 

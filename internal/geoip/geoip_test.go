@@ -22,8 +22,8 @@ import (
 	"testing/iotest"
 	"time"
 
-	. "github.com/n0namenull/axui/internal/geoip"
-	"github.com/n0namenull/axui/internal/geoip/geoiptest"
+	. "github.com/ordo-systems/keen-proxy/internal/geoip"
+	"github.com/ordo-systems/keen-proxy/internal/geoip/geoiptest"
 )
 
 var testNets = map[string]string{
@@ -68,25 +68,6 @@ func prefixes(p []netip.Prefix) string {
 		s = append(s, x.String())
 	}
 	return strings.Join(s, ",")
-}
-
-func TestPrefixesBounded(t *testing.T) {
-	db := openDB(t, testDB(t))
-	defer db.Close()
-	got, err := db.PrefixesBounded([]string{"ru"}, 4)
-	if err != nil || len(got["RU"]) != 3 {
-		t.Fatalf("bounded prefixes: %v, %v", got, err)
-	}
-	for _, tc := range []struct {
-		codes []string
-		limit int
-	}{
-		{[]string{"ru"}, 2}, {[]string{"missing"}, 8}, {nil, 8}, {[]string{"ru"}, 0},
-	} {
-		if _, err := db.PrefixesBounded(tc.codes, tc.limit); err == nil {
-			t.Errorf("PrefixesBounded(%v, %d) unexpectedly succeeded", tc.codes, tc.limit)
-		}
-	}
 }
 
 func TestLookupAndPrefixes(t *testing.T) {

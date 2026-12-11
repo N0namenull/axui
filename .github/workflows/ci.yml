@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [micro-128mb]
   pull_request:
   workflow_call:
     inputs:
@@ -36,6 +34,15 @@ jobs:
           # The first parent of the pull request merge commit is its base.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
+      - name: Check preset catalog freshness for version bumps
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base_version=$(git show HEAD^1:version.txt)
+          if [[ "$(cat version.txt)" != "$base_version" ]]; then
+            python3 tools/update-presets.py --check
+          fi
       - name: Read pinned Go version
         id: go-version
         run: |
@@ -62,7 +69,7 @@ jobs:
       - name: Frontend production build
         if: ${{ !inputs.skip_payload_builds }}
         working-directory: web
-        run: npm run build:micro
+        run: npm run build
 
   race:
     name: Go race detector
@@ -106,10 +113,21 @@ jobs:
         if: steps.scope.outputs.skip == 'false'
         run: make test-race
 
-  micro:
-    name: Micro 128 MiB
+  presets:
+    name: Preset catalog
     runs-on: ubuntu-24.04
-    # Real 128 MiB gate: production binary and fixed checkpoint, same fixture.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - run: make check-presets
+
+  memory:
+    name: Memory regression
+    runs-on: ubuntu-24.04
+    # Independent of stress and router builds. Full history is required for the fixed baseline.
     timeout-minutes: 60
     env:
       CGO_ENABLED: '0'
@@ -128,16 +146,95 @@ jobs:
         with:
           go-version: ${{ steps.go-version.outputs.version }}
           cache-dependency-path: go.sum
+      - name: Memory regression
+        run: make memory-regression
+      - name: Preserve memory evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            .agents-work/memory-regression/*/results/
+            .agents-work/memory-regression/*/container-tmp/
+            .agents-work/memory-regression/*/manifest.txt
+            .agents-work/memory-regression/*/*-build-info.txt
+            .agents-work/memory-regression/*/*-build.log
+            .agents-work/memory-regression/*/cleanup.log
+            .agents-work/memory-regression/*/exit-code
+
+  stress:
+    name: AWG stress (320 MiB)
+    runs-on: ubuntu-24.04
+    # Current daemon only. No baseline history and no Node toolchain.
+    timeout-minutes: 60
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
+      - name: AWG 320 stress
+        run: make memory-stress
+      - name: Preserve AWG stress evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: awg-stress-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            .agents-work/memory-regression/*/results/
+            .agents-work/memory-regression/*/container-tmp/
+            .agents-work/memory-regression/*/manifest.txt
+            .agents-work/memory-regression/*/*-build-info.txt
+            .agents-work/memory-regression/*/*-build.log
+            .agents-work/memory-regression/*/cleanup.log
+            .agents-work/memory-regression/*/exit-code
+
+  micro:
+    name: Micro 128 MiB
+    runs-on: ubuntu-24.04
+    # Real 128 MiB micro gate: the production micro binary with the embedded
+    # micro UI. Requires Node for web/dist-micro and privileged Docker.
+    timeout-minutes: 60
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: 128 MiB gate
-        run: make memory
-      - name: Remeasure the fixed Micro checkpoint
-        run: sh test/memory/run.sh --reference
-      - name: Preserve memory evidence
+      - name: Micro 128 MiB gate
+        run: make memory-micro
+      - name: Preserve micro evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -151,7 +248,6 @@ jobs:
             .agents-work/memory-regression/*/manifest.txt
             .agents-work/memory-regression/*/*-build-info.txt
             .agents-work/memory-regression/*/*-build.log
-            .agents-work/memory-regression/*/reference-web.log
             .agents-work/memory-regression/*/cleanup.log
             .agents-work/memory-regression/*/exit-code
 
@@ -183,7 +279,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Router cross-builds
-        run: make build-router-ci
+        run: make build-router-ci build-router-lite-ci build-router-micro-ci
 
   integration:
     name: Network integration
@@ -267,11 +363,6 @@ jobs:
         with:
           go-version: ${{ steps.go-version.outputs.version }}
           cache-dependency-path: go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - name: OpenWrt 24.10.5
         run: make integration-openwrt
       - name: OpenWrt 24.10.6
@@ -305,11 +396,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - name: Prepare legacy IPv6 Netfilter for the update guard
         if: matrix.arch == 'arm64'
         run: |
@@ -329,8 +415,8 @@ jobs:
   # These scans catch accidental leaks. They are not a security gate: a pull
   # request can change this workflow, the wrapper, and the scanner policy.
   secrets-branch:
-    name: Secret scan (branch changes)
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    name: Secret scan (pull request)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -340,16 +426,11 @@ jobs:
           persist-credentials: false
       # The full-history checkout of the merge commit already contains the head
       # commit as its second parent, so no extra pull request ref is fetched.
-      - name: Scan the commits introduced by this change
+      - name: Scan commits introduced by the pull request
         env:
-          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          SCAN_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [[ "$SCAN_BASE" == 0000000000000000000000000000000000000000 ]]; then
-            bash tools/scan-secrets.sh history
-          else
-            bash tools/scan-secrets.sh range "$SCAN_BASE" "$SCAN_HEAD"
-          fi
+          SCAN_BASE: ${{ github.event.pull_request.base.sha }}
+          SCAN_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: tools/scan-secrets.sh range "$SCAN_BASE" "$SCAN_HEAD"
 
   secrets-history:
     name: Secret scan (history)

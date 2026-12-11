@@ -3,14 +3,15 @@ import { register } from 'node:module'
 import { beforeEach, test } from 'node:test'
 import 'naive-ui'
 import { ApiError, api, setUnauthorizedHandler } from '../src/api.ts'
-import type { Config, Device, Session, Status } from '../src/types.ts'
+import { resetClientOverride } from '../src/clientRouting.ts'
+import { moveGroup, udpPortsFromText } from '../src/groups.ts'
+import { addNativeRuleSet, removeNativeRuleSet, replaceNativeRuleSet, setNativeRuleSetGroups } from '../src/nativeRuleSets.ts'
+import type { Client, Config, Device, Session, Status } from '../src/types.ts'
 
 register('./local-ts-resolver.mjs', import.meta.url)
 // The store's startup imports need both the resolver and the document in place.
 Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: {} } })
-// Runtime-selected module boundary: the store's i18n startup requires the
-// document shim installed above, so a static import cannot work here.
-const { authed, store } = await import('../src/store.ts').finally(() => {
+const { authed, store, isEditorOnlyClient, markEditorOnlyClient } = await import('../src/store.ts').finally(() => {
   Reflect.deleteProperty(globalThis, 'document')
 })
 
@@ -22,14 +23,29 @@ function config(): Config {
     intercept: { mode: 'redirect', tcp_port: 12345, udp_port: 12346, fwmark: 1, route_table: 100 },
     geoip: { databases: [] },
     filters: { sources: [], exceptions: [] },
-    connections: [], groups: [], networks: [], clients: [],
+    connections: [], subscriptions: [], groups: [], networks: [], clients: [],
   }
+}
+
+function scopedConfig(): Config {
+  const c = config()
+  c.intercept.mode = 'tproxy'
+  c.connections = [
+    { id: 'work', name: 'Work VPN', type: 'singbox', outbound: { type: 'direct', bind_interface: 'tun0' } },
+  ]
+  c.groups = [{ name: 'Work', target: 'work', entries: ['example.com', '10.20.0.0/16'] }]
+  c.openwrt_scope = {
+    ingress: 'br0', group: 'Work', dns_listen: '192.168.1.5:15354',
+    dns_upstream: 'udp://10.77.0.53', tcp_port: 18082, reply_mark: 12,
+  }
+  return c
 }
 
 function status(started: string): Status {
   return {
     started, mode: 'redirect', dns: ':5353', firewall: true, restored: 0,
     sources: 0, connections: 0, groups: 0, entries: 0, clients: 0, online_devices: 0,
+    geoip: { loaded: false }, conn_countries: null,
   }
 }
 
@@ -40,6 +56,370 @@ beforeEach(() => {
   store.state.status = null
   store.state.statusError = ''
   store.state.devices = []
+})
+
+test('the shared draft treats empty and omitted additional ingress interfaces alike', () => {
+  const draft = config()
+  draft.lan.additional_interfaces = []
+  store.setDraft(draft)
+  assert.equal(store.dirty.value, false)
+  assert.equal(Object.hasOwn(store.state.config!.lan, 'additional_interfaces'), false)
+
+  const withAdditional = config()
+  withAdditional.lan.additional_interfaces = ['br-guest', 'wg0']
+  store.setDraft(withAdditional)
+  assert.equal(store.dirty.value, true)
+  assert.deepEqual(store.state.config!.lan.additional_interfaces, ['br-guest', 'wg0'])
+  store.discard()
+  assert.equal(store.dirty.value, false)
+})
+
+test('Apply leaves invalid LAN sources in the editable draft without sending a PUT', async (t) => {
+  const baseline = store.state.saved
+  const save = t.mock.method(api, 'saveConfig', async (snapshot: Config) => snapshot)
+  t.mock.method(api, 'status', async () => status('now'))
+  const draft = config()
+  draft.networks = [{ name: 'Home', cidr: '2001:db8::/32', mode: 'off' }]
+  draft.clients = [{ name: 'Phone', mac: '02:00:00:00:00:10', ip: 'fe80::1%eth0' }]
+  store.setDraft(draft)
+  const editable = store.state.config!
+  await assert.rejects(store.apply(), /networks\[0\]\.cidr/)
+  editable.networks![0].cidr = '192.168.7.0/24'
+  await assert.rejects(store.apply(), /clients\[0\]\.ip/)
+  assert.equal(save.mock.calls.length, 0)
+  assert.equal(store.state.saved, baseline)
+  assert.equal(editable.clients![0].ip, 'fe80::1%eth0')
+  assert.equal(store.dirty.value, true)
+
+  editable.clients![0].ip = '192.168.7.10'
+  await store.apply()
+  assert.equal(store.applied.value?.clients?.[0].ip, '192.168.7.10')
+  assert.equal(store.dirty.value, false)
+})
+
+test('one validated rule set is shared by ordinary draft groups and takes effect only on Apply', async (t) => {
+  const initial = config()
+  initial.intercept.mode = 'tproxy'
+  initial.connections = [{ id: 'vpn', name: 'VPN', type: 'singbox', outbound: { type: 'direct', bind_interface: 'tun0' } }]
+  initial.groups = [
+    { name: 'Direct', target: 'direct', entries: ['example.test'] },
+    { name: 'Via VPN', target: 'vpn', entries: [] },
+    { name: 'Blocked', target: 'block', entries: ['blocked.test'] },
+    { name: 'GeoIP', target: 'direct', entries: [], categories: ['CATEGORY'] },
+    { name: 'No geo selectors', target: 'direct', entries: [], countries: [], categories: [] },
+    { name: 'Voice', target: 'direct', entries: [], udp_ports: ['3478'] },
+  ]
+  store.setDraft(initial)
+  store.state.saved = JSON.stringify(store.state.config)
+  const draft = store.state.config!
+  const [direct, vpn] = draft.groups!
+  const save = t.mock.method(api, 'saveConfig', async (snapshot: Config) => snapshot)
+  t.mock.method(api, 'status', async () => status('applied'))
+  const source = addNativeRuleSet(draft, {
+    name: 'Shared', digest: 'c'.repeat(64), url: 'https://downloads.example/rules.srs',
+  }, new Set(draft.groups))
+
+  assert.match(source.id, /^[a-z0-9][a-z0-9-]{0,39}$/)
+  assert.equal(store.dirty.value, true)
+  assert.equal(store.applied.value?.native_rule_sets, undefined)
+  assert.equal(save.mock.callCount(), 0)
+  assert.deepEqual(draft.groups!.map(group => group.native_rule_sets), [[source.id], [source.id], undefined, undefined, [source.id], undefined])
+  assert.deepEqual(direct!.entries, ['example.test'])
+
+  setNativeRuleSetGroups(draft, source.id, new Set([vpn!]))
+  await store.apply()
+  const sent = save.mock.calls[0]!.arguments[0]
+  assert.deepEqual(sent.native_rule_sets, [source])
+  assert.deepEqual(sent.groups!.map(group => group.native_rule_sets), [undefined, [source.id], undefined, undefined, undefined, undefined])
+  assert.equal(store.dirty.value, false)
+
+  removeNativeRuleSet(store.state.config!, source.id)
+  assert.equal(store.state.config!.native_rule_sets, undefined)
+  assert.equal(store.state.config!.groups![1]!.native_rule_sets, undefined)
+  assert.equal(store.applied.value?.groups?.[1]?.native_rule_sets?.[0], source.id)
+  store.discard()
+  assert.deepEqual(store.state.config!.native_rule_sets, [source])
+  assert.deepEqual(store.state.config!.groups![1]!.native_rule_sets, [source.id])
+})
+
+test('a scope reservation excludes the named group from native references before Apply', () => {
+  store.setDraft(scopedConfig())
+  const draft = store.state.config!
+  const source = addNativeRuleSet(draft, { name: 'Standalone file', digest: 'd'.repeat(64) }, new Set(draft.groups))
+  assert.equal(draft.groups![0]!.native_rule_sets, undefined)
+  assert.equal(Object.hasOwn(source, 'url'), false)
+})
+
+test('replacing a native SRS file keeps its ID and group routing until Apply', async (t) => {
+  const saved = config()
+  const original = { id: 'media', name: 'Media', digest: 'c'.repeat(64), url: 'https://downloads.example/rules.srs' }
+  const replacement = { name: 'Media', digest: 'd'.repeat(64) }
+  saved.native_rule_sets = [original]
+  saved.groups = [{ name: 'Media group', target: 'direct', entries: ['example.test'], native_rule_sets: [original.id] }]
+  store.setDraft(saved)
+  store.state.saved = JSON.stringify(saved)
+  const save = t.mock.method(api, 'saveConfig', async (snapshot: Config) => snapshot)
+  t.mock.method(api, 'status', async () => status('applied'))
+  const draft = store.state.config!
+  const source = draft.native_rule_sets![0]!
+  assert.equal(replaceNativeRuleSet(draft, source, replacement), true)
+  assert.deepEqual(store.applied.value?.native_rule_sets, [original])
+  assert.equal(save.mock.callCount(), 0)
+  store.discard()
+  const restored = store.state.config!
+  assert.equal(replaceNativeRuleSet(restored, source, replacement), false)
+  assert.deepEqual(restored.native_rule_sets, [original])
+  assert.equal(replaceNativeRuleSet(restored, restored.native_rule_sets![0]!, replacement), true)
+  await store.apply()
+  const sent = save.mock.calls[0]!.arguments[0]
+  assert.deepEqual(sent.native_rule_sets, [{ id: original.id, ...replacement }])
+  assert.deepEqual(sent.groups, saved.groups)
+})
+
+test('a manual SRS URL check never writes while edits are pending, even on a token retry', async (t) => {
+  const saved = config()
+  saved.revision = 'applied:a'
+  saved.native_rule_sets = [{ id: 'remote', name: 'Remote', digest: 'c'.repeat(64), url: 'https://downloads.example/rules.srs' }]
+  store.setDraft(saved)
+  store.state.saved = JSON.stringify(saved)
+  const refresh = t.mock.method(api, 'refreshNativeRuleSet', async () => {
+    throw new ApiError(403, 'Panel token required', 'panel_token_required')
+  })
+
+  await assert.rejects(store.refreshNativeRuleSet('remote'), { code: 'panel_token_required' })
+  store.state.config!.groups!.push({ name: 'Work', target: 'direct', entries: ['example.test'] })
+  assert.equal(await store.refreshNativeRuleSet('remote', 'secret'), false)
+  assert.equal(await store.refreshNativeRuleSet('remote'), false)
+  assert.equal(refresh.mock.callCount(), 1)
+
+  const apply = t.mock.method(api, 'saveConfig', async (snapshot: Config) => snapshot)
+  t.mock.method(api, 'status', async () => status('applied'))
+  await store.apply()
+  const sent = apply.mock.calls[0]!.arguments[0]
+  assert.equal(sent.revision, 'applied:a')
+  assert.deepEqual(sent.groups, [{ name: 'Work', target: 'direct', entries: ['example.test'] }])
+})
+
+test('a successful manual SRS URL check adopts its new revision after an overlapping poll', async (t) => {
+  const base = config()
+  base.revision = 'applied:a'
+  const source = { id: 'remote', name: 'Remote', digest: 'c'.repeat(64), url: 'https://downloads.example/rules.srs' }
+  base.native_rule_sets = [source]
+  store.setDraft(base)
+  store.state.saved = JSON.stringify(base)
+  const updated = { ...base, revision: 'refreshed:b', native_rule_sets: [{ ...source, digest: 'd'.repeat(64) }] }
+  const old = Promise.withResolvers<Config>()
+  let reading = 0
+  t.mock.method(api, 'config', async () => reading++ === 0 ? old.promise : updated)
+  t.mock.method(api, 'refreshNativeRuleSet', async () => {})
+
+  const poll = store.syncConfig()
+  const refresh = store.refreshNativeRuleSet(source.id)
+  await Promise.resolve()
+  old.resolve(base)
+  await poll
+  assert.equal(await refresh, true)
+  assert.equal(store.state.config?.revision, updated.revision)
+  assert.deepEqual(store.state.config?.native_rule_sets, updated.native_rule_sets)
+  assert.equal(store.dirty.value, false)
+})
+
+test('ordinary DNS actions stay excluded while either the draft or applied config reserves a group', () => {
+  const draft = scopedConfig()
+  const scoped = draft.openwrt_scope!
+  store.setDraft(draft)
+  assert.equal(store.scopeGroupState('Work'), 'draft')
+  store.state.saved = JSON.stringify(draft)
+  assert.equal(store.scopeGroupState('Work'), 'applied')
+  store.removeOpenWrtScope()
+  assert.equal(store.scopeGroupState('Work'), 'appliedOnly')
+  store.state.config!.openwrt_scope = { ...scoped, group: 'Other' }
+  assert.equal(store.scopeGroupState('Other'), 'draft')
+  assert.equal(store.scopeGroupState('Work'), 'appliedOnly')
+  assert.equal(store.scopeGroupState('Ordinary'), undefined)
+})
+
+test('Undo restores edited scope fields and follows its draft group rename', () => {
+  store.setDraft(scopedConfig())
+  store.state.saved = JSON.stringify(store.state.config)
+  const draft = store.state.config!
+  const group = draft.groups![0]!
+  draft.openwrt_scope!.tcp_port = 18083
+  store.removeOpenWrtScope()
+  store.renameGroup(group, 'Work VPN')
+  draft.lan.wan = 'eth1'
+  assert.equal(store.scopeGroupState('Work'), 'appliedOnly')
+  assert.equal(store.scopeGroupState('Work VPN'), 'appliedOnly')
+  store.undoOpenWrtScopeRemoval()
+  assert.equal(draft.openwrt_scope?.group, 'Work VPN')
+  assert.equal(draft.openwrt_scope?.tcp_port, 18083)
+  assert.equal(store.scopeGroupState('Work VPN'), 'applied')
+  assert.equal(draft.lan.wan, 'eth1')
+  assert.equal(group.name, 'Work VPN')
+  assert.equal(store.applied.value?.openwrt_scope?.group, 'Work')
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, false)
+})
+
+test('a fresh scope replaces an Undo-only draft instead of resurrecting its settings', () => {
+  store.setDraft(scopedConfig())
+  store.removeOpenWrtScope()
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, true)
+  store.configureOpenWrtScope()
+  assert.deepEqual(store.state.config!.openwrt_scope, {
+    ingress: '', group: '', dns_listen: '', dns_upstream: '', tcp_port: 0, reply_mark: 0,
+  })
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, false)
+  store.removeOpenWrtScope()
+  store.undoOpenWrtScopeRemoval()
+  assert.equal(store.state.config!.openwrt_scope?.group, '')
+})
+
+test('preset staging keeps scope Undo, but Discard and draft replacement clear it', () => {
+  store.setDraft(scopedConfig())
+  store.state.saved = JSON.stringify(store.state.config)
+  store.removeOpenWrtScope()
+  store.setDraft(JSON.parse(JSON.stringify(store.state.config)), { preserveUndo: true })
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, true)
+  store.undoOpenWrtScopeRemoval()
+  assert.equal(store.dirty.value, false)
+
+  store.removeOpenWrtScope()
+  store.discard()
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, false)
+  assert.equal(store.state.config!.openwrt_scope?.group, 'Work')
+  store.removeOpenWrtScope()
+  store.setDraft(config())
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, false)
+  store.undoOpenWrtScopeRemoval()
+  assert.equal(store.state.config!.openwrt_scope, undefined)
+})
+
+test('successful Apply commits scope removal and consumes Undo even when newer edits stay in draft', async (t) => {
+  const cfg = scopedConfig()
+  store.setDraft(cfg)
+  store.state.saved = JSON.stringify(cfg)
+  store.removeOpenWrtScope()
+  const reply = Promise.withResolvers<Config>()
+  const save = t.mock.method(api, 'saveConfig', (_cfg: Config) => reply.promise)
+  t.mock.method(api, 'status', async () => status('2026-12-03T10:00:00Z'))
+  const pending = store.apply()
+  const snapshot = save.mock.calls[0]!.arguments[0]
+  assert.equal(Object.hasOwn(snapshot, 'openwrt_scope'), false)
+  store.state.config!.lan.wan = 'eth1'
+  reply.resolve(snapshot)
+  await pending
+  store.undoOpenWrtScopeRemoval()
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, false)
+  assert.equal(store.state.config!.openwrt_scope, undefined)
+  assert.equal(store.state.config!.lan.wan, 'eth1')
+  assert.equal(store.applied.value?.lan.wan, 'eth0')
+})
+
+test('a pending Apply locks scope group renames without losing other draft edits', async (t) => {
+  store.setDraft(scopedConfig())
+  store.state.saved = JSON.stringify(store.state.config)
+  const draft = store.state.config!
+  const group = draft.groups![0]!
+  store.renameGroup(group, 'Work tunnel')
+
+  const reply = Promise.withResolvers<Config>()
+  const save = t.mock.method(api, 'saveConfig', (_cfg: Config) => reply.promise)
+  t.mock.method(api, 'status', async () => status('2026-12-03T10:00:00Z'))
+  const pending = store.apply()
+  store.renameGroup(group, 'Office tunnel')
+  draft.lan.wan = 'eth1'
+  reply.resolve(save.mock.calls[0]!.arguments[0])
+  await pending
+
+  assert.equal(group.name, 'Work tunnel')
+  assert.equal(store.applied.value?.openwrt_scope?.group, group.name)
+  assert.equal(store.state.config!.lan.wan, 'eth1')
+  store.removeOpenWrtScope()
+  assert.equal(store.scopeGroupState(group.name), 'appliedOnly')
+  store.renameGroup(group, 'Office tunnel')
+  assert.equal(group.name, 'Office tunnel')
+  assert.equal(store.scopeGroupState(group.name), 'appliedOnly')
+})
+
+test('the scope group in a pending or refused Apply stays reserved when the draft selection changes', async (t) => {
+  store.setDraft(scopedConfig())
+  const draft = store.state.config!
+  const group = draft.groups![0]!
+  draft.groups!.push({ ...group, name: 'Other' })
+  const reply = Promise.withResolvers<Config>()
+  t.mock.method(api, 'saveConfig', () => reply.promise)
+  const pending = assert.rejects(store.apply(), { code: 'panel_token_required' })
+
+  draft.openwrt_scope!.group = 'Other'
+  assert.equal(store.scopeGroupState('Work'), 'draft')
+  assert.equal(store.scopeGroupState('Other'), 'draft')
+  reply.reject(new ApiError(403, 'panel token required', 'panel_token_required'))
+  await pending
+
+  store.renameGroup(group, 'Office tunnel')
+  assert.equal(group.name, 'Work')
+  assert.equal(store.scopeGroupState('Work'), 'draft')
+  store.cancelTokenPrompt()
+  assert.equal(store.scopeGroupState('Work'), undefined)
+  assert.equal(store.scopeGroupState('Other'), 'draft')
+})
+
+test('entry validation projects out only an unfinished scope, not the ordinary draft or final Apply', async (t) => {
+  const draft = scopedConfig()
+  draft.openwrt_scope!.dns_upstream = ''
+  draft.groups![0]!.entries = ['example.com']
+  store.setDraft(draft)
+  const edited = structuredClone(draft)
+  edited.groups![0]!.entries.push('10.20.0.0/16')
+  const validate = t.mock.method(api, 'validateConfig', async (_cfg: Config) => ({ ok: true }))
+  const save = t.mock.method(api, 'saveConfig', async (cfg: Config) => cfg)
+  await store.validateDraftEdit(edited)
+  const body = validate.mock.calls[0]!.arguments[0]
+  assert.equal(body.openwrt_scope, undefined)
+  assert.deepEqual(body.groups, edited.groups)
+  assert.deepEqual(body.dns, edited.dns)
+  assert.equal(draft.openwrt_scope?.dns_upstream, '')
+  assert.deepEqual(draft.groups![0]!.entries, ['example.com'])
+
+  validate.mock.mockImplementationOnce(async () => { throw new Error('ordinary config rejected') })
+  await assert.rejects(() => store.validateDraftEdit(edited), { message: 'ordinary config rejected' })
+  assert.equal(store.invalidOpenWrtScope.value, true)
+  await assert.rejects(store.apply())
+  assert.equal(save.mock.callCount(), 0)
+
+  edited.openwrt_scope!.dns_upstream = 'udp://10.77.0.53'
+  await store.validateDraftEdit(edited)
+  assert.strictEqual(validate.mock.calls[2]!.arguments[0], edited)
+  store.setDraft(scopedConfig())
+  edited.groups![0]!.entries = ['example.com']
+  await store.validateDraftEdit(edited)
+  assert.strictEqual(validate.mock.calls[3]!.arguments[0], edited)
+})
+
+test('a new scope can be staged tunnel first and applied with its completed group', async (t) => {
+  const expected = scopedConfig()
+  const draft = store.state.config!
+  const tunnel = expected.connections![0]!
+  draft.intercept.mode = 'tproxy'
+  store.configureOpenWrtScope()
+  const validate = t.mock.method(api, 'validateConfig', async (_cfg: Config) => ({ ok: true }))
+  const save = t.mock.method(api, 'saveConfig', async (cfg: Config) => cfg)
+  t.mock.method(api, 'status', async () => status('2026-12-03T10:00:00Z'))
+
+  await store.validateDraftEdit({ ...draft, connections: [tunnel] })
+  const candidate = validate.mock.calls[0]!.arguments[0]
+  assert.equal(candidate.openwrt_scope, undefined)
+  assert.deepEqual(candidate.connections, [tunnel])
+  draft.connections!.push(tunnel)
+  await assert.rejects(store.apply())
+  assert.equal(save.mock.callCount(), 0)
+
+  draft.groups = expected.groups
+  draft.openwrt_scope = expected.openwrt_scope
+  await store.apply()
+  assert.equal(save.mock.callCount(), 1)
+  assert.deepEqual(save.mock.calls[0]!.arguments[0], expected)
+  assert.deepEqual(store.applied.value, expected)
 })
 
 test('Apply sends one snapshot and preserves edits made before the canonical reply', async (t) => {
@@ -70,8 +450,43 @@ test('Apply sends one snapshot and preserves edits made before the canonical rep
   assert.equal(draft.lan.interface, 'br-canonical')
   assert.deepEqual(draft.dns.upstreams, ['tls://dns.example', 'tls://second.example'])
   assert.equal(store.dirty.value, true)
+  assert.equal(store.state.applying, false)
   store.discard()
   assert.deepEqual(store.state.config, canonical)
+  assert.equal(store.dirty.value, false)
+})
+
+test('UDP ports and explicit rule order travel together only through the shared Apply', async (t) => {
+  const put = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, init?: RequestInit) =>
+    Response.json(JSON.parse(String(init?.body))),
+  )
+  t.mock.method(api, 'status', async () => status('2026-11-27T09:00:00Z'))
+  const draft = store.state.config!
+  draft.intercept.mode = 'tproxy'
+  draft.groups!.push(
+    { name: 'Web', target: 'direct', entries: ['example.test'] },
+    { name: 'Voice', target: 'direct', entries: [], udp_ports: udpPortsFromText('3478\n50000-50100')! },
+  )
+  assert.equal(moveGroup(draft.groups!, draft.groups![1]!, draft.groups![0]!), true)
+  assert.equal(store.dirty.value, true)
+  assert.deepEqual(store.applied.value?.groups, [])
+  assert.equal(put.mock.callCount(), 0)
+
+  await store.apply()
+  assert.equal(put.mock.callCount(), 1)
+  const [path, init] = put.mock.calls[0]!.arguments
+  assert.equal(path, '/api/config')
+  assert.equal(init?.method, 'PUT')
+  const sent = JSON.parse(String(init?.body)) as Config
+  assert.equal(sent.intercept.mode, 'tproxy')
+  assert.deepEqual(sent.groups, [
+    { name: 'Voice', target: 'direct', entries: [], udp_ports: ['3478', '50000-50100'] },
+    { name: 'Web', target: 'direct', entries: ['example.test'] },
+  ])
+
+  store.state.config!.groups![0]!.udp_ports = ['5355']
+  store.discard()
+  assert.deepEqual(store.state.config?.groups, sent.groups)
   assert.equal(store.dirty.value, false)
 })
 
@@ -113,7 +528,6 @@ test('renewing an expired session after Apply preserves subsequent draft edits',
   const reply = Promise.withResolvers<Response>()
   const unauthorized = Promise.withResolvers<void>()
   let signedIn = false
-
   setUnauthorizedHandler(() => {
     authed.value = false
     unauthorized.resolve()
@@ -192,6 +606,129 @@ test('a rejected PUT preserves both the saved baseline and unsaved changes', asy
   assert.equal(devices.mock.callCount(), 0)
 })
 
+test('resetting an editor-only override restores the saved draft byte for byte', () => {
+  const before = JSON.stringify(store.state.config)
+  const drafted: Client = { name: '', mac: 'aa:bb:cc:dd:ee:10', target: 'direct' }
+  const clients = store.state.config!.clients!
+  clients.push(drafted)
+  markEditorOnlyClient(drafted)
+  assert.equal(store.dirty.value, true)
+
+  const draftedRow = clients[clients.length - 1]!
+  resetClientOverride(clients, draftedRow, isEditorOnlyClient(draftedRow))
+  assert.equal(JSON.stringify(store.state.config), before)
+  assert.equal(store.dirty.value, false)
+})
+
+test('a successful Apply refreshes devices when the saved ingress changed', async (t) => {
+  const canonical = config()
+  canonical.lan.additional_interfaces = ['br-guest']
+  t.mock.method(globalThis, 'fetch', async () => Response.json(canonical))
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  const listed: Device[] = [
+    { mac: '02:00:00:00:00:10', ip: '192.168.50.10', address_conflict: true },
+    { mac: '02:00:00:00:00:20', ip: '192.168.50.10', address_conflict: true },
+  ]
+  const devices = t.mock.method(api, 'devices', async () => listed)
+
+  store.state.config!.lan.additional_interfaces = ['br-guest']
+  await store.apply()
+  await Promise.resolve()
+
+  assert.equal(devices.mock.callCount(), 1)
+  assert.deepEqual(store.state.devices, listed)
+  assert.deepEqual(store.applied.value, canonical)
+})
+
+test('Apply without an ingress change does not refresh devices', async (t) => {
+  const canonical = config()
+  canonical.dns.upstreams = ['tls://changed.example']
+  t.mock.method(globalThis, 'fetch', async () => Response.json(canonical))
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  const devices = t.mock.method(api, 'devices', async () => [])
+
+  store.state.config!.dns.upstreams = ['tls://changed.example']
+  await store.apply()
+
+  assert.equal(devices.mock.callCount(), 0)
+})
+
+test('a WAN change refreshes devices and keeps edits made after send', async (t) => {
+  const canonical = config()
+  canonical.lan.wan = 'eth1'
+  const reply = Promise.withResolvers<Response>()
+  t.mock.method(globalThis, 'fetch', () => reply.promise)
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  const listed: Device[] = [{ mac: '02:00:00:00:00:10', ip: '192.168.50.10', address_conflict: true }]
+  const devices = t.mock.method(api, 'devices', async () => listed)
+
+  store.state.config!.lan.wan = 'eth1'
+  const apply = store.apply()
+  store.state.config!.lan.wan = 'eth2'
+  reply.resolve(Response.json(canonical))
+  await apply
+  await Promise.resolve()
+
+  assert.equal(devices.mock.callCount(), 1)
+  assert.deepEqual(store.state.devices, listed)
+  assert.equal(store.state.config!.lan.wan, 'eth2')
+  assert.equal(store.applied.value?.lan.wan, 'eth1')
+})
+
+test('Apply compares ingress with the saved baseline, not later draft edits', async (t) => {
+  const canonical = config()
+  canonical.dns.upstreams = ['tls://changed.example']
+  const reply = Promise.withResolvers<Response>()
+  t.mock.method(globalThis, 'fetch', () => reply.promise)
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  const devices = t.mock.method(api, 'devices', async () => [])
+
+  store.state.config!.dns.upstreams = ['tls://changed.example']
+  const apply = store.apply()
+  store.state.config!.lan.wan = 'eth1'
+  reply.resolve(Response.json(canonical))
+  await apply
+
+  assert.equal(devices.mock.callCount(), 0)
+  assert.equal(store.state.config!.lan.wan, 'eth1')
+  assert.equal(store.applied.value?.lan.wan, 'eth0')
+})
+
+test('a devices failure after a successful Apply does not fail the save', async (t) => {
+  const canonical = config()
+  canonical.lan.interface = 'br1'
+  t.mock.method(globalThis, 'fetch', async () => Response.json(canonical))
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  const devices = t.mock.method(api, 'devices', async () => { throw new Error('devices unavailable') })
+
+  store.state.config!.lan.interface = 'br1'
+  await store.apply()
+
+  assert.equal(devices.mock.callCount(), 1)
+  assert.equal(store.state.error, '')
+  assert.deepEqual(store.applied.value, canonical)
+  assert.equal(store.state.applying, false)
+})
+
+test('a stale device response cannot overwrite a newer snapshot', async (t) => {
+  const older = Promise.withResolvers<Device[]>()
+  const newer = Promise.withResolvers<Device[]>()
+  const replies = [older.promise, newer.promise]
+  t.mock.method(api, 'devices', () => replies.shift()!)
+  store.state.devices = []
+
+  const first = store.refreshDevices()
+  const second = store.refreshDevices()
+  const latest: Device[] = [{ mac: '02:00:00:00:00:20', ip: '192.168.50.20' }]
+  newer.resolve(latest)
+  await second
+  assert.deepEqual(store.state.devices, latest)
+
+  older.resolve([{ mac: '02:00:00:00:00:10', ip: '192.168.50.10' }])
+  await first
+  assert.deepEqual(store.state.devices, latest)
+})
+
 test('a stale draft save is a conflict that keeps the edits for review', async (t) => {
   const raw = config()
   raw.revision = 'base:z'
@@ -233,6 +770,35 @@ test('a successful Apply rebases newer edits onto the canonical revision', async
   assert.strictEqual(store.state.config, draft)
   assert.equal(draft.lan.interface, 'br-newer')
   assert.equal(draft.revision, 'save:a')
+})
+
+test('a second Apply preserves later DNS edits without restoring the previous source members', async (t) => {
+  const draft = store.state.config!
+  draft.revision = 'base:z'
+  draft.subscriptions = [{ id: 'feed', name: 'Feed', url: 'https://a.example', mode: 'auto', auto_update: true }]
+  draft.connections = [{ id: 'member-a', name: 'Old member', type: 'link', subscription: 'feed' }]
+  store.state.saved = JSON.stringify(draft)
+  draft.subscriptions[0]!.url = 'https://b.example'
+
+  const firstReply = Promise.withResolvers<Config>()
+  const replies = [firstReply.promise]
+  const put = t.mock.method(api, 'saveConfig', async (snapshot: Config) => replies.shift() ?? { ...snapshot, revision: 'second:c' })
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  t.mock.method(api, 'devices', async () => [])
+
+  const firstApply = store.apply()
+  draft.dns.upstreams.push('tls://later.example')
+  const sent = put.mock.calls[0].arguments[0]
+  firstReply.resolve({ ...sent, connections: [], revision: 'source-b:a' })
+  await firstApply
+  await store.apply()
+
+  const second = put.mock.calls[1].arguments[0]
+  assert.deepEqual(second.dns.upstreams, ['tls://dns.example', 'tls://later.example'])
+  assert.deepEqual(second.connections, [])
+  assert.equal(second.subscriptions![0]!.url, 'https://b.example')
+  assert.equal(second.revision, 'source-b:a')
+  assert.equal(store.dirty.value, false)
 })
 
 test('incompatible edits to a canonicalized field keep the draft and its stale token', async (t) => {
@@ -293,12 +859,47 @@ test('polling syncConfig adopts a committed change into a clean draft', async (t
   store.state.saved = JSON.stringify(base)
   const materialized = config()
   materialized.revision = 'rotation:a'
-  materialized.connections = [{ id: 'feed-aaa', name: 'A', type: 'link', link: 'trojan://pw@a.example:443#A' }]
+  materialized.connections = [{ id: 'feed-aaa', name: 'A', type: 'link', link: 'trojan://pw@a.example:443#A', subscription: 'feed' }]
   t.mock.method(api, 'config', async () => materialized)
   await store.syncConfig()
   assert.equal(store.state.config!.revision, 'rotation:a')
   assert.equal(store.state.config!.connections!.length, 1)
   assert.equal(store.dirty.value, false)
+})
+
+test('background revisions keep Undo for a draft-only removal unless a scope is actually applied', async (t) => {
+  const saved = scopedConfig()
+  const pending = saved.openwrt_scope!
+  delete saved.openwrt_scope
+  saved.revision = 'old'
+  store.setDraft(saved)
+  store.state.saved = JSON.stringify(saved)
+  store.state.config!.openwrt_scope = pending
+  store.removeOpenWrtScope()
+  assert.equal(store.dirty.value, false)
+
+  const refreshed = { ...saved, revision: 'background', lan: { ...saved.lan, wan: 'eth1' } }
+  const actual = { ...scopedConfig(), revision: 'new-scope' }
+  actual.openwrt_scope!.group = 'Other'
+  actual.groups![0]!.name = 'Other'
+  const read = t.mock.method(api, 'config', async () => actual)
+  read.mock.mockImplementationOnce(async () => refreshed)
+  await store.syncConfig()
+  assert.equal(store.dirty.value, false)
+  assert.equal(store.state.config!.revision, 'background')
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, true)
+  store.undoOpenWrtScopeRemoval()
+  assert.deepEqual(store.state.config!.openwrt_scope, pending)
+  assert.equal(store.state.config!.lan.wan, 'eth1')
+  assert.equal(store.applied.value?.openwrt_scope, undefined)
+
+  store.removeOpenWrtScope()
+  await store.syncConfig()
+  assert.equal(store.dirty.value, false)
+  assert.equal(store.canUndoOpenWrtScopeRemoval.value, false)
+  store.undoOpenWrtScopeRemoval()
+  assert.deepEqual(store.state.config!.openwrt_scope, actual.openwrt_scope)
+  assert.deepEqual(store.applied.value?.openwrt_scope, actual.openwrt_scope)
 })
 
 test('polling syncConfig keeps a dirty draft and its base revision', async (t) => {
@@ -334,6 +935,64 @@ test('staging a previous configuration cannot drop the dirty draft base revision
   assert.equal(store.dirty.value, true)
 })
 
+test('concurrent polls share one read and an explicit load reads after it', async (t) => {
+  const first = Promise.withResolvers<Config>()
+  const second = Promise.withResolvers<Config>()
+  const replies = [first.promise, second.promise]
+  const read = t.mock.method(api, 'config', () => replies.shift()!)
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  t.mock.method(api, 'devices', async () => [])
+
+  const poll = store.syncConfig()
+  const overlappingPoll = store.syncConfig()
+  const load = store.load()
+  assert.equal(read.mock.callCount(), 1)
+  first.resolve({ ...config(), revision: 'poll:z' })
+  await Promise.all([poll, overlappingPoll])
+  assert.equal(read.mock.callCount(), 2)
+  assert.equal(store.applied.value?.revision, 'poll:z')
+
+  second.resolve({ ...config(), revision: 'load:a' })
+  await load
+  assert.equal(store.applied.value?.revision, 'load:a')
+  assert.equal(store.state.config!.revision, 'load:a')
+  assert.equal(store.dirty.value, false)
+})
+
+test('a pre-Apply poll cannot overwrite the save or a subsequent fresh load', async (t) => {
+  const beforeApply = Promise.withResolvers<Config>()
+  const afterApply = Promise.withResolvers<Config>()
+  const write = Promise.withResolvers<Config>()
+  const replies = [beforeApply.promise, afterApply.promise]
+  const read = t.mock.method(api, 'config', () => replies.shift()!)
+  t.mock.method(api, 'saveConfig', () => write.promise)
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  t.mock.method(api, 'devices', async () => [])
+  store.state.config!.lan.interface = 'br-saved'
+
+  const stalePoll = store.syncConfig()
+  const apply = store.apply()
+  const load = store.load()
+  assert.equal(read.mock.callCount(), 1)
+
+  const canonical = { ...config(), revision: 'saved:y' }
+  canonical.lan.interface = 'br-saved'
+  write.resolve(canonical)
+  await apply
+  assert.equal(store.applied.value?.revision, 'saved:y')
+
+  const rotated = { ...canonical, revision: 'rotation:a' }
+  afterApply.resolve(rotated)
+  await load
+  assert.equal(read.mock.callCount(), 2)
+  beforeApply.resolve({ ...config(), revision: 'stale:z' })
+  await stalePoll
+
+  assert.deepEqual(store.applied.value, rotated)
+  assert.deepEqual(store.state.config, rotated)
+  assert.equal(store.dirty.value, false)
+})
+
 test('logout prevents a pending poll from restoring the draft', async (t) => {
   const reply = Promise.withResolvers<Config>()
   t.mock.method(api, 'config', () => reply.promise)
@@ -352,7 +1011,7 @@ test('logout clears snapshots and drops late device and status replies', async (
   t.mock.method(api, 'devices', () => devices.promise)
   t.mock.method(api, 'status', () => health.promise)
   store.state.status = status('previous')
-  const oldDevice = { mac: 'aa:bb:cc:dd:ee:01', ip: '192.0.2.4' } as Device
+  const oldDevice = { name: 'private device', ip: '192.0.2.4' } as Device
   store.state.devices = [oldDevice]
   const poll = Promise.all([store.refreshDevices(), store.refreshStatus()])
   store.resetDraft()
@@ -395,6 +1054,34 @@ test('an old Apply cannot unlock or replace a new session’s pending Apply', as
   assert.equal(store.dirty.value, false)
 })
 
+test('a successful Apply turns only the sent editor-only client into a configured row', async (t) => {
+  const sentClient: Client = { name: '', mac: 'aa:bb:cc:dd:ee:01', mode: 'full' }
+  const laterClient: Client = { name: '', mac: 'aa:bb:cc:dd:ee:02', mode: 'split' }
+  store.state.config!.clients!.push(sentClient)
+  markEditorOnlyClient(sentClient)
+
+  const reply = Promise.withResolvers<Response>()
+  t.mock.method(globalThis, 'fetch', () => reply.promise)
+  t.mock.method(api, 'status', async () => status('2026-11-29T10:00:00Z'))
+  const apply = store.apply()
+  store.state.config!.clients!.push(laterClient)
+  markEditorOnlyClient(laterClient)
+  reply.resolve(Response.json({ ...config(), clients: [sentClient] }))
+
+  await apply
+  assert.equal(isEditorOnlyClient(sentClient), false)
+  assert.equal(isEditorOnlyClient(laterClient), true)
+  assert.equal(isEditorOnlyClient(store.state.config!.clients![1]!), true)
+
+  const appliedRow = store.state.config!.clients![0]!
+  resetClientOverride(store.state.config!.clients!, appliedRow, isEditorOnlyClient(appliedRow))
+  // An unnamed, address-less row only held the override; dropping it keeps
+  // the device eligible for an NDMS policy.
+  assert.equal(store.state.config!.clients!.length, 1)
+  assert.equal(appliedRow.mode, undefined)
+})
+
+// Changing api settings without the token is refused when the daemon commits.
 const tokenRefusal = () => Response.json(
   { error: 'panel token required to change panel access settings', code: 'panel_token_required' }, { status: 403 })
 
@@ -454,6 +1141,109 @@ test('the token authorizes one retry of the same draft and is not remembered', a
   await assert.rejects(store.apply(), { status: 403 })
   assert.equal(sent[2].authorization, undefined)
   assert.equal(store.state.tokenRequired, true)
+})
+
+test('a clean SRS recovery Apply can be confirmed without sending later edits', async (t) => {
+  const base = config()
+  base.revision = 'saved:a'
+  base.native_rule_sets = [{ id: 'backup', name: 'Backup', digest: 'b'.repeat(64) }]
+  store.setDraft(base)
+  store.state.saved = JSON.stringify(base)
+  const sent: Sent[] = []
+  t.mock.method(api, 'status', async () => status('applied'))
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    record(sent, url, init)
+    if (sent.length === 1) return tokenRefusal()
+    return Response.json({ ...JSON.parse(init!.body as string), revision: 'recovered:b' })
+  })
+
+  assert.equal(store.dirty.value, false)
+  await assert.rejects(store.apply(), { code: 'panel_token_required' })
+  assert.equal(store.state.tokenRequired, true)
+  assert.equal(store.dirty.value, false)
+
+  store.state.config!.lan.wan = 'eth1'
+  await store.applyWithToken('secret')
+  assert.equal(sent[1]!.body, sent[0]!.body)
+  assert.equal(sent[1]!.authorization, 'Bearer secret')
+  assert.equal(store.state.tokenRequired, false)
+  assert.equal(store.applied.value?.lan.wan, 'eth0')
+  assert.equal(store.state.config!.lan.wan, 'eth1')
+  assert.equal(store.state.config!.revision, 'recovered:b')
+})
+
+test('a rejected token keeps the prompt and the draft, and the next Apply asks again', async (t) => {
+  const sent: Sent[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    record(sent, url, init)
+    return tokenRefusal()
+  })
+  const draft = panelAccessDraft()
+  await assert.rejects(store.apply())
+  await assert.rejects(store.applyWithToken('wrong'), { code: 'panel_token_required' })
+  assert.equal(store.state.tokenRequired, true)
+  assert.strictEqual(store.state.config, draft)
+  assert.equal(store.dirty.value, true)
+
+  store.cancelTokenPrompt()
+  await assert.rejects(store.apply())
+  assert.deepEqual(sent.map(s => s.authorization), [undefined, 'Bearer wrong', undefined])
+  assert.equal(store.state.tokenRequired, true)
+})
+
+test('a failed token retry keeps the prompt and the draft without sending again', async (t) => {
+  const sent: Sent[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    record(sent, url, init)
+    if (sent.length === 1) return tokenRefusal()
+    throw new TypeError('Failed to fetch')
+  })
+  const draft = panelAccessDraft()
+  await assert.rejects(store.apply())
+  await assert.rejects(store.applyWithToken('secret'), { message: 'Failed to fetch' })
+  assert.equal(sent.length, 2)
+  assert.equal(store.state.tokenRequired, true)
+  assert.strictEqual(store.state.config, draft)
+  assert.equal(store.dirty.value, true)
+  assert.equal(store.state.applying, false)
+})
+
+test('other Apply failures, including other 403 responses, do not ask for the token', async (t) => {
+  const replies = [
+    new Response('access restricted to local networks\n', { status: 403 }),
+    Response.json({ error: 'invalid configuration' }, { status: 422 }),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => replies.shift()!)
+  panelAccessDraft()
+  await assert.rejects(store.apply(), { status: 403, message: 'HTTP 403' })
+  assert.equal(store.state.tokenRequired, false)
+  assert.equal(store.state.error, 'HTTP 403')
+  await assert.rejects(store.apply(), { message: 'invalid configuration' })
+  assert.equal(store.state.tokenRequired, false)
+})
+
+test('the token retry sends the refused snapshot and keeps later edits dirty', async (t) => {
+  const sent: Sent[] = []
+  const firstReply = Promise.withResolvers<Response>()
+  t.mock.method(api, 'status', async () => status('2026-11-30T21:00:00Z'))
+  t.mock.method(api, 'devices', async () => [])
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    record(sent, url, init)
+    if (sent.length === 1) return firstReply.promise
+    return new Response(init!.body as string, { headers: { 'Content-Type': 'application/json' } })
+  })
+  const draft = panelAccessDraft()
+  const apply = store.apply()
+  // An edit made while the refused PUT is in flight was not part of that Apply.
+  draft.api.no_token_from = ['0.0.0.0/0']
+  firstReply.resolve(tokenRefusal())
+  await assert.rejects(apply)
+  await store.applyWithToken('secret')
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].body, sent[0].body)
+  assert.deepEqual(store.applied.value?.api.no_token_from, ['192.168.7.0/24'])
+  assert.deepEqual(store.state.config?.api.no_token_from, ['0.0.0.0/0'])
+  assert.equal(store.dirty.value, true)
 })
 
 test('token retry failures never expose the token in the shared error', async (t) => {

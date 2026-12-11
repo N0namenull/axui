@@ -60,7 +60,7 @@ type Entry struct {
 
 	// System.
 	Level   string `json:"level,omitempty"`  // INFO, WARN, ERROR
-	Source  string `json:"source,omitempty"` // axui or sing-box.
+	Source  string `json:"source,omitempty"` // keenproxy or sing-box.
 	Message string `json:"message,omitempty"`
 	Count   int    `json:"count,omitempty"` // Consecutive repetition count when greater than one.
 }
@@ -264,10 +264,10 @@ func (j *Journal) recordLocked(e Entry) Entry {
 // The System journal may be the affected journal; never persist its warning.
 func (j *Journal) reportPersistenceFailure(err error) {
 	msg := fmt.Sprintf("journal persistence paused for %q: %v", j.opt.File, err)
-	fmt.Fprintln(os.Stderr, "axui:", msg)
+	fmt.Fprintln(os.Stderr, "keenproxy:", msg)
 	if system := j.system; system != nil {
 		system.mu.Lock()
-		e := system.recordLocked(Entry{Time: time.Now(), Level: "WARN", Source: "axui", Message: msg, storage: memoryOnly})
+		e := system.recordLocked(Entry{Time: time.Now(), Level: "WARN", Source: "keenproxy", Message: msg, storage: memoryOnly})
 		system.publishLocked(e)
 		system.mu.Unlock()
 	}

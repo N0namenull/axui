@@ -19,10 +19,10 @@ import (
 
 	"github.com/miekg/dns"
 
-	"github.com/n0namenull/axui/internal/devices"
-	"github.com/n0namenull/axui/internal/journal"
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/devices"
+	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 // watchdogRunner models a disappearing TCP jump at the command boundary.
@@ -160,13 +160,13 @@ func TestWatchdogVerifiesAndRecordsRecovery(t *testing.T) {
 				t.Fatalf("unexpected evidence: %s", raw)
 			}
 			b := f.Before
-			if b.Table != "nat" || b.Chain != "PREROUTING" || b.Target != "AXUI_TCP" || b.ExitCode != -1 || !strings.Contains(b.Error, "synthetic check failure") {
+			if b.Table != "nat" || b.Chain != "PREROUTING" || b.Target != "KEENPROXY_TCP" || b.ExitCode != -1 || !strings.Contains(b.Error, "synthetic check failure") {
 				t.Fatalf("check failure context lost: %s", raw)
 			}
 			if (f.After != nil) != tc.sticky || (f.ApplyError != "") != (tc.applyErr != nil) {
 				t.Fatalf("incorrect recovery evidence: %s", raw)
 			}
-			if !strings.Contains(entries[0].Details, "AXUI_TCP") || !strings.Contains(entries[0].Details, "synthetic check failure") {
+			if !strings.Contains(entries[0].Details, "KEENPROXY_TCP") || !strings.Contains(entries[0].Details, "synthetic check failure") {
 				t.Fatalf("missing readable details: %+v", entries[0])
 			}
 			if tc.applyErr != nil && !strings.Contains(entries[0].Details, tc.applyErr.Error()) {
@@ -277,7 +277,7 @@ func TestWatchdogRecoversAfterFailedApplyAndRollback(t *testing.T) {
 			cfg.DNS.FirefoxCanary = true
 			cfg.DNS.BypassSources = []string{"192.0.2.53"}
 			if trigger == "netfilter_hook" {
-				cfg.Groups = []model.Group{{Name: "Empty draft group", Target: model.TargetDirect}}
+				cfg.Groups = []model.Group{{Name: "Country route", Target: model.TargetDirect, Countries: []string{"RU"}}}
 			}
 			cfg.Intercept.TCPPort = uint16(listener.Addr().(*net.TCPAddr).Port)
 			listener.Close()

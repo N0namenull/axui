@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n0namenull/axui/internal/configstore"
-	"github.com/n0namenull/axui/internal/devices"
-	"github.com/n0namenull/axui/internal/journal"
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/configstore"
+	"github.com/ordo-systems/keen-proxy/internal/devices"
+	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 const memoryMiB = 1024 * 1024
@@ -69,9 +69,6 @@ func freeTCPPort(t *testing.T) uint16 {
 	ln.Close()
 	return uint16(port)
 }
-
-const linkA = "vless://11111111-2222-3333-4444-555555555555@a.example:443?security=tls#A"
-const linkB = "vless://22222222-3333-4444-5555-666666666666@b.example:443?security=tls#B"
 
 func quietConfig(t *testing.T) *model.Config {
 	t.Helper()
@@ -305,11 +302,12 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 	baseline := int64(300) * memoryMiB
 	debug.SetMemoryLimit(baseline)
 	cfg := quietConfig(t)
+	cfg.GeoIP.Databases[0].Enabled = true // The fixture has no downloaded database.
 	cfg.System.MemoryLimitMiB = new(model.MemoryLimitMiB(400))
 	d := newMemoryDaemon(t, writeSavedConfig(t, cfg), &gateRunner{fail: true})
 	var logs bytes.Buffer
 	d.log = slog.New(slog.NewTextHandler(&logs, nil))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	err := d.Run(ctx)
 	if err == nil || !strings.Contains(err.Error(), "interception rules") {
@@ -317,6 +315,7 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 	}
 	remaining := logs.String()
 	for _, phase := range []struct{ name, ok string }{
+		{`"geo databases"`, "false"},
 		{`"compile configuration"`, "true"},
 		{`"publish rule sets"`, "true"},
 		{`"sing-box apply"`, "true"},
@@ -331,7 +330,7 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 		remaining = rest
 	}
 	if !strings.Contains(logs.String(), `"startup phase started" phase=firewall`) ||
-		strings.Contains(logs.String(), `msg="axUI started"`) {
+		strings.Contains(logs.String(), `msg="keenProxy started"`) {
 		t.Fatalf("failed firewall phase must record its start but not report readiness:\n%s", &logs)
 	}
 	requireLimit(t, baseline)
@@ -339,9 +338,9 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 
 // GOMEMLIMIT is captured at daemon initialization and restored when the override is cleared.
 func TestMemoryLimitInheritsExternalGOMEMLIMIT(t *testing.T) {
-	if os.Getenv("AXUI_MEMORY_CHILD") != "1" {
+	if os.Getenv("KEENPROXY_MEMORY_CHILD") != "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestMemoryLimitInheritsExternalGOMEMLIMIT$")
-		cmd.Env = append(os.Environ(), "AXUI_MEMORY_CHILD=1", "GOMEMLIMIT=293601280")
+		cmd.Env = append(os.Environ(), "KEENPROXY_MEMORY_CHILD=1", "GOMEMLIMIT=293601280")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("child: %v\n%s", err, out)
@@ -407,18 +406,5 @@ func TestMemoryLimitDefaultAndExplicitOff(t *testing.T) {
 			stop()
 			requireLimit(t, math.MaxInt64)
 		})
-	}
-}
-
-// A programmatic startup limit must survive activation without GOMEMLIMIT.
-func TestMicroMemoryLimitStartup(t *testing.T) {
-	holdMemoryLimit(t)
-	t.Setenv("GOMEMLIMIT", "")
-	const limit = 32 * memoryMiB
-	debug.SetMemoryLimit(limit)
-	d := newMemoryDaemon(t, filepath.Join(t.TempDir(), "config.yaml"), &gateRunner{})
-	requireLimit(t, limit)
-	if d.memoryDefault != limit {
-		t.Fatalf("memory default = %d, want %d", d.memoryDefault, limit)
 	}
 }

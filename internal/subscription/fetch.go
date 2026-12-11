@@ -23,7 +23,7 @@ import (
 
 	"golang.org/x/net/idna"
 
-	"github.com/n0namenull/axui/internal/publicip"
+	"github.com/ordo-systems/keen-proxy/internal/publicip"
 )
 
 // MaxBodyBytes bounds a subscription download.
@@ -229,7 +229,7 @@ func hwidOrigin(u *url.URL) string {
 // feedHWID derives a stable 128-bit identifier without exposing the secret.
 func feedHWID(secret string, u *url.URL) string {
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("axui:subscription-hwid:v1\x00"))
+	mac.Write([]byte("keenproxy:subscription-hwid:v1\x00"))
 	mac.Write([]byte(hwidOrigin(u)))
 	var digest [sha256.Size]byte
 	return hex.EncodeToString(mac.Sum(digest[:0])[:16])
@@ -252,7 +252,7 @@ func Fetch(ctx context.Context, rawURL, installationSecret string, policy Destin
 		return nil, nil, fmt.Errorf("subscription URL is invalid")
 	}
 	// Some providers gate feeds on a client User-Agent.
-	req.Header.Set("User-Agent", "AxUI")
+	req.Header.Set("User-Agent", "KeenProxy")
 	if installationSecret != "" {
 		req.Header.Set("X-Hwid", feedHWID(installationSecret, u))
 	}

@@ -15,9 +15,9 @@ class NativeFixture(BootstrapFixture):
 
     def setUp(self):
         super().setUp()
-        self.env['AXUI_PLATFORM'] = 'openwrt'
+        self.env['KEENPROXY_PLATFORM'] = 'openwrt'
         (self.prefix / 'etc/init.d/rc.unslung').unlink()
-        for directory in ('usr/bin', 'usr/sbin', 'usr/share/axui', 'etc/rc.d'):
+        for directory in ('usr/bin', 'usr/sbin', 'usr/share/keenproxy', 'etc/rc.d'):
             (self.prefix / directory).mkdir(parents=True, exist_ok=True)
         (self.prefix / 'etc/opkg.conf').write_text('option check_signature\n')
         (self.prefix / 'etc/openwrt_release').write_text("DISTRIB_ID='OpenWrt'\n")
@@ -28,13 +28,13 @@ class NativeFixture(BootstrapFixture):
         self.executable(self.prefix / 'etc/rc.common', '''
 service=$1
 shift
-[ "$service" = "$AXUI_PREFIX/etc/init.d/axui" ] || exit 91
-printf '%s %s\\n' "$service" "$*" >> "$AXUI_PREFIX/actions"
+[ "$service" = "$KEENPROXY_PREFIX/etc/init.d/keenproxy" ] || exit 91
+printf '%s %s\\n' "$service" "$*" >> "$KEENPROXY_PREFIX/actions"
 . "$service"
 case "$1" in
-    enabled) test -f "$AXUI_PREFIX/enabled" ;;
-    enable) touch "$AXUI_PREFIX/enabled" ;;
-    disable) rm -f "$AXUI_PREFIX/enabled" ;;
+    enabled) test -f "$KEENPROXY_PREFIX/enabled" ;;
+    enable) touch "$KEENPROXY_PREFIX/enabled" ;;
+    disable) rm -f "$KEENPROXY_PREFIX/enabled" ;;
     *) native_action "$1" ;;
 esac
 ''')
@@ -46,25 +46,25 @@ esac''')
 
     @property
     def binary(self):
-        return self.prefix / 'usr/bin/axui'
+        return self.prefix / 'usr/bin/keenproxy'
 
     @property
     def service(self):
-        return self.prefix / 'etc/init.d/axui'
+        return self.prefix / 'etc/init.d/keenproxy'
 
     @property
     def release_record(self):
-        return self.prefix / 'usr/share/axui/release'
+        return self.prefix / 'usr/share/keenproxy/release'
 
     def release(self, tag, **kwargs):
         binary = super().release(tag, **kwargs)
-        self.executable(binary.parent / 'axui.openwrt', '''# AxUI OpenWrt service
+        self.executable(binary.parent / 'keenproxy.openwrt', '''# KeenProxy OpenWrt service
 native_action() {
-    state="$AXUI_PREFIX/running"
+    state="$KEENPROXY_PREFIX/running"
     case "$1" in
-        start) "$AXUI_PREFIX/usr/bin/axui" --fixture-start && touch "$state" ;;
+        start) "$KEENPROXY_PREFIX/usr/bin/keenproxy" --fixture-start && touch "$state" ;;
         check|status|running) test -f "$state" ;;
-        stop) [ ! -f "$AXUI_PREFIX/fail-stop" ] || return 1
+        stop) [ ! -f "$KEENPROXY_PREFIX/fail-stop" ] || return 1
               rm -f "$state" ;;
         *) return 2 ;;
     esac
@@ -73,33 +73,33 @@ native_action() {
         return binary
 
     def assert_clean(self):
-        self.assertFalse((self.prefix / 'var/lock/axui-install.lock').exists())
-        self.assertFalse((self.prefix / 'var/run/axui/action.lock').exists())
-        self.assertEqual(list((self.prefix / 'usr/share/axui').glob('axui-release.*')), [])
+        self.assertFalse((self.prefix / 'var/lock/keenproxy-install.lock').exists())
+        self.assertFalse((self.prefix / 'var/run/keenproxy/action.lock').exists())
+        self.assertEqual(list((self.prefix / 'usr/share/keenproxy').glob('keenproxy-release.*')), [])
 
     def assert_installed(self, binary, current='v1.2.3', previous=''):
         self.assertEqual(self.binary.read_bytes(), binary.read_bytes())
         self.assertEqual(self.release_record.read_text(),
-                         f'current {current}\nprevious {previous}\nvariant micro\n')
+                         f'current {current}\nprevious {previous}\nvariant full\n')
         self.assertTrue((self.prefix / 'running').exists())
         self.assert_clean()
 
 
 class OpenWrtTest(NativeFixture):
     def test_interrupted_install_recovers_with_one_owner(self):
-        self.assert_interrupted_install_recovers('usr/share/axui')
+        self.assert_interrupted_install_recovers('usr/share/keenproxy')
 
     def test_incompatible_controller_delegates_before_touching_service(self):
         first = self.release('v1.2.3')
         self.assert_panel_access(self.install())
         actions = (self.prefix / 'actions').read_bytes()
         folder = self.release('v0.10.2').parent
-        (folder / 'axui.openwrt').write_text('# Different controller format\n')
+        (folder / 'keenproxy.openwrt').write_text('# Different controller format\n')
         (folder / 'bootstrap.sh').write_text('''
 set -eu
-test "$AXUI_PLATFORM" = openwrt
+test "$KEENPROXY_PLATFORM" = openwrt
 test "$*" = '--version v0.10.2 --expect-current v1.2.3'
-touch "$AXUI_PREFIX/fallback"
+touch "$KEENPROXY_PREFIX/fallback"
 ''')
         self.write_checksums(folder)
         result = self.install('--version', 'v0.10.2', '--expect-current', 'v1.2.3')
@@ -113,7 +113,7 @@ touch "$AXUI_PREFIX/fallback"
         self.assert_panel_access(self.install())
         self.assert_installed(first)
         self.assertTrue((self.prefix / 'enabled').exists())
-        self.assertFalse((self.prefix / 'bin/axui').exists())
+        self.assertFalse((self.prefix / 'bin/keenproxy').exists())
         self.assertIn('br-lan', self.config.read_text())
         self.assertIn(f'token_file: {self.config.with_name("token")}', self.config.read_text())
         self.config.write_text('schema_version: 1\n# operator configuration\n')
@@ -173,7 +173,7 @@ touch "$AXUI_PREFIX/fallback"
         self.assertTrue(script.startswith(shebang))
         handler = (
             'if [ "$1" = -autoload-update-guard ]; then\n'
-            '    touch "$AXUI_PREFIX/autoload-ran"\n'
+            '    touch "$KEENPROXY_PREFIX/autoload-ran"\n'
             '    exit 0\n'
             'fi\n'
         )
@@ -190,7 +190,7 @@ touch "$AXUI_PREFIX/fallback"
         first = self.release('v1.2.3')
         self.assertEqual(self.install().returncode, 0)
         candidate = self.release('v1.2.4')
-        service = candidate.parent / 'axui.openwrt'
+        service = candidate.parent / 'keenproxy.openwrt'
         service.write_text('corrupt download')
         before = (self.prefix / 'actions').read_bytes()
         result = self.install('--version', 'v1.2.4')
@@ -263,7 +263,7 @@ touch "$AXUI_PREFIX/fallback"
         self.assertFalse(self.config.exists())
         self.service.unlink()
         target = self.root / 'foreign'
-        target.write_text('# AxUI OpenWrt service\n')
+        target.write_text('# KeenProxy OpenWrt service\n')
         self.service.symlink_to(target)
         self.assertNotEqual(self.install().returncode, 0)
         self.assertTrue(self.service.is_symlink())
@@ -285,7 +285,7 @@ touch "$AXUI_PREFIX/fallback"
         self.assertEqual(self.install().returncode, 0)
         self.command('rm', '''
 for path in "$@"; do
-    [ "$path" != "$AXUI_PREFIX/etc/init.d/axui" ] || exit 1
+    [ "$path" != "$KEENPROXY_PREFIX/etc/init.d/keenproxy" ] || exit 1
 done
 exec /bin/rm "$@"''')
         result = self.bootstrap('--uninstall')
@@ -301,33 +301,33 @@ exec /bin/rm "$@"''')
         blocked6 = self.prefix / 'forwarding-blocked6'
         self.executable(self.prefix / 'usr/sbin/ip6tables', '''
 case "$*" in
-    *'-C FORWARD '*'-j DROP') test -f "$AXUI_PREFIX/forwarding-blocked6" ;;
+    *'-C FORWARD '*'-j DROP') test -f "$KEENPROXY_PREFIX/forwarding-blocked6" ;;
     *'-S FORWARD')
         echo '-P FORWARD ACCEPT'
-        if [ -f "$AXUI_PREFIX/forwarding-blocked6" ]; then
-            echo '-A FORWARD -m comment --comment axui-release-guard -j DROP'
+        if [ -f "$KEENPROXY_PREFIX/forwarding-blocked6" ]; then
+            echo '-A FORWARD -m comment --comment keenproxy-release-guard -j DROP'
         fi ;;
     *'-D FORWARD '*'-j DROP')
-        [ "$(cat "$AXUI_PREFIX/guard-deletion-fails" 2>/dev/null)" != 6 ] || exit 1
-        rm -f "$AXUI_PREFIX/forwarding-blocked6" ;;
+        [ "$(cat "$KEENPROXY_PREFIX/guard-deletion-fails" 2>/dev/null)" != 6 ] || exit 1
+        rm -f "$KEENPROXY_PREFIX/forwarding-blocked6" ;;
     *) exit 2 ;;
 esac''')
         self.executable(self.prefix / 'usr/sbin/iptables', '''
 case "$*" in
-    *'-C FORWARD '*'-j DROP') test -f "$AXUI_PREFIX/forwarding-blocked" ;;
+    *'-C FORWARD '*'-j DROP') test -f "$KEENPROXY_PREFIX/forwarding-blocked" ;;
     *'-S FORWARD')
         echo '-P FORWARD ACCEPT'
-        if [ -f "$AXUI_PREFIX/forwarding-blocked" ]; then
-            echo '-A FORWARD -m comment --comment axui-release-guard -j DROP'
+        if [ -f "$KEENPROXY_PREFIX/forwarding-blocked" ]; then
+            echo '-A FORWARD -m comment --comment keenproxy-release-guard -j DROP'
         fi ;;
     *'-D FORWARD '*'-j DROP')
-        [ "$(cat "$AXUI_PREFIX/guard-deletion-fails" 2>/dev/null)" != 4 ] || exit 1
-        rm -f "$AXUI_PREFIX/forwarding-blocked" ;;
+        [ "$(cat "$KEENPROXY_PREFIX/guard-deletion-fails" 2>/dev/null)" != 4 ] || exit 1
+        rm -f "$KEENPROXY_PREFIX/forwarding-blocked" ;;
     *'-I FORWARD '*'-j DROP')
-        touch "$AXUI_PREFIX/forwarding-blocked"
-        printf 'reblocked IPv4\\n' >> "$AXUI_PREFIX/actions" ;;
-    *'-t nat -C PREROUTING -j AXUI_DNS'|*'-t nat -C PREROUTING -j AXUI_TCP')
-        test -f "$AXUI_PREFIX/running" ;;
+        touch "$KEENPROXY_PREFIX/forwarding-blocked"
+        printf 'reblocked IPv4\\n' >> "$KEENPROXY_PREFIX/actions" ;;
+    *'-t nat -C PREROUTING -j KEENPROXY_DNS'|*'-t nat -C PREROUTING -j KEENPROXY_TCP')
+        test -f "$KEENPROXY_PREFIX/running" ;;
     *'-t mangle -S') exit 0 ;;
     *) exit 2 ;;
 esac''')
@@ -363,7 +363,7 @@ esac''')
         failure.unlink()
         result = self.bootstrap('--uninstall')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('AxUI uninstalled.', result.stdout)
+        self.assertIn('KeenProxy uninstalled.', result.stdout)
         for path in (blocked, blocked6, self.binary, self.service, self.release_record,
                      self.prefix / 'running', self.prefix / 'enabled'):
             self.assertFalse(path.exists(), path)
@@ -376,7 +376,7 @@ esac''')
         self.release('v1.2.3')
         self.command('mktemp', '''
 case "$*" in
-    *"$AXUI_PREFIX/tmp/"*|*"$AXUI_PREFIX/var/"*) exit 93 ;;
+    *"$KEENPROXY_PREFIX/tmp/"*|*"$KEENPROXY_PREFIX/var/"*) exit 93 ;;
 esac
 exec /usr/bin/mktemp "$@"''')
         result = self.install()
@@ -393,22 +393,22 @@ exec /usr/bin/mktemp "$@"''')
 class NativeSafetyTest(NativeFixture):
     def test_auto_detection_selects_native_but_keeps_managed_entware(self):
         self.release('v1.2.3')
-        del self.env['AXUI_PLATFORM']
+        del self.env['KEENPROXY_PLATFORM']
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.binary.exists())
         self.executable(self.prefix / 'etc/init.d/rc.unslung', 'exit 0')
-        self.executable(self.prefix / 'etc/init.d/S99axui',
-                        '# AxUI Entware service\nexit 1')
+        self.executable(self.prefix / 'etc/init.d/S99keenproxy',
+                        '# KeenProxy Entware service\nexit 1')
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.prefix / 'bin/axui').exists())
+        self.assertTrue((self.prefix / 'bin/keenproxy').exists())
 
     def test_action_and_installer_locks_leave_existing_release_intact(self):
         first = self.release('v1.2.3')
         self.assertEqual(self.install().returncode, 0)
         self.release('v1.2.4')
-        for relative in ('var/run/axui/action.lock', 'var/lock/axui-install.lock'):
+        for relative in ('var/run/keenproxy/action.lock', 'var/lock/keenproxy-install.lock'):
             with self.subTest(lock=relative):
                 lock = self.prefix / relative
                 lock.mkdir(parents=True)
@@ -446,7 +446,7 @@ class NativeSafetyTest(NativeFixture):
 
 
 class ArchitectureTest(NativeFixture):
-    def test_all_native_and_entware_assets_use_the_single_payload(self):
+    def test_all_native_and_entware_assets_full_and_lite(self):
         cases = [('x86_64', 'amd64', '7f454c460201'),
                  ('x86_64', '386', '7f454c460101'),
                  ('i686', '386', '7f454c460101'),
@@ -456,18 +456,21 @@ class ArchitectureTest(NativeFixture):
                  ('mips', 'mipsle', '7f454c460101'),
                  ('mips', 'mipsbe', '7f454c460102')]
         for platform in ('openwrt', 'entware'):
-            self.env['AXUI_PLATFORM'] = platform
+            self.env['KEENPROXY_PLATFORM'] = platform
             self.executable(self.prefix / 'etc/init.d/rc.unslung', 'exit 0')
             for index, (cpu, suffix, header) in enumerate(cases):
-                with self.subTest(platform=platform, cpu=cpu, suffix=suffix):
-                    tag = f'v2.0.{index}'
-                    folder = self.mirror / tag
-                    if not folder.exists():
-                        self.release(tag, arch=suffix)
-                    self.env.update(CPU=cpu, ELF_HEADER=header)
-                    result = self.install('--version', tag)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(f'/axui-micro-linux-{suffix}', self.requests.read_text())
+                for lite in (False, True):
+                    with self.subTest(platform=platform, cpu=cpu, suffix=suffix, lite=lite):
+                        tag = f'v2.{index}.{int(lite)}'
+                        folder = self.mirror / tag
+                        if not folder.exists():
+                            self.release(tag, arch=suffix, lite=lite)
+                        self.env.update(CPU=cpu, ELF_HEADER=header)
+                        args = ['--version', tag] + (['--lite'] if lite else [])
+                        result = self.install(*args)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        asset = f'keenproxy-{"lite-" if lite else ""}linux-{suffix}'
+                        self.assertIn('/' + asset, self.requests.read_text())
 
     def test_unknown_cpu_and_386_without_sse2_fail_closed(self):
         for cpu, header, sse2 in [('riscv64', '7f454c460201', '1'),
@@ -482,8 +485,8 @@ class ArchitectureTest(NativeFixture):
 class ProcdControllerTest(NativeFixture):
     def setUp(self):
         super().setUp()
-        self.env.pop('AXUI_SERVICE_LOCK_TOKEN', None)
-        self.state = self.prefix / 'var/run/axui'
+        self.env.pop('KEENPROXY_SERVICE_LOCK_TOKEN', None)
+        self.state = self.prefix / 'var/run/keenproxy'
         self.lock = self.state / 'action.lock'
         self.executable(self.binary, '''
 [ "$*" = -startup-state-protocol ] || exit 1
@@ -500,7 +503,7 @@ esac
 
     def stop_command(self, body='service_stopped'):
         return ['/bin/sh', '-c', 'action=stop\n. "$1"\n' + body,
-                'fixture', str(ROOT / 'tools/axui.openwrt')]
+                'fixture', str(ROOT / 'tools/keenproxy.openwrt')]
 
     def stop_action(self, **env):
         return subprocess.run(self.stop_command(), env=dict(self.env, **env),
@@ -535,7 +538,7 @@ esac
         self.assertFalse(os.path.lexists(self.lock))
 
     def test_controller_excludes_manual_stops_but_allows_installer_delegation(self):
-        gate = self.state / '.axui-action-v1'
+        gate = self.state / '.keenproxy-action-v1'
         marker = gate / 'action.lock'
         marker.mkdir(parents=True)
         owner = marker / 'owner'
@@ -547,7 +550,7 @@ esac
             blocked = self.stop_action()
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn('service action already in progress', blocked.stderr)
-            delegated = self.stop_action(AXUI_SERVICE_LOCK_TOKEN='installer')
+            delegated = self.stop_action(KEENPROXY_SERVICE_LOCK_TOKEN='installer')
             self.assertEqual(delegated.returncode, 0, delegated.stderr)
             self.assertEqual(owner.read_text(), 'installer\nignored metadata\n')
             self.assertTrue(self.lock.is_symlink())
@@ -569,14 +572,14 @@ esac
         owner.unlink()
         self.lock.rmdir()
 
-        foreign = '.axui-action-v1/action.lock\n'
+        foreign = '.keenproxy-action-v1/action.lock\n'
         self.lock.symlink_to(foreign)
         result = self.stop_action()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(os.readlink(self.lock), foreign)
 
     def test_controller_preserves_token_on_unrecognized_marker(self):
-        target = './.axui-action-v1/action.lock'
+        target = './.keenproxy-action-v1/action.lock'
         marker = self.state / target
         marker.mkdir(parents=True)
         owner = marker / 'owner'
@@ -593,7 +596,7 @@ esac
         foreign.mkdir()
         owner = foreign / 'owner'
         owner.write_text('leave intact\n')
-        gate = self.state / '.axui-action-v1'
+        gate = self.state / '.keenproxy-action-v1'
         for directory in (gate, gate / 'action.lock'):
             with self.subTest(directory=directory.name):
                 directory.parent.mkdir(parents=True, exist_ok=True)
@@ -610,14 +613,14 @@ esac
         for name in ('grep', 'mkdir', 'pidof', 'rm', 'rmdir'):
             (path / name).symlink_to(shutil.which(name, path=self.env['PATH']))
         result = subprocess.run(self.stop_command('''
-test -d "$axui_state/action.lock" &&
-    test ! -L "$axui_state/action.lock" && service_stopped
+test -d "$keenproxy_state/action.lock" &&
+    test ! -L "$keenproxy_state/action.lock" && service_stopped
 '''), env=dict(self.env, PATH=str(path)), text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(os.path.lexists(self.lock))
 
     def test_controller_startup_failure_cleans_up_without_recursive_rc_common(self):
-        controller = ROOT / 'tools/axui.openwrt'
+        controller = ROOT / 'tools/keenproxy.openwrt'
         self.assertTrue(controller.exists(), 'native procd release asset is required')
         self.command('sleep', 'exit 0')
         result = subprocess.run(
@@ -635,12 +638,12 @@ service_started
             env=self.env, text=True, capture_output=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('startup failed', result.stderr)
-        self.assertIn('killed axui', result.stdout)
-        self.assertFalse((self.prefix / 'var/run/axui/action.lock').exists())
+        self.assertIn('killed keenproxy', result.stdout)
+        self.assertFalse((self.prefix / 'var/run/keenproxy/action.lock').exists())
 
     def test_controller_only_accepts_pid_markers_or_the_legacy_firewall_check(self):
-        controller = ROOT / 'tools/axui.openwrt'
-        marker = self.prefix / 'var/run/axui/startup-state'
+        controller = ROOT / 'tools/keenproxy.openwrt'
+        marker = self.prefix / 'var/run/keenproxy/startup-state'
         for mode, pid, jump, legacy, ready in (
             ('management-only', 42, False, False, True),
             ('active', 42, False, False, True),
@@ -656,31 +659,31 @@ service_started
 action=start
 . "$1"
 started=no
-procd_running() { [ "$*" = 'axui instance1' ] && [ "$started" = yes ]; }
+procd_running() { [ "$*" = 'keenproxy instance1' ] && [ "$started" = yes ]; }
 procd_kill() { echo "killed $1"; }
 procd_open_instance() { [ "$1" = instance1 ] || exit 92; }
 procd_close_instance() { :; }
 procd_set_param() {
     if [ "$1" = env ]; then
-        [ "$2" = "AXUI_STARTUP_STATE_FILE=$axui_startup_state" ] || exit 93
+        [ "$2" = "KEENPROXY_STARTUP_STATE_FILE=$keenproxy_startup_state" ] || exit 93
     fi
 }
 ubus() {
-    [ "$*" = 'call service list {"name":"axui"}' ] || return 1
-    printf '%s\\n' '{"axui":{"instances":{"instance1":{"running":true,"pid":42}}}}'
+    [ "$*" = 'call service list {"name":"keenproxy"}' ] || return 1
+    printf '%s\\n' '{"keenproxy":{"instances":{"instance1":{"running":true,"pid":42}}}}'
 }
 jsonfilter() {
-    [ "$*" = '-e @.axui.instances.instance1.pid' ] || return 1
+    [ "$*" = '-e @.keenproxy.instances.instance1.pid' ] || return 1
     IFS= read -r input || return 1
     printf '%s\\n' 42
 }
 readlink() {
-    case "$1" in /proc/42/exe|/proc/43/exe) printf '%s\\n' "$axui_binary" ;; esac
+    case "$1" in /proc/42/exe|/proc/43/exe) printf '%s\\n' "$keenproxy_binary" ;; esac
 }
-printf '%s\\n' 'management-only 42' > "$axui_startup_state"
+printf '%s\\n' 'management-only 42' > "$keenproxy_startup_state"
 start_service || exit 94
-[ ! -e "$axui_startup_state" ] || exit 95
-if [ -n "$2" ]; then printf '%s %s\\n' "$2" "$3" > "$axui_startup_state"; fi
+[ ! -e "$keenproxy_startup_state" ] || exit 95
+if [ -n "$2" ]; then printf '%s %s\\n' "$2" "$3" > "$keenproxy_startup_state"; fi
 started=yes
 service_started || exit $?
 start_service && service_started && service_stopped
@@ -688,11 +691,11 @@ start_service && service_started && service_stopped
                     env=self.env, text=True, capture_output=True, timeout=5)
                 if ready:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertNotIn('killed axui', result.stdout)
+                    self.assertNotIn('killed keenproxy', result.stdout)
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('startup failed', result.stderr)
-                    self.assertIn('killed axui', result.stdout)
+                    self.assertIn('killed keenproxy', result.stdout)
                 self.assertFalse(marker.exists())
                 self.assertFalse(marker.with_name('action.lock').exists())
 
@@ -719,42 +722,42 @@ class NativeDependenciesTest(NativeFixture):
         branches = ''.join(
             f'                {package})\n'
             f'                    {action}\n'
-            f'                    touch "$AXUI_PREFIX/installed-{package}" ;;\n'
+            f'                    touch "$KEENPROXY_PREFIX/installed-{package}" ;;\n'
             for package, action in packages.items())
         if kind == 'opkg':
-            script = f'''test "$1" = --offline-root && test "$2" = "$AXUI_PREFIX" &&
-    test "$3" = --conf-file && test "$4" = "$AXUI_PREFIX/etc/opkg.conf" || exit 99
+            script = f'''test "$1" = --offline-root && test "$2" = "$KEENPROXY_PREFIX" &&
+    test "$3" = --conf-file && test "$4" = "$KEENPROXY_PREFIX/etc/opkg.conf" || exit 99
 shift 4
-printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+printf '%s|%s\\n' "$0" "$*" >> "$KEENPROXY_PREFIX/manager.log"
 case "$1" in
     update) exit {int(fail_at == 'update')} ;;
     list-installed)
-        test -f "$AXUI_PREFIX/installed-$2" || exit 0
+        test -f "$KEENPROXY_PREFIX/installed-$2" || exit 0
         printf '%s - 1.0\\n' "$2" ;;
     install)
         { 'exit 1' if fail_at == 'install' else ':' }
         shift
         for package do
             case "$package" in
-{branches}                *) touch "$AXUI_PREFIX/installed-$package" ;;
+{branches}                *) touch "$KEENPROXY_PREFIX/installed-$package" ;;
             esac
         done ;;
     *) exit 2 ;;
 esac'''
         else:
-            script = f'''test "$1" = --root && test "$2" = "$AXUI_PREFIX" || exit 99
+            script = f'''test "$1" = --root && test "$2" = "$KEENPROXY_PREFIX" || exit 99
 shift 2
-printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+printf '%s|%s\\n' "$0" "$*" >> "$KEENPROXY_PREFIX/manager.log"
 case "$1" in
     update) exit {int(fail_at == 'update')} ;;
     info)
-        test -f "$AXUI_PREFIX/installed-$3" ;;
+        test -f "$KEENPROXY_PREFIX/installed-$3" ;;
     add)
         { 'exit 1' if fail_at == 'install' else ':' }
         shift
         for package do
             case "$package" in
-{branches}                *) touch "$AXUI_PREFIX/installed-$package" ;;
+{branches}                *) touch "$KEENPROXY_PREFIX/installed-$package" ;;
             esac
         done ;;
     *) exit 2 ;;
@@ -815,7 +818,7 @@ esac'''
         candidate = self.release('v1.2.4')
         manager = self.package_manager('apk', {'flock': 'ln -s "$FIXTURE_FLOCK" "$PACKAGED_FLOCK"'})
         result = self.install_without_system_flock(
-            '--version', 'v1.2.4', '--expect-current', 'v1.2.3',
+            '--version', 'v1.2.4', '--expect-current', 'v1.2.3', '--expect-variant', 'full',
             packaged='usr/bin/flock')
         self.assert_panel_access(result)
         self.assert_installed(candidate, current='v1.2.4', previous='v1.2.3')
@@ -826,7 +829,7 @@ esac'''
             path = self.prefix / ('bin/opkg' if kind == 'opkg' else 'usr/bin/apk')
             path.parent.mkdir(parents=True, exist_ok=True)
             self.executable(path, '''
-printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+printf '%s|%s\\n' "$0" "$*" >> "$KEENPROXY_PREFIX/manager.log"
 exit 1''')
         binary = self.release('v1.2.3')
 
@@ -916,7 +919,7 @@ esac''')
         actions = (self.prefix / 'actions').read_bytes()
         self.remove_tools('iptables-restore')
         self.executable(self.prefix / 'bin/opkg', '''
-printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+printf '%s|%s\\n' "$0" "$*" >> "$KEENPROXY_PREFIX/manager.log"
 exit 0''')
         self.release('v1.2.4')
 
@@ -954,7 +957,7 @@ echo 'iptables-restore v1.8.9 (legacy)'
         self.release('v1.2.4', dry_run='''
 echo '# jumps'
 if grep -q 'concurrent Apply' "$3"; then
-    echo 'iptables -t mangle -I PREROUTING 1 -j AXUI_UDP'
+    echo 'iptables -t mangle -I PREROUTING 1 -j KEENPROXY_UDP'
 else
     printf '\\n# concurrent Apply\\n' >> "$3"
 fi
@@ -974,14 +977,14 @@ fi
         actions = (self.prefix / 'actions').read_bytes()
         candidate = self.release('v1.2.4', dry_run='''
 printf '%s\\n' 'synthetic-password' '# iptables-restore --noflush' '*filter' \\
-    ':AXUI_DNS_GUARD - [0:0]' \\
-    '-A AXUI_DNS_GUARD -p udp --dport 853 -m conntrack --ctdir ORIGINAL --ctorigdstport 53 --ctstate DNAT -j RETURN' \\
+    ':KEENPROXY_DNS_GUARD - [0:0]' \\
+    '-A KEENPROXY_DNS_GUARD -p udp --dport 853 -m conntrack --ctdir ORIGINAL --ctorigdstport 53 --ctstate DNAT -j RETURN' \\
     COMMIT '# jumps'
 ''')
         probe = self.prefix / 'restore-probe'
         self.executable(self.prefix / 'usr/sbin/iptables-restore', '''
 [ "$*" = '--noflush --test' ] || exit 99
-cat > "$AXUI_PREFIX/restore-probe"
+cat > "$KEENPROXY_PREFIX/restore-probe"
 exit 1
 ''')
 
@@ -997,9 +1000,9 @@ exit 1
         self.command('sleep', 'exit 0')
         self.executable(self.prefix / 'usr/sbin/iptables-restore', '''
 [ "$*" = '--noflush --test' ] || exit 99
-if [ ! -f "$AXUI_PREFIX/lock-seen" ]; then
+if [ ! -f "$KEENPROXY_PREFIX/lock-seen" ]; then
     read -r first
-    touch "$AXUI_PREFIX/lock-seen"
+    touch "$KEENPROXY_PREFIX/lock-seen"
     printf '%s\\n' 'Another app is currently holding the xtables lock.' >&2
     exit 1
 fi
@@ -1013,23 +1016,23 @@ fi
     def planned_tproxy_release(self, tag='v1.2.3'):
         return self.release(tag, dry_run='''
 echo '# jumps'
-echo 'iptables -t mangle -I PREROUTING 1 -j AXUI_UDP'
+echo 'iptables -t mangle -I PREROUTING 1 -j KEENPROXY_UDP'
 ''')
 
     def require_tproxy_package(self):
         self.executable(self.prefix / 'usr/sbin/iptables', '''
 case "$*" in
     *'-t mangle -S')
-        [ -f "$AXUI_PREFIX/tproxy-ready" ] || exit 0
-        echo '-A PREROUTING -j AXUI_UDP' ;;
+        [ -f "$KEENPROXY_PREFIX/tproxy-ready" ] || exit 0
+        echo '-A PREROUTING -j KEENPROXY_UDP' ;;
     *'-t mangle -j TPROXY -h')
-        [ -f "$AXUI_PREFIX/tproxy-ready" ] || exit 1
+        [ -f "$KEENPROXY_PREFIX/tproxy-ready" ] || exit 1
         echo 'TPROXY target options: --on-port PORT' ;;
     *) exit 0 ;;
 esac''')
         return self.package_manager(
             'opkg', {'iptables-mod-tproxy':
-                     'touch "$AXUI_PREFIX/tproxy-ready"'})
+                     'touch "$KEENPROXY_PREFIX/tproxy-ready"'})
 
     def test_planned_udp_installs_missing_tproxy_support_once(self):
         manager = self.require_tproxy_package()
@@ -1055,13 +1058,13 @@ esac''')
         iptables = self.prefix / 'usr/sbin/iptables'
         self.executable(iptables, '''
 case "$*" in
-    *'-t nat -S') test -f "$AXUI_PREFIX/nat-ready" ;;
+    *'-t nat -S') test -f "$KEENPROXY_PREFIX/nat-ready" ;;
     *'--version'|*'-V') echo 'iptables v1.8.9 (nf_tables)' ;;
     *) exit 0 ;;
 esac''')
         original = iptables.read_bytes()
         manager = self.package_manager(
-            'opkg', {'kmod-nft-nat': 'touch "$AXUI_PREFIX/nat-ready"'})
+            'opkg', {'kmod-nft-nat': 'touch "$KEENPROXY_PREFIX/nat-ready"'})
         binary = self.release('v1.2.3')
 
         result = self.install()

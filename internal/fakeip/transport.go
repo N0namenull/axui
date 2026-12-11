@@ -1,7 +1,7 @@
 package fakeip
 
-// Transport types identify AxUI's DNS bridge in compiled sing-box options.
+// Transport types identify KeenProxy's DNS bridge in compiled sing-box options.
 const (
-	MappingTransport = "axui-fakeip"
-	ResolveTransport = "axui-real-dns"
+	MappingTransport = "keenproxy-fakeip"
+	ResolveTransport = "keenproxy-real-dns"
 )

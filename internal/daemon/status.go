@@ -3,11 +3,10 @@ package daemon
 import (
 	"context"
 	"net/netip"
-	"slices"
 	"time"
 
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/stats"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/stats"
 )
 
 // NoTokenFrom returns trusted dashboard networks from the atomic configuration
@@ -47,8 +46,17 @@ type Status struct {
 	// ready, guarded when only the fenced plan with ordinary rules is healthy,
 	// and unavailable for any other configured state. An empty value means the
 	// applied configuration does not use openwrt_scope.
-	OpenWrtScope string `json:"openwrt_scope,omitempty"`
-	Restored     int    `json:"restored"`
+	OpenWrtScope string  `json:"openwrt_scope,omitempty"`
+	Restored     int     `json:"restored"`
+	GeoIP        GeoInfo `json:"geoip"`
+	// ConnCountries maps connection IDs to server country codes for flags.
+	ConnCountries map[string]string `json:"conn_countries"`
+	// Failover maps fallback-enabled connection IDs to their selected members.
+	Failover map[string]FailoverInfo `json:"failover"`
+	// Health maps connection IDs to their latest probe results.
+	Health map[string]ConnHealth `json:"health"`
+	// Subscriptions maps subscription IDs to feed state and runtime selection.
+	Subscriptions map[string]SubscriptionInfo `json:"subscriptions,omitempty"`
 	// ConfigRevision identifies the applied snapshot that owns the feed status.
 	ConfigRevision string `json:"config_revision,omitempty"`
 	// SavePending marks a live configuration whose YAML write failed and is
@@ -98,37 +106,11 @@ func (d *Daemon) Status(ctx context.Context) Status {
 	st.SaveDurabilityUncertain = d.saveDurabilityUncertain
 	st.ConfigMigrationPending = d.migrationPending
 	st.ConfigRevision = d.cfg.Revision
+	st.GeoIP = d.geoInfoLocked()
+	st.ConnCountries = d.geo.conns
+	st.Failover, st.Health = d.failoverInfoLocked()
+	st.Subscriptions = d.subscriptionInfoLocked()
 	return st
-}
-
-// retireConnectionHistoryLocked drops removed tags without truncating live flows.
-func (d *Daemon) retireConnectionHistoryLocked(prev, next *model.Config) {
-	for _, connection := range next.Connections {
-		delete(d.retiredTags, connection.ID)
-	}
-	d.pruneRetiredHistoryLocked()
-	if prev != nil {
-		for _, connection := range prev.Connections {
-			id := connection.ID
-			if slices.ContainsFunc(next.Connections, func(current model.Connection) bool { return current.ID == id }) {
-				continue
-			}
-			if !d.stats.Retire(id) {
-				if d.retiredTags == nil {
-					d.retiredTags = make(map[string]struct{})
-				}
-				d.retiredTags[id] = struct{}{}
-			}
-		}
-	}
-}
-
-func (d *Daemon) pruneRetiredHistoryLocked() {
-	for id := range d.retiredTags {
-		if d.stats.Retire(id) {
-			delete(d.retiredTags, id)
-		}
-	}
 }
 
 // Stats returns connection traffic history and summaries.

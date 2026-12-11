@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n0namenull/axui/internal/devices"
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/devices"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 func TestDiscoveredNameDoesNotOverwriteClientOrBlockAPI(t *testing.T) {

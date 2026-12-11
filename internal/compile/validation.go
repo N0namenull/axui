@@ -3,7 +3,7 @@ package compile
 import (
 	"encoding/json"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // ConnectionValidationConfig contains the runtime connection graph and a local

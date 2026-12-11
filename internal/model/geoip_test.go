@@ -2,11 +2,10 @@ package model
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/geoip"
+	"github.com/ordo-systems/keen-proxy/internal/geoip"
 	"gopkg.in/yaml.v3"
 )
 
@@ -23,7 +22,6 @@ func geoIDs(g GeoIP) string {
 }
 
 func TestGeoIPDefaultsAndMigration(t *testing.T) {
-	localFile := filepath.Join(t.TempDir(), "geo.mmdb")
 	var all []string
 	for _, b := range geoip.Builtins {
 		all = append(all, b.ID)
@@ -32,8 +30,8 @@ func TestGeoIPDefaultsAndMigration(t *testing.T) {
 		in   GeoIP
 		want string
 	}{
-		"fresh":        {GeoIP{}, "-dbip -ip-location-db -loyalsoldier -runetfreedom-ru -runetfreedom-services"},
-		"legacy file":  {GeoIP{File: localFile, URL: "https://x.example/{month}"}, "+custom -dbip -ip-location-db -loyalsoldier -runetfreedom-ru -runetfreedom-services"},
+		"fresh":        {GeoIP{}, "+dbip -ip-location-db -loyalsoldier -runetfreedom-ru -runetfreedom-services"},
+		"legacy file":  {GeoIP{File: "/opt/geo.mmdb", URL: "https://x.example/{month}"}, "+custom -dbip -ip-location-db -loyalsoldier -runetfreedom-ru -runetfreedom-services"},
 		"legacy url":   {GeoIP{URL: "https://mirror.example/db-{month}.mmdb.gz"}, "+custom -dbip -ip-location-db -loyalsoldier -runetfreedom-ru -runetfreedom-services"},
 		"legacy dbip":  {GeoIP{URL: "https://download.db-ip.com/free/dbip-country-lite-{month}.mmdb.gz"}, "+dbip -ip-location-db -loyalsoldier -runetfreedom-ru -runetfreedom-services"},
 		"new builtins": {GeoIP{Databases: []GeoIPDatabase{{ID: "loyalsoldier", Enabled: true}}}, "+loyalsoldier -dbip -ip-location-db -runetfreedom-ru -runetfreedom-services"},
@@ -52,24 +50,23 @@ func TestGeoIPDefaultsAndMigration(t *testing.T) {
 			t.Errorf("%s: %v", name, errs)
 		}
 	}
-	g := GeoIP{File: localFile, URL: "https://x.example/db"}
+	g := GeoIP{File: "/opt/geo.mmdb", URL: "https://x.example/db"}
 	g.defaults()
-	if d := g.Databases[0]; d.File != localFile || d.URL != "" {
+	if d := g.Databases[0]; d.File != "/opt/geo.mmdb" || d.URL != "" {
 		t.Errorf("a local file used to disable downloads: %+v", d)
 	}
 }
 
 func TestGeoIPValidation(t *testing.T) {
-	localFile := filepath.Join(t.TempDir(), "geo.mmdb")
 	for name, db := range map[string]GeoIPDatabase{
 		"plain http":       {ID: "c1", URL: "http://geo.example/db.mmdb"},
 		"credentials":      {ID: "c1", URL: "https://user:pass@geo.example/db.mmdb"},
-		"url and file":     {ID: "c1", URL: "https://geo.example/db.mmdb", File: localFile},
+		"url and file":     {ID: "c1", URL: "https://geo.example/db.mmdb", File: "/opt/db.mmdb"},
 		"neither":          {ID: "c1", Name: "Empty"},
 		"relative file":    {ID: "c1", File: "geo.mmdb"},
 		"bad id":           {ID: "../etc", URL: "https://geo.example/db.mmdb"},
 		"builtin with url": {ID: "dbip", URL: "https://geo.example/db.mmdb"},
-		"long name":        {ID: "c1", Name: strings.Repeat("a", 65), File: localFile},
+		"long name":        {ID: "c1", Name: strings.Repeat("a", 65), File: "/opt/db.mmdb"},
 	} {
 		g := GeoIP{Databases: []GeoIPDatabase{db}}
 		g.defaults()
@@ -80,7 +77,7 @@ func TestGeoIPValidation(t *testing.T) {
 		}
 	}
 	// The limit counts characters: 64 Cyrillic letters occupy 128 bytes.
-	g := GeoIP{Databases: []GeoIPDatabase{{ID: "c1", Name: strings.Repeat("\u0436", 64), URL: "https://geo.example/db-{month}.mmdb.gz"}, {ID: "c1", File: localFile}}}
+	g := GeoIP{Databases: []GeoIPDatabase{{ID: "c1", Name: strings.Repeat("\u0436", 64), URL: "https://geo.example/db-{month}.mmdb.gz"}, {ID: "c1", File: "/opt/a.mmdb"}}}
 	var errs []string
 	g.validate(func(f string, a ...any) { errs = append(errs, f) })
 	if len(errs) != 1 || !strings.Contains(errs[0], "duplicate") {

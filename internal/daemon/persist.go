@@ -11,29 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n0namenull/axui/internal/configstore"
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/configstore"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 	"golang.org/x/sys/unix"
 )
-
-// retryPersistLocked retries only the deferred disk write; runtime state is
-// already applied and must not be restarted. d.mu serializes the attempt.
-func (d *Daemon) retryPersistLocked() {
-	if d.unsaved == nil {
-		return
-	}
-	if d.unsaved != d.cfg {
-		// A rollback or a newer Apply superseded the deferred write.
-		d.unsaved = nil
-		return
-	}
-	if err := d.persistConfig(d.unsaved, false); err != nil {
-		d.log.Debug("configuration still not saved", "reason", configstore.DiagnosticReason(err))
-		return
-	}
-	d.unsaved = nil
-	d.audit("system", "Configuration saved", "config", "ok", "deferred persistence succeeded")
-}
 
 func (d *Daemon) persistConfig(cfg *model.Config, recovery bool) error {
 	path := d.opt.ConfigPath
@@ -86,14 +67,14 @@ func (d *Daemon) confirmConfigStorageLocked() error {
 func (d *Daemon) lockConfigUpgrade() (func(), error) {
 	path := filepath.Clean(d.opt.ConfigPath)
 	prefix := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-	if path != filepath.Join(prefix, "etc", "axui", "config.yaml") {
+	if path != filepath.Join(prefix, "etc", "keenproxy", "config.yaml") {
 		return func() {}, nil
 	}
 	dir := filepath.Join(prefix, "var", "lock")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("prepare configuration upgrade lock: %w", err)
 	}
-	const marker = ".axui-install-v1" // Same gate as tools/bootstrap.sh.
+	const marker = ".keenproxy-install-v1" // Same gate as tools/bootstrap.sh.
 	gate := filepath.Join(dir, marker)
 	if err := os.Mkdir(gate, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("prepare configuration upgrade lock: %w", err)
@@ -102,7 +83,7 @@ func (d *Daemon) lockConfigUpgrade() (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("open configuration upgrade lock: %w", err)
 	}
-	lock := filepath.Join(dir, "axui-install.lock")
+	lock := filepath.Join(dir, "keenproxy-install.lock")
 	err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
 	if errors.Is(err, unix.EWOULDBLOCK) {
 		err = os.ErrExist
@@ -167,9 +148,9 @@ func (d *Daemon) runConfigMigration(ctx context.Context, activated <-chan struct
 			}
 		} else if errors.Is(err, os.ErrExist) {
 			lockHeld = true
-			reason = "axui-install.lock is already held"
+			reason = "keenproxy-install.lock is already held"
 		} else {
-			reason = "could not acquire axui-install.lock"
+			reason = "could not acquire keenproxy-install.lock"
 		}
 		d.mu.Unlock()
 		if reason == "" {

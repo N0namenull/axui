@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/n0namenull/axui/internal/geoip"
+	"github.com/ordo-systems/keen-proxy/internal/geoip"
 )
 
 // MaxGeoIPDatabases bounds configured databases, including built-ins.
@@ -131,11 +131,12 @@ func (d GeoIPDatabase) DisplayName() string {
 	return d.ID
 }
 
-// defaults preserves explicit legacy settings and adds missing databases
-// disabled so a new Micro configuration never activates GeoIP.
+// defaults migrates single-database settings and appends missing built-ins.
+// A new configuration uses the built-in default states; built-ins introduced
+// after a configuration was written start disabled so routing does not change.
 func (g *GeoIP) defaults() {
-	legacyDBIP := false
-	if len(g.Databases) == 0 && (g.URL != "" || g.File != "") {
+	fresh := len(g.Databases) == 0
+	if fresh && (g.URL != "" || g.File != "") {
 		dbip, _ := geoip.FindBuiltin("dbip")
 		if g.File != "" || g.URL != dbip.Source.(geoip.URLSource).URL {
 			legacy := GeoIPDatabase{ID: LegacyGeoIPID, Name: "Custom", URL: g.URL, File: g.File, Enabled: true}
@@ -144,8 +145,7 @@ func (g *GeoIP) defaults() {
 				legacy.URL = ""
 			}
 			g.Databases = []GeoIPDatabase{legacy}
-		} else {
-			legacyDBIP = true
+			fresh = false
 		}
 		g.URL, g.File = "", ""
 	}
@@ -155,7 +155,7 @@ func (g *GeoIP) defaults() {
 			found = found || d.ID == b.ID
 		}
 		if !found {
-			g.Databases = append(g.Databases, GeoIPDatabase{ID: b.ID, Enabled: legacyDBIP && b.ID == "dbip"})
+			g.Databases = append(g.Databases, GeoIPDatabase{ID: b.ID, Enabled: fresh && b.Enabled})
 		}
 	}
 }

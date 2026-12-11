@@ -34,3 +34,49 @@ export function udpPortsFromText(text: string): string[] | null {
   return ports.length && ports.every(validUdpPort) ? ports : null
 }
 
+export function groupAllowsTarget(group: Group, target: string): boolean {
+  return target !== 'block' || (!isUdpPortGroup(group) && !group.native_rule_sets?.length)
+}
+
+// Validate the destination once, then update selected groups including hidden ones.
+export function changeGroupTargets(
+  groups: Group[],
+  selected: Set<string>,
+  target: string,
+  allowed: string[],
+): void {
+  const changed = groups.filter(group => selected.has(groupKey(group)))
+  if (!allowed.includes(target)) throw new Error('Invalid target for selected groups')
+  if (target === 'block' && changed.some(group => group.native_rule_sets?.length)) {
+    throw new Error('Detach native rule sets before changing a group to Block')
+  }
+  if (changed.some(group => !groupAllowsTarget(group, target))) {
+    throw new Error('Invalid target for selected groups')
+  }
+  for (const group of changed) group.target = target
+}
+
+// Match the compiler's tiers, including its length-based GeoIP check.
+export function groupPriority(group: Group): number {
+  if (isUdpPortGroup(group)) return 2
+  return (group.target === 'block' ? 0 : 2) + Number(!!(group.countries?.length || group.categories?.length))
+}
+
+// Move within a tier, preserving other tiers' slots and all group identities.
+export function moveGroup(groups: Group[], group: Group, target: Group): boolean {
+  if (group === target || groupPriority(group) !== groupPriority(target)) return false
+  const from = groups.indexOf(group)
+  const to = groups.indexOf(target)
+  if (from < 0 || to < 0) return false
+  const direction = from < to ? 1 : -1
+  const priority = groupPriority(group)
+  let slot = from
+  for (let i = from + direction; i !== to + direction; i += direction) {
+    const candidate = groups[i]!
+    if (groupPriority(candidate) !== priority) continue
+    groups[slot] = candidate
+    slot = i
+  }
+  groups[to] = group
+  return true
+}

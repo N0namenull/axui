@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // fakeRunner records calls and fails -C checks for jumps listed in missing.
@@ -50,7 +50,7 @@ func (r *fakeRunner) Run(_ context.Context, stdin, name string, args ...string) 
 }
 
 func TestApplyInsertsOnlyMissingJumps(t *testing.T) {
-	r := &fakeRunner{missing: map[string]bool{"nat/PREROUTING/AXUI_DNS": true}}
+	r := &fakeRunner{missing: map[string]bool{"nat/PREROUTING/KEENPROXY_DNS": true}}
 	f := &Firewall{Run: r, IPTables: "iptables", Restore: "iptables-restore"}
 	if err := f.Apply(context.Background(), testPlan(model.InterceptRedirect)); err != nil {
 		t.Fatal(err)
@@ -65,7 +65,7 @@ func TestApplyInsertsOnlyMissingJumps(t *testing.T) {
 			inserts = append(inserts, c)
 		}
 	}
-	if len(inserts) != 1 || inserts[0] != "iptables -w -t nat -I PREROUTING 1 -j AXUI_DNS" {
+	if len(inserts) != 1 || inserts[0] != "iptables -w -t nat -I PREROUTING 1 -j KEENPROXY_DNS" {
 		t.Errorf("expected insertion of only the DNS jump, got %v", inserts)
 	}
 }
@@ -199,7 +199,7 @@ func TestRemoveDeletesJumpsBeforeChains(t *testing.T) {
 	if lastDelete < 0 || firstFlush < lastDelete {
 		t.Errorf("jumps must be removed before flushing chains: %v", r.calls)
 	}
-	if r.deleted["nat/PREROUTING/AXUI_DNS"] != 2 {
+	if r.deleted["nat/PREROUTING/KEENPROXY_DNS"] != 2 {
 		t.Errorf("all duplicate jumps must be removed: %v", r.deleted)
 	}
 }

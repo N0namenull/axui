@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/engine"
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/engine"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/option"
 	sjson "github.com/sagernet/sing/common/json"

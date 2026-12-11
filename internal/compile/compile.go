@@ -17,11 +17,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/n0namenull/axui/internal/devices"
-	"github.com/n0namenull/axui/internal/fakeip"
-	"github.com/n0namenull/axui/internal/microgeo"
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/devices"
+	"github.com/ordo-systems/keen-proxy/internal/fakeip"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 const (
@@ -60,12 +59,9 @@ type Input struct {
 	RuleSetDir string
 	// NativeRuleSetDir holds durable binary input assets, not derived files.
 	NativeRuleSetDir string
-	// Geo contains the verified selections prepared from immutable Micro snapshots.
-	Geo *microgeo.Rules
-	// Micro selects the axui_micro build variant: exactly one standalone
-	// VLESS TCP link may exist, and a disabled standalone profile compiles a
-	// block outbound under its own ID instead of a failover selector over a
-	// missing chain, so routing never leaks to direct.
+	// Micro selects the keenproxy_micro build variant: a disabled standalone
+	// profile compiles a block outbound under its own ID instead of a failover
+	// selector over a missing chain, so routing never leaks to direct.
 	Micro bool
 }
 
@@ -179,9 +175,6 @@ type excludedPolicy struct {
 // Compile builds runtime artifacts from a configuration that has passed Validate.
 func Compile(in Input) (Output, error) {
 	c := in.Config
-	if in.Micro && c.MicroGeo != nil && *c.MicroGeo != (model.MicroGeo{}) && in.Geo == nil {
-		return Output{}, microgeo.ErrSnapshot
-	}
 	scope, err := compileOpenWrtScope(in)
 	if err != nil {
 		return Output{}, err
@@ -252,7 +245,7 @@ func Compile(in Input) (Output, error) {
 	if scope != nil && scope.guard == ScopeGuardDropTCP {
 		scope = nil
 	}
-	engineConfig, geo := singBox(c, in.RuleSetDir, in.NativeRuleSetDir, networks, classes, conns, chains, subChains, tags, scope, fakeIPNames, in.Micro, in.Geo)
+	engineConfig, geo := singBox(c, in.RuleSetDir, in.NativeRuleSetDir, networks, classes, conns, chains, subChains, tags, scope, fakeIPNames, in.Micro)
 	sb, err := json.MarshalIndent(engineConfig, "", "  ")
 	if err != nil {
 		return Output{}, err
@@ -531,9 +524,9 @@ func failover(c *model.Config, micro bool) ([]FailoverChain, map[string]string) 
 		if cn.Fallback == "" && !cn.Disabled && !c.FeedDisabled(cn.Subscription) {
 			continue
 		}
-		// micro has a single standalone VLESS link and no fallback: a disabled
-		// profile must not create a failover selector over a missing chain.
-		// connectionOutbounds blocks it by connection ID instead.
+		// micro has a single standalone AmneziaWG profile and no fallback: a
+		// disabled profile must not create a failover selector over a missing
+		// chain. connectionOutbounds blocks it by connection ID instead.
 		if micro && cn.Disabled {
 			continue
 		}
@@ -597,7 +590,7 @@ func subscriptions(c *model.Config, tags map[string]string) []SubscriptionChain 
 }
 
 // singBox orders global blocks, client policies, and network policies after sniffing.
-func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []policy, classes []clientSourceClass, conns connOut, chains []FailoverChain, subChains []SubscriptionChain, tags map[string]string, scope *compiledOpenWrtScope, fakeIPNames []string, micro bool, snapshot *microgeo.Rules) (obj, geoCodes) {
+func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []policy, classes []clientSourceClass, conns connOut, chains []FailoverChain, subChains []SubscriptionChain, tags map[string]string, scope *compiledOpenWrtScope, fakeIPNames []string, micro bool) (obj, geoCodes) {
 	inbounds := []obj{{"type": "redirect", "tag": tagTCPIn, "listen": "0.0.0.0", "listen_port": c.Intercept.TCPPort}}
 	sniffIn := []string{tagTCPIn}
 	if c.Intercept.Mode == model.InterceptTProxy {
@@ -609,13 +602,13 @@ func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []po
 		inbounds = append(inbounds, scopedTCPInbound(&scope.plan))
 		sniffIn = append(sniffIn, tagScopedTCPIn)
 	}
-	ruleSets, blockSets, groupSets, geo := groupRuleSets(c, ruleSetDir, nativeRuleSetDir, snapshot)
+	ruleSets, blockSets, groupSets, geo := groupRuleSets(c, ruleSetDir, nativeRuleSetDir)
 	rules := []obj{{"inbound": sniffIn, "action": "sniff"}}
 	if len(fakeIPNames) != 0 {
 		// Before sniffing, only an already recovered FakeIP destination has a
 		// domain on these IP-only inbounds. Keep it authoritative over outer SNI.
 		rules = []obj{
-			{"inbound": sniffIn, "domain_regex": ".+", "action": "resolve", "server": "axui-real", "strategy": "ipv4_only", "disable_cache": true},
+			{"inbound": sniffIn, "domain_regex": ".+", "action": "resolve", "server": "keenproxy-real", "strategy": "ipv4_only", "disable_cache": true},
 			{"type": "logical", "mode": "and", "rules": []obj{{"inbound": sniffIn}, {"domain_regex": ".+", "invert": true}}, "action": "sniff"},
 		}
 	}
@@ -644,10 +637,10 @@ func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []po
 		"route":     route,
 	}
 	if len(fakeIPNames) != 0 {
-		cfg["dns"] = obj{"final": "axui-local", "servers": []obj{
-			{"type": "local", "tag": "axui-local"},
-			{"type": fakeip.ResolveTransport, "tag": "axui-real"},
-			{"type": fakeip.MappingTransport, "tag": "axui-mapping", "names": fakeIPNames},
+		cfg["dns"] = obj{"final": "keenproxy-local", "servers": []obj{
+			{"type": "local", "tag": "keenproxy-local"},
+			{"type": fakeip.ResolveTransport, "tag": "keenproxy-real"},
+			{"type": fakeip.MappingTransport, "tag": "keenproxy-mapping", "names": fakeIPNames},
 		}}
 	}
 	if len(conns.endpoints) > 0 {
@@ -751,36 +744,10 @@ type geoCodes struct{ countries, categories []string }
 
 // groupRuleSets shares match sets across sources. Routed tiers are explicit
 // entries, DNS-to-IP fallback, native binaries, then IP-database groups.
-func groupRuleSets(c *model.Config, dir, nativeDir string, snapshot *microgeo.Rules) (sets []obj, block, routed []groupSet, geo geoCodes) {
+func groupRuleSets(c *model.Config, dir, nativeDir string) (sets []obj, block, routed []groupSet, geo geoCodes) {
 	var countryBlock, countryRouted, nativeRouted []groupSet
 	seen := map[string]bool{}
 	for i, g := range ordinaryGroups(c) {
-		if len(g.GeoSiteTags) != 0 && snapshot != nil {
-			gs := groupSet{target: g.Target, group: i, native: true}
-			for _, name := range g.GeoSiteTags {
-				tag := "micro-geosite-" + name
-				gs.tags = append(gs.tags, tag)
-				if seen[tag] {
-					continue
-				}
-				seen[tag] = true
-				domains := snapshot.Sites[name]
-				var rules []obj
-				if len(domains.Exact) != 0 {
-					rules = append(rules, obj{"domain": domains.Exact})
-				}
-				if len(domains.Suffix) != 0 {
-					rules = append(rules, obj{"domain_suffix": domains.Suffix})
-				}
-				sets = append(sets, obj{"type": "inline", "tag": tag, "rules": rules})
-			}
-			if g.Target == model.TargetBlock {
-				block = append(block, gs)
-			} else {
-				nativeRouted = append(nativeRouted, gs)
-			}
-			continue
-		}
 		if g.IsGeo() {
 			gs := groupSet{target: g.Target, group: i, invert: g.Except}
 			add := func(prefix, code string, list *[]string) {
@@ -788,12 +755,8 @@ func groupRuleSets(c *model.Config, dir, nativeDir string, snapshot *microgeo.Ru
 				gs.tags = append(gs.tags, tag)
 				if !seen[tag] {
 					seen[tag] = true
-					if snapshot != nil && prefix == CountryTagPrefix {
-						sets = append(sets, obj{"type": "inline", "tag": tag, "rules": []obj{{"ip_cidr": snapshot.Countries[code]}}})
-					} else {
-						*list = append(*list, code)
-						sets = append(sets, obj{"type": "local", "tag": tag, "format": "source", "path": filepath.Join(dir, tag+".json")})
-					}
+					*list = append(*list, code)
+					sets = append(sets, obj{"type": "local", "tag": tag, "format": "source", "path": filepath.Join(dir, tag+".json")})
 				}
 			}
 			for cc := range g.ActiveCountries() {

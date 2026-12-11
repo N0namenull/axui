@@ -25,7 +25,7 @@ class ScenarioTests(unittest.TestCase):
         sampler = scenario.ProcSampler(SimpleNamespace(pid=123, poll=lambda: None), rows, cleanup)
         def status():
             sampled.set()
-            return "VmRSS: 2048 kB\nRssAnon: 1024 kB\nVmHWM: 2048 kB\n"
+            return "VmRSS: 2048 kB\nRssAnon: 1024 kB\n"
         with patch.object(scenario.Path, "read_text", side_effect=status):
             sampler.start()
             self.assertTrue(sampled.wait(timeout=2))
@@ -95,22 +95,14 @@ class ScenarioTests(unittest.TestCase):
 
     def test_proc_metrics_use_current_rss_not_lifetime_high_water(self):
         metrics = scenario.parse_status("VmRSS:\t2048 kB\nRssAnon: 1024 kB\nVmHWM: 9999 kB\n")
-        self.assertEqual(metrics, {"rss_bytes": 2097152, "anon_bytes": 1048576, "hwm_bytes": 10238976})
-        self.assertEqual(scenario.parse_status("VmRSS: 1 kB\nRssAnon: 1 kB\nVmHWM: 1 kB\n"),
-                         {"rss_bytes": 1024, "anon_bytes": 1024, "hwm_bytes": 1024})
-        # VmHWM is optional; a missing value stays None and does not fail.
+        self.assertEqual(metrics, {"rss_bytes": 2097152, "anon_bytes": 1048576})
         self.assertEqual(scenario.parse_status("VmRSS: 1 kB\nRssAnon: 1 kB\n"),
-                         {"rss_bytes": 1024, "anon_bytes": 1024, "hwm_bytes": None})
+                         {"rss_bytes": 1024, "anon_bytes": 1024})
 
     def test_proc_metrics_reject_incomplete_or_inconsistent_values(self):
         for text in ("", "VmRSS: 1 kB", "VmRSS: 1 kB\nRssAnon: 2 kB", "VmRSS: 0 kB\nRssAnon: 0 kB", "VmRSS: 2 MB\nRssAnon: 1 kB"):
             with self.subTest(text=text), self.assertRaises(scenario.ScenarioError):
                 scenario.parse_status(text)
-
-    def test_proc_metrics_keep_hwm_fail_soft(self):
-        # parse_status does not enforce the VmHWM ceiling; stress.read_memory does.
-        self.assertEqual(scenario.parse_status("VmRSS: 2048 kB\nRssAnon: 1024 kB\nVmHWM: 1 kB"),
-                         {"rss_bytes": 2097152, "anon_bytes": 1048576, "hwm_bytes": 1024})
 
     def test_phase_uses_median_and_phase_local_peak(self):
         samples = [{"rss_bytes": n, "anon_bytes": n // 2} for n in (100, 300, 200)]

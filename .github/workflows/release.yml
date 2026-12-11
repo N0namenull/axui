@@ -128,7 +128,7 @@ jobs:
       bootstrap: ${{ steps.contract.outputs.bootstrap }}
       sbom: ${{ steps.contract.outputs.sbom }}
       architectures: ${{ steps.contract.outputs.architectures }}
-      payload: ${{ steps.contract.outputs.payload }}
+      micro: ${{ steps.contract.outputs.micro }}
     env:
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
       RELEASE_REVISION: ${{ needs.version.outputs.revision }}
@@ -143,16 +143,16 @@ jobs:
         id: contract
         run: |
           test "$(git rev-parse HEAD)" = "$RELEASE_REVISION"
-          if [[ -f tools/axui.openwrt ]]; then
+          if [[ -f tools/keenproxy.openwrt ]]; then
             echo 'native=true' >> "$GITHUB_OUTPUT"
           else
             if [[ "$RECOVERY" != true ]]; then
-              echo 'Draft releases require tools/axui.openwrt in the tagged source.' >&2
+              echo 'Draft releases require tools/keenproxy.openwrt in the tagged source.' >&2
               exit 1
             fi
             echo 'native=false' >> "$GITHUB_OUTPUT"
           fi
-          if [[ -f tools/S99axui ]]; then
+          if [[ -f tools/S99keenproxy ]]; then
             echo 'entware_controller=true' >> "$GITHUB_OUTPUT"
           else
             test "$RECOVERY" = true
@@ -213,12 +213,24 @@ jobs:
             test "$status" -eq 1 || exit "$status"
             echo 'historical=false' >> "$GITHUB_OUTPUT"
           fi
-          payload=micro
-          if [[ "$RECOVERY" == true ]] && ! grep -q '^memory: web$' Makefile; then
-            payload=legacy
-            if grep -q '^build-router-micro:' Makefile; then payload=legacy-micro; fi
+          # The micro contract is keyed to the tagged revision, not RECOVERY: a
+          # release whose tagged source has build-router-micro builds and ships
+          # the micro payload; older tags keep their original artifact set.
+          if git grep -q '^build-router-micro:' "$RELEASE_REVISION" -- Makefile 2>/dev/null; then
+            echo 'micro=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'micro=false' >> "$GITHUB_OUTPUT"
           fi
-          echo "payload=$payload" >> "$GITHUB_OUTPUT"
+      - name: Check latest stable preset catalog in tagged source
+        if: env.RECOVERY == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          shasum -a 256 --check internal/catalog/presets.sha256
+          # Older drafts may not contain the read-only checker.
+          checker=$(git show "$WORKFLOW_REVISION:tools/update-presets.py")
+          python3 -I - --check <<< "$checker"
       - name: Read pinned Go version
         id: go-version
         run: |
@@ -233,7 +245,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Verify and build historical source
+      - name: Verify and build historical source without AWG certification
         if: steps.contract.outputs.historical == 'true'
         env:
           CGO_ENABLED: '0'
@@ -277,32 +289,30 @@ jobs:
           make build-router build-router-lite RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$(git rev-parse HEAD)"
       - name: Build release binaries once
         if: env.RECOVERY == 'false'
-        run: make build-router-ci RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$RELEASE_REVISION"
-      - name: Verify and rebuild published payload
-        if: env.RECOVERY == 'true' && steps.contract.outputs.historical == 'false'
-        env:
-          RELEASE_PAYLOAD: ${{ steps.contract.outputs.payload }}
         run: |
-          args=(RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$RELEASE_REVISION")
-          # -o acknowledges gates already passed in this job, never missing targets.
-          case "$RELEASE_PAYLOAD" in
-            micro)
-              make memory
-              make -o memory build-router "${args[@]}"
-              ;;
-            legacy|legacy-micro)
-              make memory-regression memory-stress
-              targets=(build-router build-router-lite)
-              if [[ "$RELEASE_PAYLOAD" == legacy-micro ]]; then targets+=(build-router-micro); fi
-              make -o memory-regression -o memory-stress "${targets[@]}" "${args[@]}"
-              ;;
-            *) exit 1 ;;
-          esac
+          if [[ "${{ steps.contract.outputs.micro }}" == true ]]; then
+            make build-router-ci build-router-lite-ci build-router-micro-ci RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$RELEASE_REVISION"
+          else
+            make build-router-ci build-router-lite-ci RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$RELEASE_REVISION"
+          fi
+      # Published older tags keep their original gate/build entry points.
+      - name: AWG 320 stress
+        if: env.RECOVERY == 'true' && steps.contract.outputs.historical == 'false'
+        run: make memory-stress
+      - name: Memory regression
+        if: env.RECOVERY == 'true' && steps.contract.outputs.historical == 'false'
+        run: make memory-regression
+      - name: Build router binaries from tagged source
+        if: env.RECOVERY == 'true' && steps.contract.outputs.historical == 'false'
+        run: |
+          # -o only acknowledges both successful gate steps in this job.
+          # Missing targets remain fatal; this is not a bypass.
+          make -o memory-stress -o memory-regression build-router build-router-lite RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$(git rev-parse HEAD)"
       - name: Preserve release verification evidence
         if: always() && env.RECOVERY == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-memory-${{ github.run_id }}-${{ github.run_attempt }}
+          name: release-memory-regression-${{ github.run_id }}-${{ github.run_attempt }}
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
@@ -320,18 +330,18 @@ jobs:
           RELEASE_ARCHITECTURES: ${{ steps.contract.outputs.architectures }}
           RELEASE_BOOTSTRAP: ${{ steps.contract.outputs.bootstrap }}
           RELEASE_SBOM: ${{ steps.contract.outputs.sbom }}
-          RELEASE_PAYLOAD: ${{ steps.contract.outputs.payload }}
+          RELEASE_MICRO: ${{ steps.contract.outputs.micro }}
         run: |
           source_dir=$(mktemp -d)
           trap 'rm -rf "$source_dir"' EXIT
-          export SOURCE_ROOT="$source_dir/axui-${RELEASE_TAG#v}"
+          export SOURCE_ROOT="$source_dir/keenproxy-${RELEASE_TAG#v}"
           mkdir -p "$SOURCE_ROOT"
           git archive HEAD | tar -xf - -C "$SOURCE_ROOT"
           git ls-tree -r --name-only -z HEAD > "$SOURCE_ROOT/.release-source-files"
           tar --sort=name --mtime="$(git show -s --format=%cI HEAD)" \
             --owner=0 --group=0 --numeric-owner -cf - \
-            -C "$source_dir" "axui-${RELEASE_TAG#v}" \
-            | gzip -n > dist/axui-source.tar.gz
+            -C "$source_dir" "keenproxy-${RELEASE_TAG#v}" \
+            | gzip -n > dist/keenproxy-source.tar.gz
           cp tools/install.sh dist/install.sh
           service_assets=(install.sh)
           if [[ "$RELEASE_BOOTSTRAP" == true ]]; then
@@ -340,28 +350,28 @@ jobs:
           else
             rm -f dist/bootstrap.sh
           fi
-          if [ -f tools/S99axui ]; then
-            cp tools/S99axui dist/S99axui
-            service_assets+=(S99axui)
+          if [ -f tools/S99keenproxy ]; then
+            cp tools/S99keenproxy dist/S99keenproxy
+            service_assets+=(S99keenproxy)
           fi
-          if [ -f tools/axui.openwrt ]; then
-            cp tools/axui.openwrt dist/axui.openwrt
-            service_assets+=(axui.openwrt)
+          if [ -f tools/keenproxy.openwrt ]; then
+            cp tools/keenproxy.openwrt dist/keenproxy.openwrt
+            service_assets+=(keenproxy.openwrt)
           fi
           sbom_assets=()
           if [[ "$RELEASE_SBOM" == true ]]; then
-            bash tools/generate-sbom.sh dist dist/axui.spdx.json "$RELEASE_TAG"
-            sbom_assets+=(axui.spdx.json)
+            tools/generate-sbom.sh dist dist/keenproxy.spdx.json "$RELEASE_TAG"
+            sbom_assets+=(keenproxy.spdx.json)
           else
-            rm -f dist/axui.spdx.json
+            rm -f dist/keenproxy.spdx.json
           fi
           notices=(LICENSE THIRD_PARTY_NOTICES.md)
-          if [[ "$RELEASE_PAYLOAD" != micro ]] && [ -f PRESET_SOURCES.md ]; then
+          if [ -f PRESET_SOURCES.md ]; then
             notices+=(PRESET_SOURCES.md)
           fi
           cp "${notices[@]}" dist/
           cp -R LICENSES dist/
-          if [[ "$RELEASE_PAYLOAD" != micro ]] && [ -f internal/catalog/presets.version ]; then
+          if [ -f internal/catalog/presets.version ]; then
             cp --parents internal/catalog/presets.version dist/
             notices+=(internal/catalog/presets.version)
           fi
@@ -370,42 +380,33 @@ jobs:
             go version
             node --version
             npm --version
-            if [[ "$RELEASE_PAYLOAD" == micro ]]; then
-              make -s --eval='print-tags:;@echo Production tags: $(UI_TAGS)' print-tags
-            else
-              make -s --eval='print-tags:;@echo Full tags: $(TAGS),ui; echo Lite tags: $(LITE_TAGS)' print-tags
-            fi
+            make -s --eval='print-tags:;@echo Full tags: $(TAGS),ui; echo Lite tags: $(LITE_TAGS)' print-tags
             go list -m all
           } > dist/BUILD_INFO.txt
           tar --sort=name --mtime="$(git show -s --format=%cI HEAD)" \
             --owner=0 --group=0 --numeric-owner -cf - \
             -C dist "${notices[@]}" LICENSES \
-            | gzip -n > dist/axui-notices.tar.gz
+            | gzip -n > dist/keenproxy-notices.tar.gz
           cd dist
           binaries=()
           mapfile -t architectures < <(printf '%s\n' "$RELEASE_ARCHITECTURES" | tr ' ' '\n' | LC_ALL=C sort)
-          case "$RELEASE_PAYLOAD" in
-            micro) variants=('micro-') ;;
-            legacy) variants=('' 'lite-') ;;
-            legacy-micro) variants=('' 'lite-' 'micro-') ;;
-            *) exit 1 ;;
-          esac
+          variants=('' 'lite-')
+          if [[ "${RELEASE_MICRO:-false}" == true ]]; then
+            variants+=('micro-')
+          fi
           for variant in "${variants[@]}"; do
             for arch in "${architectures[@]}"; do
-              binaries+=("axui-${variant}linux-$arch")
+              binaries+=("keenproxy-${variant}linux-$arch")
             done
           done
           actual=()
-          # Without nullglob an unmatched pattern stays literal and breaks the
-          # strict comparison for tags that ship no router payload.
-          for file in axui-linux-* axui-lite-linux-* axui-micro-linux-*; do
-            [ -e "$file" ] || continue
-            case "$file" in axui-linux-test) continue ;; esac
+          for file in keenproxy-linux-* keenproxy-lite-linux-* keenproxy-micro-linux-*; do
+            case "$file" in keenproxy-linux-test) continue ;; esac
             actual+=("$file")
           done
           test "$(printf '%s\n' "${actual[@]}" | LC_ALL=C sort)" = "$(printf '%s\n' "${binaries[@]}" | LC_ALL=C sort)"
-          sha256sum "${binaries[@]}" axui-source.tar.gz \
-            axui-notices.tar.gz "${service_assets[@]}" "${sbom_assets[@]}" BUILD_INFO.txt > SHA256SUMS
+          sha256sum "${binaries[@]}" keenproxy-source.tar.gz \
+            keenproxy-notices.tar.gz "${service_assets[@]}" "${sbom_assets[@]}" BUILD_INFO.txt > SHA256SUMS
       - name: Retain the exact release payload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -415,18 +416,18 @@ jobs:
           compression-level: 0
           retention-days: 14
           path: |
-            dist/axui-linux-*
-            dist/axui-lite-linux-*
-            dist/axui-micro-linux-*
-            !dist/axui-linux-test
-            dist/axui-source.tar.gz
-            dist/axui-notices.tar.gz
+            dist/keenproxy-linux-*
+            dist/keenproxy-lite-linux-*
+            dist/keenproxy-micro-linux-*
+            !dist/keenproxy-linux-test
+            dist/keenproxy-source.tar.gz
+            dist/keenproxy-notices.tar.gz
             dist/install.sh
             dist/bootstrap.sh
-            dist/S99axui
-            dist/axui.openwrt
+            dist/S99keenproxy
+            dist/keenproxy.openwrt
             dist/BUILD_INFO.txt
-            dist/axui.spdx.json
+            dist/keenproxy.spdx.json
             dist/SHA256SUMS
 
   publish:
@@ -447,7 +448,7 @@ jobs:
       RELEASE_BOOTSTRAP: ${{ needs.assets.outputs.bootstrap }}
       RELEASE_SBOM: ${{ needs.assets.outputs.sbom }}
       RELEASE_ARCHITECTURES: ${{ needs.assets.outputs.architectures }}
-      RELEASE_PAYLOAD: ${{ needs.assets.outputs.payload }}
+      RELEASE_MICRO: ${{ needs.assets.outputs.micro }}
       RELEASE_RECOVERY: ${{ needs.version.outputs.recovery }}
       GH_REPO: ${{ github.repository }}
     steps:

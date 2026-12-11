@@ -14,7 +14,7 @@
   <text x="360" y="166" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#19392a" stroke="#f2f7f2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">IPv4 под перехватом</text>
   <text x="595" y="152" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#19392a" stroke="#f2f7f2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Вне перехвата</text>
   <rect x="20" y="185" width="210" height="50" rx="10" fill="#ffffff" stroke="#85a490"/>
-  <text x="125.0" y="216" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#19392a" font-weight="700">DNS AxUI</text>
+  <text x="125.0" y="216" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#19392a" font-weight="700">DNS KeenProxy</text>
   <rect x="255" y="185" width="210" height="50" rx="10" fill="#ffffff" stroke="#85a490"/>
   <text x="360.0" y="216" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#19392a" font-weight="700">Движок маршрутизации</text>
   <rect x="490" y="185" width="210" height="50" rx="10" fill="#ffffff" stroke="#85a490"/>

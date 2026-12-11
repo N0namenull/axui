@@ -1,35 +1,108 @@
-# How traffic flows
+# How traffic flows through KeenProxy
 
-AxUI compiles the saved model into a deterministic sing-box configuration and firewall plan. Startup prepares the VLESS engine, DNS and policy routing before enabling interception. Shutdown removes interception first.
+This guide follows a DNS lookup and a connection from a LAN device through a router running KeenProxy. It explains which traffic KeenProxy sees, which rule chooses the exit, and where failures can occur.
 
-## LAN interception
+## Where interception happens
 
-![LAN interception path](network-diagrams/interception.svg)
+Devices keep their usual LAN gateway and can use ordinary DNS and application connections. When an IPv4 packet enters an active [ingress interface](user-guide.md#multiple-lan-interfaces), the router firewall decides whether to send it to a local KeenProxy listener or handle it normally.
 
-A participating LAN client sends traffic to its original destination. Owned iptables rules capture it before normal forwarding:
+[![LAN traffic branches into KeenProxy DNS, the routing engine, or the normal router path](network-diagrams/interception.svg)](network-diagrams/interception.svg)
 
-- TCP uses REDIRECT in both interception modes.
-- `tproxy` additionally uses UDP TPROXY, policy routing and the configured packet mark.
-- LAN UDP/TCP DNS on port 53 is redirected to AxUI, except configured bypass sources.
-- Forwarded UDP/443 is rejected for participating clients so QUIC can fall back to TCP.
-- Full tunnel selects VLESS directly; Split evaluates groups; Off excludes the client from tunnel routing.
+| Traffic entering an active ingress interface | What the router does |
+| --- | --- |
+| UDP or TCP to port 53 | Redirects it to the KeenProxy DNS frontend, even when the device addresses the router itself or a public DNS server. This rule applies on each active ingress interface independently of device routing policy, except for configured [DNS source exclusions](routing.md#dns). |
+| TCP from a participating source to a destination outside the bypass ranges | Uses REDIRECT to hand the connection to sing-box. The engine can recover the original destination and open a separate outbound connection. |
+| Other UDP from a participating source | In TPROXY mode, eligible packets are marked and policy routing delivers them locally without rewriting the destination. In REDIRECT mode, ordinary UDP is outside application interception. |
+| Forwarded UDP to port 443 from a participating source | Rejected in either mode, except for router port forwards. Browsers commonly retry over TCP, but an application that requires QUIC may fail. |
+| Traffic outside the configured scope | Follows the router's usual path. Examples include bypassed local ranges for application traffic and IPv6, which this IPv4 interception does not cover. Traffic switched directly between LAN devices may never reach these firewall rules. |
 
-The VLESS engine opens one outbound TCP connection to the configured server. TLS and Reality settings come only from the validated VLESS link. Direct traffic never silently substitutes for a failed tunnel unless a separate DNS direct fallback explicitly concerns DNS.
+The router still decides whether to allow its IPv4 port forwards. Application interception leaves the router's own IPv4 addresses available for hairpin NAT (LAN access to a service through the router's public address), even with just one LAN interface. UDP replies to forwarded connections bypass TPROXY, and UDP/443 on a forwarded connection bypasses KeenProxy's QUIC rejection in both directions. The separate DNS interception and DNS guards still apply.
 
-## Name and address selection
+Rules that match DNAT connections require the IPv4 `conntrack` match and an `iptables-restore` that supports `--test`. This includes the application rules above and DNS guards that need to recognize a DNS redirect. If the firewall rule preflight reports that `conntrack` is unavailable, check the router's packet-filter modules. On OpenWrt using legacy iptables, check `kmod-ipt-conntrack`; on Keenetic or Netcraze, check the firmware's **Kernel modules for Netfilter** component.
 
-![DNS observation and route selection](network-diagrams/dns.svg)
+A network policy matches the source subnet. A device override is configured by MAC address and matched using its current IPv4 address learned through the router's neighbor table, or a configured static address. **Not included** excludes the device from application interception. It does not exempt it from the interface-wide DNS rule. Locally originated router traffic does not arrive through the LAN interception rules.
 
-The engine reads TLS SNI or HTTP Host when present. Manual domain and IP/CIDR rules then select their target. With no readable name, the bounded DNS observation cache can associate a destination IPv4 address with a recent answer. TTL expiry and concurrent clients mean a written DNS answer does not guarantee immediate packet-level changes.
+Previously, a standalone SOCKS profile with a literal IPv4 server address automatically excluded that address from LAN interception. Now a participating device that connects to that address follows its normal routing policy. An explicit IP rule can choose a different exit, country groups can match in Split mode, and a Full tunnel policy uses its selected exit. This does not change how KeenProxy itself connects to the SOCKS server. Destinations excluded by another bypass rule still bypass interception.
 
-## Firewall recovery { #how-firewall-rules-recover-after-a-firmware-change }
+On startup, KeenProxy brings up the engine and DNS listeners before installing interception. On a normal shutdown it removes interception first. While running, it checks whether the router has removed its firewall rules and attempts to restore them. An intentional shutdown returns traffic to the router's usual forwarding rules, so it is distinct from a tunnel failing while KeenProxy is still running.
 
-A watchdog checks required chains and entry jumps every 30 seconds by default. A failed check schedules a serialized repair and verifies the resulting jumps. Failed checks, failed repairs and incomplete verification remain errors; AxUI does not report recovery until the rules are present.
+## How firewall rules recover after a firmware change
 
-Compatible Keenetic/Netcraze installations can use an NDM netfilter callback for IPv4 `nat`, `filter` and `mangle` changes. Managed native OpenWrt can instead observe read-only `inet fw4` table, chain and rule notifications. Both only schedule the same check; neither writes firmware configuration or replaces the watchdog.
+Router firmware may rebuild its firewall when port mappings, interfaces, or other network settings change. This can remove KeenProxy's entry jumps or chains. KeenProxy does not prevent that rebuild; it checks the resulting rules and repairs its interception when needed.
 
-A firmware reload can interrupt traffic before recovery. The watchdog does not guarantee zero packet loss, hardware fast-path behavior or DNS-leak prevention.
+There are three ways to start that check:
 
-## Apply and rollback
+| Trigger | Where it is available | What happens |
+| --- | --- | --- |
+| **Netfilter hook** | Compatible Keenetic/Netcraze NDM firmware on a managed installation | After an IPv4 `nat`, `filter`, or `mangle` table change, NDM runs KeenProxy's small callback. It notifies the running daemon, which checks its current entry jumps and repairs them if a check fails. The engine does not restart. |
+| **Firewall4 netlink events** | A managed native OpenWrt installation where the kernel reports nftables table, chain, and rule events | A firewall start, restart, or reload can add or remove tables, chains, and rules in the `inet fw4` table. A read-only watcher in the running daemon receives these events and only schedules the serialized check. It ignores set updates, other tables and families, and KeenProxy's own iptables rules, and it does not run firewall commands, write rules, reload the firewall, or restart the engine. If the notifications are unavailable, the watchdog remains the only trigger. |
+| **Watchdog timer** | Every supported runtime, including OpenWrt | The periodic check runs every 30 seconds by default. It remains enabled even when an optional trigger is active or unavailable. |
 
-Apply validates the complete draft first. The daemon then activates the engine, DNS and firewall plan as one transaction with attempted rollback. A panel reachable in `management-only` mode means configuration can be repaired while interception remains inactive. Test actual DNS and TCP/UDP transfers after recovery; an HTTP status response is not sufficient evidence.
+The optional NDM callback is enabled only for a root Linux process using the managed executable and configuration (equivalent configuration paths and symlinks are accepted), with the NDM core socket and OPKG hook infrastructure present; OpenWrt support does not change it. On a managed native OpenWrt installation, the running daemon instead opens a read-only nftables netlink subscription for table, chain, and rule additions and deletions in the `inet fw4` table, which a firewall start, restart, or reload can produce. The watcher ignores set updates, other tables and families, and KeenProxy's own iptables rules. An event only schedules the same serialized check as the watchdog; the daemon does not run firewall commands, write rules or configuration, reload the firewall, or restart the engine, and no additional package, UCI section, include, or script file is installed. If the kernel or permissions do not provide these notifications, the daemon keeps running and the watchdog remains the only trigger. Neither mechanism adds native firewall4/nftables support or changes the existing [OpenWrt requirements](getting-started.md#experimental-openwrt-support). A notification does not prove that a repair succeeded; the check and its audit record report the actual outcome.
+
+An ordinary `fw4 reload` rebuilds `inet fw4`, not KeenProxy's separate iptables tables. The event prompts an early check; it only shortens recovery if the check finds a missing jump, and does not imply the reload removed it. A change outside `inet fw4` may still be detected only by the timer.
+
+Checks and repairs run sequentially while interception is active. Intentionally stopped interception is not reinstalled, and cancellation during shutdown is not reported as a failed recovery. Bursts of notifications are coalesced, but a single firmware action may rebuild several tables at different times and therefore produce more than one repair. After applying its rules, KeenProxy checks the entry jumps again and increments the restoration counter only when verification passes. A present jump does not prove every rule, policy route, or application connection is healthy.
+
+In **Logs → Audit**, each repair attempt shows its trigger, affected rule, outcome and check-and-recovery time. Expand the entry for raw command errors. Older records without source metadata show **Not recorded**. Successful recovery is not duplicated in the system journal; trigger errors and failed recovery remain there. The recorded duration measures the check and repair, not a network outage. Notification queues and rule application still take time, so this mechanism does not promise zero packet loss.
+
+Try the synthetic hook, timer and failure examples in the [browser demo](browser-demo.md). See [Troubleshooting](troubleshooting.md#why-does-the-watchdog-restore-interception-rules) for diagnostic evidence and export limits.
+
+## DNS and the application connection are separate
+
+[![A LAN device exchanges DNS messages with KeenProxy, which can query an upstream resolver and remember successful IPv4 answers](network-diagrams/dns.svg)](network-diagrams/dns.svg)
+
+The flow below describes ordinary DNS answers. For exact names selected in [FakeIP groups](routing.md#fake-ip), eligible clients may instead receive a synthetic IPv4 address. For a connection to that address, KeenProxy recovers the domain from its stored mapping rather than inferring it from a shared real IPv4 address or TLS SNI.
+
+1. The DNS frontend receives the query. A matching DNS block can produce a local answer before contacting an upstream. When suppression of AAAA answers is enabled, the frontend can also return an empty IPv6 address response.
+2. Otherwise, the frontend tries the configured resolvers in order. UDP, DNS over TLS (DoT), and DNS over HTTPS (DoH) are transports for the **router-to-resolver** leg. The device-to-router leg can still be ordinary DNS. An explicit DNS policy can send upstream queries directly or through a selected connection. The bootstrap IP for a named resolver lets the router connect without first resolving that hostname through another resolver, while TLS still verifies the configured server name.
+3. If the DNS connection uses a fallback chain, the frontend follows its selected tunnel. If the chain selects Direct, the DNS frontend rejects that exit. It tries the resolvers directly only when DNS policy explicitly allows direct fallback. Otherwise, a failed connection path returns a DNS error. Older configurations without an explicit DNS route can have a separate system-resolver fallback.
+4. KeenProxy can learn IPv4 addresses from successful A replies, including through CNAME chains. It also resolves configured names in the background. The resulting addresses expire according to DNS TTLs, and the engine reloads the IP rules asynchronously.
+
+For an intercepted A query matching an ordinary DNS-derived routing rule, KeenProxy sends the positive answer only once all its terminal IPv4 addresses are in the matching rule sets loaded by the routing engine. Already-covered addresses require no wait. Otherwise KeenProxy batches the update and waits up to **500 ms** in addition to normal DNS processing, with at most **32** waiting replies per listener. If coverage cannot be confirmed, all waiting slots are busy, or the answer has more than 32 distinct addresses, the client gets **SERVFAIL** instead of addresses without a confirmed rule. A zero-TTL A record or CNAME does not create a mapping; its address can be returned only if the active rules already cover it. Cache capacity can leave addresses out of the active sets even after publication.
+
+If KeenProxy withholds answers while waiting for coverage, look for `DNS answer withheld: fallback route unavailable` in the System journal. The warning records the reason, not the queried name, at most once per minute per listener.
+
+The check does not change routing precedence or guarantee coverage after a later policy change, expiry, or eviction. It does not apply to names served by the dedicated OpenWrt scope resolver.
+
+Each name has its own background renewal deadline, taken from its most recent successful answer. Names are queried in deadline order, and a free resolver slot takes a newly due name even while a slower query is still running. A failed or empty answer is retried no sooner than 30 seconds later, and a retry keeps one slot when continuously expiring names fill the rest. Addresses retained from earlier client answers still route traffic, but they do not drive the refresh schedule.
+
+TTLs run from when KeenProxy receives the DNS reply. The LAN client gets only the remaining lifetime, after observation, waiting, and route journaling. If the A/CNAME lifetime has already elapsed, KeenProxy returns SERVFAIL instead of a stale address. If retained client addresses fill the per-name limit, a bounded reserve holds still-valid client and current-answer addresses; when an expiring address frees a slot, KeenProxy rewrites the rule file while the reserve address is still valid, even without another DNS answer. The engine still reloads the files asynchronously. Under cache pressure, inactive names yield space without dropping matching client addresses that are still valid. Background refresh reserves cache capacity before a query leaves, so concurrent queries cannot overflow the cache or evict a route that a fresh client answer just protected. If the cache stays full, refresh keeps cached names and looks up at most one uncached name every 30 seconds. Live client answers and manual refreshes take priority and are never displaced by an older background result.
+
+The next application connection carries its own destination IP and port. It may expose a hostname in an unencrypted HTTP Host header or TLS SNI. KeenProxy uses that name for matching while preserving the original destination. The DNS-derived IP rules are eligible only when the connection has **no readable hostname**. If a name is visible but matches no domain rule, KeenProxy does not retry domain matching by IP from DNS. Shared CDN addresses, stale answers, and resolvers invisible to the frontend make address inference imperfect.
+
+## How the routing engine chooses the exit
+
+[![After global checks, full tunnel and split routing select a route, which can point to an active member of a connection chain](network-diagrams/routing.svg)](network-diagrams/routing.svg)
+
+1. The engine inspects the beginning of an intercepted flow for a usable name. It bypasses private destinations and then applies global block rules to the remaining traffic. These checks precede device and network routing.
+2. A device override takes precedence over its network policy. **Full tunnel** selects the configured connection after the global checks. **Split** evaluates explicit domain, IP, and UDP port groups in group order, then DNS-derived IP matches for unnamed flows, then [Native SRS](user-guide.md#native-srs) in group order, then country and category groups. Unmatched split traffic goes Direct.
+3. The selected route can open a direct connection or use a proxy or tunnel. A direct connection opened by the engine and a packet that bypassed interception can both exit without a VPN, but only the former passed through the engine's routing decision. For a tunnel or proxy route, the router connects to the configured remote endpoint, which carries or relays traffic toward the original destination.
+
+For example, suppose **Store → Direct** matches an explicit domain, and a broader country rule sends traffic outside a selected country through a tunnel. A connection whose TLS SNI is `store.example` matches the explicit rule first. A second connection to the same IP with no readable name can still match Store if KeenProxy has a usable DNS mapping. Without that mapping or an explicit IP rule, the country rule may win. When ECH exposes an outer SNI, that visible name can prevent DNS fallback even though the real inner name is hidden.
+
+For domains and subdomains in enabled routing rules, KeenProxy removes `ech` from HTTPS records served by its DNS listener so clients can use an ordinary TLS SNI. It omits service bindings that require ECH. Names outside the rules keep ECH. KeenProxy leaves signed replies and DNSSEC queries with DO set unchanged, and preserves authenticated answers when the client requests the AD bit. This policy does not affect a previously cached ECH configuration or another resolver.
+
+For an unsigned successful lookup outside the rules, KeenProxy omits entire HTTPS record sets from the DNS Additional section when they include service bindings for names inside the rules. It does not rewrite these hints or return partial sets. The requested record keeps its ECH policy; a client that needs an omitted hint can query its owner separately.
+
+Suppose `routed.example` is in a rule and points by CNAME to `edge.cdn.example`. For a complete answer, KeenProxy returns the requested records under `routed.example` rather than exposing the CNAME. It caps the TTL by the shortest CNAME lifetime and strips `ech` only from HTTPS. If `unrelated.example` points to `routed.example`, KeenProxy also answers under `unrelated.example` but keeps ECH. This prevents a client cache from following the alias into a stripped HTTPS record. An independent alias that points straight to `edge.cdn.example` keeps its own CNAME chain, and the CDN's records are not rewritten in place. In a rewritten HTTPS or SVCB service binding, the target `.` is replaced with the original owner's name so the client reaches the same endpoint.
+
+KeenProxy does not mark synthesized replies as authoritative. Explicit CNAME and ANY queries for a chain crossing a rule boundary get an empty answer without negative authority. Zone and subtree records such as SOA, NS, DNAME and DNSSEC records are not copied as answers. For other types, a negative answer keeps the upstream SOA only if its zone also contains the queried name, and its TTL is capped by the chain. For MX, confirmed absence of a terminal MX instead yields an implicit `MX 0` pointing to the terminal name, with a TTL limited by both the CNAME chain and the negative answer. This preserves the hostname used for SMTP. A rewritten reply that cannot fit in a TCP DNS message, even with compression, returns SERVFAIL.
+
+An incomplete chain out of the rules is passed on so the client can continue the lookup. If the incomplete chain contains a link into the rules, KeenProxy returns SERVFAIL rather than sharing that link with the client cache. It also returns SERVFAIL if an unsigned NXDOMAIN response contains a chain crossing the rule boundary: the missing name is the terminal name, not the queried alias. An IPv4 result that already expired anywhere in the original chain still gets SERVFAIL. CNAMEs learned earlier or from another resolver can still affect lookups until they expire. With ECH active, the client can send the CDN's public name in the outer SNI, the domain rule may not match, and the remaining policy can select Direct. An explicit IP rule on a shared CDN address also matches other sites.
+
+## What changes when a connection fails
+
+A route can point to a connection with an ordered fallback chain. The rule still chooses the same logical target, while KeenProxy changes which member of that chain carries traffic. It periodically sends an HTTP request through each connection. After the active member has failed for the configured time, KeenProxy selects the first available alternative. It returns to a higher-priority member only after sustained success. If no alternative is available, it keeps the current selection. Direct is an eligible exit only if it was explicitly added to the chain.
+
+Switching can close existing connections, so clients may need to reconnect. The probe reports reachability and response time for its test URL. It cannot establish that a particular website, UDP application, or DNS resolver works through the same connection.
+
+## How to trace one request { #how-to-trace-one-request }
+
+| What you want to establish | What to inspect |
+| --- | --- |
+| Which DNS path the router used | Compare the configured path in **Diagnostics** with direct-fallback events in **Logs → Audit**. Observe traffic on the router's external interface to verify the actual resolver path. Blocking TCP/UDP port 853, if enabled, does not catch application DoH over HTTPS on port 443. |
+| Which rule and exit matched | Reproduce the request from the affected device and inspect **Logs → Routing** for the client, destination, rule, and outbound. A route decision can be logged even if the remote request fails. |
+| Whether the connection works end to end | Run an HTTPS or transfer check and reproduce the failing application request. For DNS privacy, test from the actual device and observe the router's external traffic under both normal operation and tunnel failure. |
+
+See [Routing and DNS](routing.md) for policy configuration and [Troubleshooting](troubleshooting.md) for additional checks.

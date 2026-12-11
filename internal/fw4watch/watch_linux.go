@@ -61,7 +61,7 @@ func receiveChanges(receive func() ([]netlink.Message, error), notify func()) er
 }
 
 // Table, chain and rule events cover rebuilds that reuse existing chains.
-// Ignore sets and all other tables, including AxUI's own iptables rules.
+// Ignore sets and all other tables, including KeenProxy's own iptables rules.
 func isFW4Change(msg netlink.Message) bool {
 	if msg.Header.Type>>8 != nftablesSubsystem || len(msg.Data) < nfgenHeaderSize ||
 		msg.Data[0] != unix.NFPROTO_INET || msg.Data[1] != 0 {

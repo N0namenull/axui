@@ -1,4 +1,4 @@
-// Package model defines the canonical axUI configuration. internal/compile
+// Package model defines the canonical keenProxy configuration. internal/compile
 // derives sing-box configuration and firewall rules from this model.
 package model
 
@@ -19,8 +19,8 @@ import (
 	N "github.com/sagernet/sing/common/network"
 	"gopkg.in/yaml.v3"
 
-	"github.com/n0namenull/axui/internal/awg"
-	"github.com/n0namenull/axui/internal/links"
+	"github.com/ordo-systems/keen-proxy/internal/awg"
+	"github.com/ordo-systems/keen-proxy/internal/links"
 )
 
 // Built-in route targets may be used instead of a connection ID.
@@ -36,7 +36,7 @@ const (
 	ModeInherit Mode = ""      // client inherits its network mode
 	ModeSplit   Mode = "split" // only matching groups use tunnels
 	ModeFull    Mode = "full"  // all traffic uses the selected connection
-	ModeOff     Mode = "off"   // kernel routing bypasses axUI
+	ModeOff     Mode = "off"   // kernel routing bypasses keenProxy
 )
 
 // InterceptMode selects kernel interception mechanisms for TCP and UDP.
@@ -60,7 +60,6 @@ type Config struct {
 	Intercept     Intercept      `yaml:"intercept" json:"intercept"`
 	OpenWrtScope  *OpenWrtScope  `yaml:"openwrt_scope,omitempty" json:"openwrt_scope,omitempty"`
 	GeoIP         GeoIP          `yaml:"geoip" json:"geoip"`
-	MicroGeo      *MicroGeo      `yaml:"micro_geo,omitempty" json:"micro_geo,omitempty"`
 	Failover      Failover       `yaml:"failover" json:"failover"`
 	Connections   []Connection   `yaml:"connections" json:"connections"`
 	Subscriptions []Subscription `yaml:"subscriptions,omitempty" json:"subscriptions,omitempty"`
@@ -473,12 +472,11 @@ type Group struct {
 	Target   string   `yaml:"target" json:"target"` // connection ID, direct, or block
 	Entries  []string `yaml:"entries,omitempty" json:"entries"`
 	// FakeIP opts active plain domains into exact DNS question name synthesis.
-	FakeIP      bool     `yaml:"fake_ip,omitempty" json:"fake_ip,omitempty"`
-	UDPPorts    []string `yaml:"udp_ports,omitempty" json:"udp_ports,omitempty"` // Exclusive destination-port selector.
-	Countries   []string `yaml:"countries,omitempty" json:"countries,omitempty"` // uppercase ISO country codes
-	GeoSiteTags []string `yaml:"geosite_tags,omitempty" json:"geosite_tags,omitempty"`
-	Categories  []string `yaml:"categories,omitempty" json:"categories,omitempty"` // uppercase category labels
-	Except      bool     `yaml:"except,omitempty" json:"except,omitempty"`
+	FakeIP     bool     `yaml:"fake_ip,omitempty" json:"fake_ip,omitempty"`
+	UDPPorts   []string `yaml:"udp_ports,omitempty" json:"udp_ports,omitempty"`   // Exclusive destination-port selector.
+	Countries  []string `yaml:"countries,omitempty" json:"countries,omitempty"`   // uppercase ISO country codes
+	Categories []string `yaml:"categories,omitempty" json:"categories,omitempty"` // uppercase category labels
+	Except     bool     `yaml:"except,omitempty" json:"except,omitempty"`
 	// NDMSProfiles limits which scoped profiles use this group. It has no
 	// effect on global blocks or on ordinary client and network split routing.
 	NDMSProfiles []string `yaml:"ndms_profiles,omitempty" json:"ndms_profiles,omitempty"`
@@ -536,7 +534,7 @@ func (c *Config) Defaults() {
 		c.API.Listen = "0.0.0.0:8086"
 	}
 	if c.API.TokenFile == "" {
-		c.API.TokenFile = "/opt/etc/axui/token"
+		c.API.TokenFile = "/opt/etc/keenproxy/token"
 	}
 	if c.LAN.Interface == "" {
 		c.LAN.Interface = "br0"

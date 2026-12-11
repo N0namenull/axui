@@ -1,22 +1,22 @@
 #!/bin/sh
-# Manage a AxUI release on an Entware router.
+# Manage a KeenProxy release on an Entware router.
 (
 set -eu
 umask 077
 
-fail() { printf 'AxUI: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'KeenProxy: %s\n' "$*" >&2; exit 1; }
 usage() {
     printf '%s\n' 'Usage: sh -s -- [--version vX.Y.Z] [--lite] [--without-trusttunnel]' \
         '       sh -s -- --version vX.Y.Z --expect-current vX.Y.Z [--lite] [--without-trusttunnel]' \
         '       sh -s -- --uninstall'
 }
 
-prefix=${AXUI_PREFIX:-/opt}
-export AXUI_PREFIX="$prefix"
+prefix=${KEENPROXY_PREFIX:-/opt}
+export KEENPROXY_PREFIX="$prefix"
 PATH="$prefix/bin:$prefix/sbin:$PATH"
 export PATH
-main=https://raw.githubusercontent.com/n0namenull/axui/main
-releases=https://github.com/n0namenull/axui/releases/download
+main=https://raw.githubusercontent.com/ordo-systems/keen-proxy/main
+releases=https://github.com/ordo-systems/keen-proxy/releases/download
 version=
 expected_current=
 variant=full
@@ -57,9 +57,9 @@ architecture() {
             byte_order=$(head -c 6 /proc/self/exe | hexdump -v -e '1/1 "%02x"')
             case "$byte_order" in
                 7f454c46??01) echo mipsle ;;
-                *) fail 'AxUI requires little-endian MIPS' ;;
+                *) fail 'KeenProxy requires little-endian MIPS' ;;
             esac ;;
-        *) fail 'AxUI releases support ARM64 and little-endian MIPS' ;;
+        *) fail 'KeenProxy releases support ARM64 and little-endian MIPS' ;;
     esac
 }
 
@@ -86,8 +86,8 @@ ensure_firewall_tools() {
 }
 
 lock_service() {
-    state="$prefix/var/run/axui"
-    if [ "$prefix" = /opt ]; then state=/var/run/axui; fi
+    state="$prefix/var/run/keenproxy"
+    if [ "$prefix" = /opt ]; then state=/var/run/keenproxy; fi
     mkdir -p "$state"
     mkdir "$state/action.lock" 2>/dev/null || fail 'service action already in progress'
     service_lock="$state/action.lock"
@@ -97,11 +97,11 @@ lock_service() {
 # Use the transaction's controller copy, even after replacing or removing the
 # installed script. Installation uses the verified release controller.
 service_action() {
-    AXUI_SERVICE_LOCK_TOKEN="$work" sh "$work/S99axui" "$1"
+    KEENPROXY_SERVICE_LOCK_TOKEN="$work" sh "$work/S99keenproxy" "$1"
 }
 
 managed_service() {
-    [ -f "$service" ] && [ ! -L "$service" ] && grep -Fxq '# AxUI Entware service' "$service"
+    [ -f "$service" ] && [ ! -L "$service" ] && grep -Fxq '# KeenProxy Entware service' "$service"
 }
 
 valid_release_tag() {
@@ -121,7 +121,7 @@ stage_release_record() {
         previous_tag=$(release_field previous)
     fi
     if ! valid_release_tag "$previous_tag"; then previous_tag=; fi
-    mkdir -p "$work/payload/share/axui"
+    mkdir -p "$work/payload/share/keenproxy"
     printf 'current %s\nprevious %s\nvariant %s\n' "$tag" "$previous_tag" "$variant" > "$work/payload/$release_record"
 }
 
@@ -155,15 +155,15 @@ finish() {
     trap - EXIT
     keep_work=0
     if [ "$replacing" = 1 ]; then
-        echo 'AxUI: restoring the previous installation' >&2
+        echo 'KeenProxy: restoring the previous installation' >&2
         if { [ "$uninstall" = 0 ] && [ -f "$service" ] && ! service_action stop; } || ! restore_payload; then
-            echo "AxUI: rollback failed; recovery files retained at $work" >&2
+            echo "KeenProxy: rollback failed; recovery files retained at $work" >&2
             keep_work=1
             result=1
         fi
     fi
     if [ "$restart_previous" = 1 ] && [ "$keep_work" = 0 ]; then
-        service_action start || echo 'AxUI: previous service did not restart; check its status' >&2
+        service_action start || echo 'KeenProxy: previous service did not restart; check its status' >&2
     fi
     if [ -n "$service_lock" ]; then
         rm -f "$service_lock/owner" || :
@@ -177,32 +177,32 @@ finish() {
 uninstall_release() {
     lock_service
     if [ ! -e "$service" ] && [ ! -L "$service" ] &&
-        [ ! -e "$prefix/bin/axui" ] && [ ! -L "$prefix/bin/axui" ]; then
-        echo 'AxUI: no managed installation found'
+        [ ! -e "$prefix/bin/keenproxy" ] && [ ! -L "$prefix/bin/keenproxy" ]; then
+        echo 'KeenProxy: no managed installation found'
         return
     fi
     managed_service || fail 'unmanaged installation; no files removed'
-    grep -Fq 'AXUI_SERVICE_LOCK_TOKEN' "$service" || fail 'init script does not support installer locking; no files removed'
+    grep -Fq 'KEENPROXY_SERVICE_LOCK_TOKEN' "$service" || fail 'init script does not support installer locking; no files removed'
     for path in $payload; do backup_file "$path"; done
-    cp -p "$work/previous/etc/init.d/S99axui" "$work/S99axui"
+    cp -p "$work/previous/etc/init.d/S99keenproxy" "$work/S99keenproxy"
     if service_action check; then
         restart_previous=1
         service_action stop || fail 'service did not stop cleanly; no files removed'
-    elif pidof axui >/dev/null 2>&1; then
+    elif pidof keenproxy >/dev/null 2>&1; then
         fail 'unmanaged process is running; no files removed'
     fi
     replacing=1
     for path in $payload; do rm -f "$prefix/$path" || fail "could not remove $path"; done
     replacing=0
     restart_previous=0
-    printf 'AxUI uninstalled. Settings retained in %s/etc/axui\n' "$prefix"
+    printf 'KeenProxy uninstalled. Settings retained in %s/etc/keenproxy\n' "$prefix"
 }
 
-service="$prefix/etc/init.d/S99axui"
-release_record=share/axui/release
-payload="bin/axui etc/init.d/S99axui $release_record"
+service="$prefix/etc/init.d/S99keenproxy"
+release_record=share/keenproxy/release
+payload="bin/keenproxy etc/init.d/S99keenproxy $release_record"
 mkdir -p "$prefix/tmp" "$prefix/var/lock"
-lock="$prefix/var/lock/axui-install.lock"
+lock="$prefix/var/lock/keenproxy-install.lock"
 mkdir "$lock" 2>/dev/null || fail 'another installer is active or an interrupted run left a lock'
 work=
 service_lock=
@@ -211,7 +211,7 @@ was_running=0
 restart_previous=0
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
-work=$(mktemp -d "$prefix/tmp/axui-release.XXXXXX")
+work=$(mktemp -d "$prefix/tmp/keenproxy-release.XXXXXX")
 if [ "$uninstall" = 1 ]; then
     uninstall_release
     exit 0
@@ -225,8 +225,8 @@ for tool in curl sha256sum; do
     command -v "$tool" >/dev/null 2>&1 || fail "missing dependency: $tool"
 done
 arch=$(architecture)
-asset="axui-linux-$arch"
-if [ "$variant" = lite ]; then asset="axui-lite-linux-$arch"; fi
+asset="keenproxy-linux-$arch"
+if [ "$variant" = lite ]; then asset="keenproxy-lite-linux-$arch"; fi
 if [ -f "$prefix/etc/ssl/certs/ca-certificates.crt" ]; then
     export CURL_CA_BUNDLE="$prefix/etc/ssl/certs/ca-certificates.crt"
 fi
@@ -238,12 +238,12 @@ tag="v${version#v}"
 valid_release_tag "$tag" || fail 'invalid release version'
 base="$releases/$tag"
 fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
-for name in "$asset" install.sh S99axui; do
+for name in "$asset" install.sh S99keenproxy; do
     fetch "$base/$name" "$work/$name"
     verify "$name"
 done
 
-config="$prefix/etc/axui/config.yaml"
+config="$prefix/etc/keenproxy/config.yaml"
 config_source="$config"
 if [ ! -f "$config" ]; then
     printf 'schema_version: 1\n' > "$work/config.yaml"
@@ -262,16 +262,16 @@ set -- --prefix "$work/payload" --binary "$work/$asset"
 if [ "$trusttunnel" = 0 ]; then set -- "$@" --without-trusttunnel; fi
 sh "$work/install.sh" "$@" || fail 'could not stage release files'
 mkdir -p "$work/payload/etc/init.d"
-chmod 755 "$work/S99axui"
-cp -p "$work/S99axui" "$work/payload/etc/init.d/S99axui"
+chmod 755 "$work/S99keenproxy"
+cp -p "$work/S99keenproxy" "$work/payload/etc/init.d/S99keenproxy"
 if [ "$trusttunnel" = 1 ]; then
-    payload="$payload bin/trusttunnel_client share/axui/trusttunnel/LICENSE share/axui/trusttunnel/version"
+    payload="$payload bin/trusttunnel_client share/keenproxy/trusttunnel/LICENSE share/keenproxy/trusttunnel/version"
 fi
 
 lock_service
 if [ -f "$service" ] && service_action check; then was_running=1; fi
-if [ "$was_running" = 0 ] && pidof axui >/dev/null 2>&1; then
-    fail 'stop the existing unmanaged AxUI process before installing'
+if [ "$was_running" = 0 ] && pidof keenproxy >/dev/null 2>&1; then
+    fail 'stop the existing unmanaged KeenProxy process before installing'
 fi
 stage_release_record
 changed=0
@@ -300,5 +300,5 @@ if [ "$changed" = 1 ]; then
 elif [ "$was_running" = 0 ]; then
     service_action start || fail 'service failed to start'
 fi
-printf 'AxUI %s (%s) installed. Configuration: %s\n' "$tag" "$asset" "$config"
+printf 'KeenProxy %s (%s) installed. Configuration: %s\n' "$tag" "$asset" "$config"
 )

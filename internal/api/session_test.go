@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/ordo-systems/keen-proxy/internal/journal"
 )
 
 const (
@@ -29,9 +32,9 @@ func checkPanelCookie(t *testing.T, w *httptest.ResponseRecorder, secure bool) *
 		t.Fatalf("session response: %d, %d cookies, %s", w.Code, len(cookies), w.Body)
 	}
 	c := cookies[0]
-	name := "axui_token"
+	name := "keenproxy_token"
 	if secure {
-		name = "__Host-axui_session"
+		name = "__Host-keenproxy_session"
 	}
 	if c.Name != name || c.Path != "/" || c.Domain != "" || c.Secure != secure ||
 		!c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
@@ -53,7 +56,7 @@ func loginPanelSession(t *testing.T, h http.Handler, origin string, previous ...
 	cookies := w.Result().Cookies()
 	want := 1
 	if origin == routerTLSOrigin {
-		if _, err := r.Cookie("axui_token"); err == nil {
+		if _, err := r.Cookie("keenproxy_token"); err == nil {
 			want = 2
 		}
 	}
@@ -62,7 +65,7 @@ func loginPanelSession(t *testing.T, h http.Handler, origin string, previous ...
 	}
 	if want == 2 {
 		legacy := cookies[1]
-		if legacy.Name != "axui_token" || legacy.Path != "/" || legacy.Domain != "" ||
+		if legacy.Name != "keenproxy_token" || legacy.Path != "/" || legacy.Domain != "" ||
 			!legacy.Secure || legacy.Value != "" || legacy.MaxAge >= 0 || !legacy.Expires.Before(time.Now()) {
 			t.Fatal("HTTPS sign-in did not expire the legacy cookie")
 		}
@@ -95,7 +98,7 @@ func TestPanelSessionLifecycle(t *testing.T) {
 		t.Run(origin, func(t *testing.T) {
 			s, _ := newServer()
 			h := s.Handler()
-			legacy := &http.Cookie{Name: "axui_token", Value: s.Token}
+			legacy := &http.Cookie{Name: "keenproxy_token", Value: s.Token}
 			checkPanelSession(t, h, origin, legacy, http.StatusUnauthorized)
 			first := loginPanelSession(t, h, origin, legacy)
 			other := loginPanelSession(t, h, origin)
@@ -186,7 +189,7 @@ func TestPanelSessionRequestGuards(t *testing.T) {
 	cookie := loginPanelSession(t, h, routerOrigin)
 	for _, tc := range []struct {
 		name, path, requestOrigin, fetchSite, media, body string
-		want                                              int
+		want                                             int
 	}{
 		{"non-JSON login", "/api/login", routerOrigin, "", "text/plain", panelLoginJSON, http.StatusUnsupportedMediaType},
 		{"trailing login data", "/api/login", routerOrigin, "", "application/json", panelLoginJSON + ` null`, http.StatusBadRequest},
@@ -214,11 +217,89 @@ func TestPanelSessionAuthorizesPanelAccessChange(t *testing.T) {
 	s, d := newServer()
 	d.cfg.API.NoTokenFrom = []string{"192.168.7.0/24"}
 	h := s.Handler()
-	const body = `{"api":{"listen":"0.0.0.0:8086","token_file":"/opt/etc/axui/new-token","no_token_from":["192.168.7.0/24"]}}`
+	const body = `{"api":{"listen":"0.0.0.0:8086","token_file":"/opt/etc/keenproxy/new-token","no_token_from":["192.168.7.0/24"]}}`
 	r := httptest.NewRequest(http.MethodPut, routerOrigin+"/api/config", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.AddCookie(loginPanelSession(t, h, routerOrigin))
-	if w := servePanelRequest(h, r); w.Code != http.StatusOK || d.applied == nil || d.applied.API.TokenFile != "/opt/etc/axui/new-token" {
+	if w := servePanelRequest(h, r); w.Code != http.StatusOK || d.applied == nil || d.applied.API.TokenFile != "/opt/etc/keenproxy/new-token" {
 		t.Fatalf("session did not authorize management change: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPanelSessionJournalStream(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		idle, expire, trust bool
+	}{
+		{name: "revoked during live events"},
+		{name: "revoked while idle", idle: true},
+		{name: "expired during live events", expire: true},
+		{name: "trusted peer stays authorized", trust: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, d := newServer()
+				if tc.trust {
+					d.cfg.API.NoTokenFrom = []string{"192.168.7.0/24"}
+				}
+				h := s.Handler()
+				cookie := loginPanelSession(t, h, routerOrigin)
+				if tc.expire {
+					time.Sleep(panelSessionTTL - time.Second)
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				r := httptest.NewRequestWithContext(ctx, http.MethodGet, routerOrigin+"/api/journal/system/stream", nil)
+				r.RemoteAddr = lan
+				r.AddCookie(cookie)
+				opened := make(chan bool, 1)
+				w := &journalRecorder{ResponseRecorder: httptest.NewRecorder()}
+				w.report = func() {
+					opened <- w.Code == http.StatusOK && strings.Contains(w.Body.String(), ": ok\n\n")
+				}
+				closed := make(chan struct{})
+				go func() {
+					defer close(closed)
+					h.ServeHTTP(w, r)
+				}()
+				synctest.Wait()
+				select {
+				case ok := <-opened:
+					if !ok {
+						t.Fatal("invalid journal stream response")
+					}
+				default:
+					t.Fatal("journal stream did not open")
+				}
+
+				if tc.expire {
+					time.Sleep(time.Second)
+				} else {
+					logoutPanelSession(t, h, routerOrigin, cookie)
+				}
+				if tc.idle {
+					time.Sleep(time.Minute)
+				} else {
+					d.journals[journal.System].Add(journal.Entry{Message: "new journal entry"})
+				}
+				synctest.Wait()
+				select {
+				case <-closed:
+					if tc.trust {
+						t.Fatal("logout closed the independently authorized stream")
+					}
+				default:
+					if !tc.trust {
+						t.Fatal("invalid session kept the stream open")
+					}
+				}
+				cancel()
+				<-closed
+				if delivered := strings.Contains(w.Body.String(), "new journal entry"); delivered != tc.trust {
+					t.Fatalf("journal delivery under the current authorization: %v", delivered)
+				}
+			})
+		})
 	}
 }

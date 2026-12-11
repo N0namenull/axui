@@ -3,7 +3,7 @@
 package netfilter
 
 import (
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // ReadTopology has no kernel snapshot on non-Linux development builds.

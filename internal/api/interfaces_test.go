@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 func TestRouterInterfaceInventory(t *testing.T) {
@@ -303,7 +303,7 @@ func TestRouterInterfacesProduction(t *testing.T) {
 		t.Fatalf("unexpected kernel inventory: %d %s (%v)", w.Code, w.Body, err)
 	}
 	_, ndmErr := os.Stat("/var/run/ndm.core.socket")
-	expected := os.Getenv("AXUI_TEST_ROUTER_INTERFACE")
+	expected := os.Getenv("KEENPROXY_TEST_ROUTER_INTERFACE")
 	seen := make(map[string]routerInterface, len(got))
 	for _, link := range got {
 		if _, duplicate := seen[link.Name]; link.Name == "" || link.Name == "lo" || link.Name == "lo0" || duplicate {
@@ -346,5 +346,59 @@ func TestRouterInterfacesAPI(t *testing.T) {
 				t.Fatalf("unexpected interface response: %s (%v)", w.Body, err)
 			}
 		}
+	}
+}
+
+func TestRouterInterfaceProfileValidateAndApply(t *testing.T) {
+	s, d := newServer()
+	cfg := *d.cfg
+	out := map[string]any{"type": "direct", "bind_interface": "wg0"}
+	cfg.Connections = []model.Connection{{ID: "native", Name: "Router tunnel", Type: model.ConnSingBox, Outbound: out}}
+	raw, err := json.Marshal(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, s.Handler(), "POST", "/api/config/validate", string(raw), "secret", lan)
+	if w.Code != http.StatusOK || len(d.cfg.Connections) != 0 {
+		t.Fatalf("validation did not accept profile without saving: %d %s", w.Code, w.Body)
+	}
+	w = do(t, s.Handler(), "PUT", "/api/config", string(raw), "secret", lan)
+	if w.Code != http.StatusOK || len(d.cfg.Connections) != 1 || !reflect.DeepEqual(d.cfg.Connections[0].Outbound, out) {
+		t.Fatalf("the kernel binding did not survive Apply: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestDNSRouterInterfaceValidation(t *testing.T) {
+	s, d := newServer()
+	s.D = NewDemo(d.cfg)
+	for _, tc := range []struct {
+		name string
+		out  map[string]any
+		code int
+	}{
+		{"verified", map[string]any{"type": "direct", "bind_interface": "wg0"}, http.StatusOK},
+		{"server", map[string]any{"type": "direct", "bind_interface": "nwg0"}, http.StatusUnprocessableEntity},
+		{"LAN", map[string]any{"type": "direct", "bind_interface": "br0"}, http.StatusUnprocessableEntity},
+		{"WAN", map[string]any{"type": "direct", "bind_interface": "eth3"}, http.StatusUnprocessableEntity},
+		{"unknown", map[string]any{"type": "direct", "bind_interface": "wg-missing"}, http.StatusUnprocessableEntity},
+		{"unbound direct", map[string]any{"type": "direct"}, http.StatusUnprocessableEntity},
+		{"direct with extra options", map[string]any{"type": "direct", "bind_interface": "wg0", "routing_mark": 1}, http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := d.cfg.Clone()
+			cfg.DNS.Route, cfg.DNS.Connection, cfg.DNS.Failure = "connection", "native", "strict"
+			cfg.DNS.Upstreams = []string{"https://192.0.2.53/dns-query"}
+			cfg.Connections = []model.Connection{{ID: "native", Name: "Router tunnel", Type: model.ConnSingBox, Outbound: tc.out}}
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, request := range [][2]string{{"POST", "/api/config/validate"}, {"PUT", "/api/config"}} {
+				w := do(t, s.Handler(), request[0], request[1], string(raw), "secret", lan)
+				if w.Code != tc.code {
+					t.Fatalf("%s %s: got %d, want %d: %s", request[0], request[1], w.Code, tc.code, w.Body)
+				}
+			}
+		})
 	}
 }

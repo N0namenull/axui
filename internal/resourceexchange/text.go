@@ -166,7 +166,7 @@ func decodeKeenJSON(data []byte, d *decoder) {
 				return err
 			}
 			if string(version) != strconv.Itoa(keenJSONVersion) {
-				return errors.New("only AxUI resource list version 1 is supported")
+				return errors.New("only KeenProxy resource list version 1 is supported")
 			}
 		case 1:
 			name, err := readKeenJSONScalar[string](r)

@@ -1,73 +1,322 @@
 # Troubleshooting
 
-## I edited settings, but traffic did not change
+## The demo says a tunnel works. Is it real?
 
-Look for pending changes and choose **Apply**. Confirm that the network/client uses the intended Split, Full tunnel or Off mode and that the VLESS connection and group are enabled. Test a fresh connection after Apply.
+No. Every address, counter, DNS result, and connectivity check in the browser demo is simulated. It does not contact the listed VPN servers, resolve your domains, download lists, or configure a router. Reload the page to reset configuration changes.
+
+The browser demo can preview features not present in the latest router release. Check the router's release notes rather than using the demo's version label to infer which features are installed.
+
+## I edited a profile, but traffic did not change
+
+Look for pending changes and choose **Apply**. All screens share a draft. Confirm that the selected network/client uses the intended routing mode, then inspect the route journal and test the applied connection.
 
 ## I cannot retrieve the panel token
 
-`axui --key` validates the configuration before reading `api.token_file`. Fix or restore an invalid configuration instead of rotating the token. On Entware the default file is `/opt/etc/axui/token`; native OpenWrt commonly uses `/etc/axui/token`.
+`keenproxy --key` loads and validates the entire configuration before reading `api.token_file`. A configuration error after a manual edit therefore blocks the command even when the existing token file is intact. Fix or restore the configuration; do not delete or rotate the token to work around the error.
+
+In the router's Entware root shell, you can read the existing token file directly:
 
 ```sh
-cat /opt/etc/axui/token
+cat /opt/etc/keenproxy/token
 ```
 
-Keep token output private.
+Use your configured `api.token_file` path if it differs from the default. Keep the output private: it is a login credential, not a diagnostic attachment.
 
-## Configuration is rejected
+## Configuration migration is still pending { #configuration-migration-pending }
 
-Read the exact field path in the error. Micro accepts one VLESS TCP link and manual domain/IP/UDP-port rules. Remove legacy protocols, subscriptions, failover, arbitrary native rule sets, remote filters and FakeIP from a private copy before applying. Unsupported values are never dropped silently.
+If the system journal says `keenproxy-install.lock is already held`, let any running install, update, or rollback finish first. After an interrupted install, [rerun the current bootstrap from the LAN](getting-started.md#updates-and-recovery). Once it acquires `flock`, it clears its own abandoned service lock before trying to download the release, even if the download then fails. It keeps staged recovery files.
 
-For [experimental Geo snapshots](development.md#experimental-geosite-and-geoip), check that the selected tags or countries exist in the pinned file and fit the limits. A failed refresh keeps active rules. A missing file at cold start requires restoring the exact revision or removing its dependent selectors and digest in the panel.
+An older version or an offline uninstall without `flock` can leave an empty lock directory with no record of its owner. The current bootstrap leaves it alone. From the LAN, wait for any active installer or service action to finish, stop KeenProxy, and check again that no installer is still running. Only for a known stale, empty legacy directory, run `rmdir /opt/var/lock/keenproxy-install.lock` on Entware or `rmdir /var/lock/keenproxy-install.lock` on native OpenWrt. If the command fails, do not force removal. Then retry the bootstrap or start KeenProxy if no reinstall is needed. Leave other lock files, staging files, and configuration alone.
 
-A malformed VLESS query must be corrected with the provider's exact values. Encode `;` inside a value as `%3B` and use valid percent escapes. Do not invent missing TLS or Reality parameters.
+## Service action is still in progress { #service-action-lock }
 
-## Service or installer lock remains { #configuration-migration-pending }
+Wait for any active installer, update, rollback, or service command to finish. If a manual service command was killed, retry it. With `flock`, the current controller and bootstrap share a service lock; a new action can recover a recognized abandoned lock after the last process holding it exits. No reboot is needed. An interrupted update may leave mismatched release files: [rerun the current bootstrap](getting-started.md#updates-and-recovery) with the intended tag and variant instead of only restarting the service. Retrying preserves staged rollback files.
 
-Wait for an active install, update, rollback or service command to finish. After an interrupted replacement, [rerun the current bootstrap from the LAN](getting-started.md#updates-and-recovery) with a known-good tag. Do not simply delete locks or staged recovery files.
+If `flock` is missing, a manual service command uses a legacy directory lock and does not fetch packages or recover abandoned locks. The installer provisions `flock` on install and update. A marker from an older bootstrap can require a bootstrap retry rather than a service command.
 
-With `flock`, current controllers recover their own abandoned service locks after the owning process exits. Older directory locks require positive identification of a stopped owner before removal. If ownership is unclear, leave the lock alone and investigate running processes.
+If service commands still report `service action already in progress`, inspect `/var/run/keenproxy/action.lock` with `ls -ld`. A legacy lock is a directory, not a symlink. An `owner` file, if present, names a staging directory; it is not proof that the installer has exited. Verify that no installer, including a detached panel update, or service action is still running. Only if you can identify the legacy lock as stale, keep the staged files, remove its `owner` file if that is the directory's sole entry and is a regular file, then run `rmdir /var/run/keenproxy/action.lock`. Leave unrecognized locks alone and do not force removal if `rmdir` fails.
 
-## Startup fails or interception stays inactive { #entware-startup }
+## HTTP passes but the application fails
 
-Entware waits about 90 seconds for readiness, then terminates a failed process and allows time for shutdown. A responding web port alone does not mean interception is active. Read the service's stderr/system log and run the same configuration with `axui --dry-run --config /path/to/config.yaml` to expose validation errors.
+Run HTTPS and transfer checks separately. Inspect certificate/time errors, profile details, system logs, and fallback behavior. A process being alive or one HTTP response succeeding is weaker evidence than a successful application transfer.
 
-A panel in `management-only` mode is intentional after startup cannot safely activate routing. Correct the reported interface, port, DNS, TPROXY or connection error and Apply.
+## A domain has no current IPs
 
-## DNS fails
+Check whether the group is enabled and applied. Review its DNS route, resolver availability, expiration and error details. Manual preview observations are separate from applying the configuration. Demo `.invalid` names intentionally return synthetic errors.
 
-Test UDP and TCP separately from a participating LAN client. Check the upstream URL, port, bootstrap IP, selected route and strict/direct fallback. A DoH/DoT hostname must resolve through its configured bootstrap while TLS verifies that hostname.
+## KeenProxy starts slowly or fails to start on Entware { #entware-startup }
 
-A `SERVFAIL` during Apply or rollback can be temporary. Persistent failure requires correcting the selected route or resolver; do not treat an unrelated direct response as proof that the configured tunnel carried DNS.
+The Entware service waits about 90 seconds for startup readiness. A web port that already responds does not mean interception is ready. If a new process misses the readiness window, the service sends SIGTERM and waits about 30 more seconds for it to exit. The two timeouts are reported separately.
 
-## HTTP works but HTTPS or UDP fails
+Look for `startup phase started` and `startup phase finished` in the System journal. A completed phase records `elapsed_ms`; a start with no matching finish identifies where startup was interrupted. The `keenProxy started` message records `startup_elapsed_ms` for the daemon startup. If the panel is unavailable, inspect `/opt/var/lib/keenproxy/journal/system.jsonl` locally. Share only the relevant log excerpt and remove secrets before posting it.
 
-Verify HTTPS with normal certificate validation and a bounded transfer. Test UDP separately when using TPROXY. HTTP success proves neither TLS trust nor UDP routing. Check router time, the VLESS security settings and the selected client policy.
+## Journal entries disappear after a restart
 
-## TPROXY is unavailable { #keenetic-tproxy-apply }
+Check available space and permissions for the journal directory. For each affected journal, KeenProxy reports `journal persistence paused` with the affected path once per outage in the live System journal. The panel warning does not survive a restart. It also goes to standard error, which the native OpenWrt service forwards to the system log.
 
-Check the exact Apply or startup error. On OpenWrt the bootstrap can install `iptables-mod-tproxy` when needed. On Keenetic/Netcraze, verify the firmware's Netfilter components and Entware iptables installation. Use only kernel modules supplied by the running firmware; do not copy a module from another router or distribution.
+KeenProxy waits at least one minute after each failed attempt before trying again on the next entry or repeated message that can be saved. If rotation fails, it does not append beyond the file's size limit. Skipped entries are not replayed after recovery, but a new occurrence of a repeated message can save its current count. Entries above the size limit stay in memory only.
 
-Read-only checks:
+If only the rotated backup (`.1`) cannot be read, KeenProxy keeps writing to the active file and leaves the backup in place until normal rotation. Downloads can fail while the backup is unreadable. If it becomes readable before rotation, downloads include both files, but IDs can repeat or appear out of order. When loading history after a restart, the panel only loads backup records with IDs below the first ID in the active file.
+
+If the active file cannot be read, KeenProxy pauses disk writes until it can check the existing records. The live panel loads older disk history only at startup. Downloads can include older records as soon as the storage is readable again, even if they share an ID with a memory-only entry created during the outage.
+
+## A saved connection link has a malformed query { #malformed-link-query }
+
+Earlier releases silently ignored query pairs that contain `;` or an invalid `%` escape, so a connection could run without its `sni`, `host`, `path`, or other settings. Current releases reject such links when you add them. A link that is already saved still loads, including one that uses a detour carrier, but KeenProxy never activates it:
+
+- If the connection is enabled, KeenProxy starts in `management-only` mode without interception and reports `connection "<id>": link has a malformed query; correct the link and apply`.
+- A disabled connection does not block startup, but it cannot be enabled until the link is corrected.
+- A subscription member with such a link blocks activation like other unsupported subscription profiles, with `unsupported or unsafe subscription proxy profile`. Refresh or disable the subscription and choose **Apply**.
+
+To correct the links in the panel:
+
+1. Use the switch to turn off every affected connection. Do not choose **Apply** yet. Before saving a connection that uses a detour, the panel checks the whole draft, so another enabled malformed link would block the save.
+2. Open each affected connection, replace the link with a correctly encoded copy from your provider (a `;` inside a value is written as `%3B`), and save it.
+3. Turn the connections you switched off back on.
+4. Choose **Apply** once. If KeenProxy started in `management-only` mode, interception stays inactive until this Apply succeeds.
+
+If the panel still refuses to save a corrected connection, for example because another saved link contains a space, correct all affected links in a full YAML backup instead. Open **Settings → YAML configuration**, choose **Download full YAML**, and fix every affected link in a private copy of the file. Then use **Import file**, **Validate import**, **Load into draft**, review the draft, and choose **Apply** once. See [Back up and restore settings](user-guide.md#yaml-backups).
+
+## A saved WireGuard peer or DNS server is rejected { #invalid-wireguard-peer }
+
+Earlier releases accepted WireGuard peers that can never connect: an endpoint without a host or with a port outside 1–65535, keys that are not 32-byte standard base64, and `AllowedIPs` entries that are not CIDR prefixes. They also accepted DNS servers with port `0`. Current releases reject these values when you save or apply them. A configuration that already contains them still loads:
+
+- A disabled WireGuard connection does not block startup or other routes, but it cannot be enabled until the peer is corrected.
+- If the connection is enabled, KeenProxy starts in `management-only` mode without interception and reports, for example, `connection "<id>": wireguard peer.endpoint: port must be a number from 1 to 65535; correct the connection and apply`. The message names the field, never the key or address.
+- A DNS server with port `0` stays in the list and is not replaced. Queries to it keep failing as before. **Apply** reports `dns.upstreams[<n>]: port must be a number from 1 to 65535` until you correct or remove it.
+
+To correct the settings in the panel:
+
+1. If several enabled WireGuard connections are affected, use the switch to turn them all off. Do not choose **Apply** yet. Saving a WireGuard connection checks the whole draft, so another enabled invalid peer would block the save.
+2. Before saving any WireGuard edits, correct or remove any DNS server with port `0` under **Settings → DNS**. Leave the DNS change in the draft; an invalid DNS port also blocks a WireGuard save.
+3. Open each affected connection, correct the field named in the message, and save it.
+4. Turn the connections you switched off back on.
+5. Choose **Apply** once. If KeenProxy started in `management-only` mode, interception stays inactive until this Apply succeeds.
+
+## Why does the watchdog restore interception rules?
+
+Older Keenetic Entware builds (such as `iptables 1.4.21-6`) can accept `-w` in `iptables` but reject it in `iptables-restore`. KeenProxy retries once without `-w` only for the known glibc (`invalid option -- 'w'`) or musl (`unrecognized option: w`) diagnostic. It keeps `--noflush` to preserve unrelated firewall rules. Other restore errors are reported as-is. This does not bypass missing Netfilter or TPROXY support.
+
+The watchdog checks the required firewall entry jumps every 30 seconds by default. A failed check triggers a repair attempt. The audit event records the first failed table, built-in chain, target, exit code and command error. Exit code 1 is reported as a failed check, because the code alone cannot establish why the command failed. A value of -1 means no normal process exit code was available.
+
+On a managed Linux installation, KeenProxy also enables an optional NDM callback when `/var/run/ndm.core.socket` and `/opt/etc/ndm` are present. This covers compatible Keenetic/Netcraze firmware without assuming every router supports NDM. The daemon owns `/opt/etc/ndm/netfilter.d/99-keenproxy.sh` and a private runtime event file. IPv4 `nat`, `filter` and `mangle` callbacks request a serialized check of the current rules without restarting the engine. Repeated notifications coalesce. The 30-second watchdog remains active on every platform, including when callback setup fails.
+
+On a managed native OpenWrt installation without NDM, a read-only subscription to committed `inet fw4` table, chain, and rule changes requests the same serialized check. Those repair attempts record the trigger as `fw4_event`, separately from the NDM hook and the watchdog timer.
+
+A clean exit removes the managed NDM hook. Uninstall also cleans up the managed hook after the service has stopped, including leftovers from an interrupted shutdown. Foreign hook files are preserved. A callback queued after shutdown or binary rollback exits harmlessly when the event file is absent. The system journal records `netfilter event hook enabled` at startup. Each repair attempt appears once in the audit journal with its check trigger: **Netfilter hook**, **Firewall4 event**, or **Watchdog timer**. The panel shows a short result and rule identity; expand the entry for exit codes and the original command errors. Historical entries without trigger metadata show **Not recorded**. Check-and-recovery time measures the work from the first check through verification, not outage duration. Successful recovery and routine event checks are not repeated in the system journal; hook setup/watcher errors and failed recovery remain there. Firmware callback queues and rule application still take time: event recovery does not guarantee zero packet loss. See the [NDM hook contract](https://support.keenetic.ua/titan/kn-1811/en/42407-opkg-component-description.html).
+
+After applying the rules, the watchdog checks the entry jumps again. If an insertion fails because its target chain is missing, or if the final check fails, the watchdog waits briefly and retries the entire repair once. This allows for the firmware replacing several tables in succession. The counter increases only after verified recovery, including retries of failed rule updates; it does not count firmware rebuilds specifically. A failure records the initial check, the final attempt's outcome, and its verification result if verification ran. If both a configuration apply and its rollback fail while installing firewall rules, the watchdog can retry the pending plan once its engine, DNS listener, and policy routing are ready. Failed rule updates after device address changes are also retried, even when the old entry jumps still exist. If rollback fails earlier while preparing dependencies, firewall recovery cannot safely restore the configuration: resolve the reported engine, DNS, or routing error, then apply the configuration again or restart the service. A successful check establishes entry-jump presence at that moment. It does not validate every rule inside the chains, TPROXY policy routes, or end-to-end connectivity.
+
+For repeated recoveries, record the times of the triggering actions and export the diagnostics ZIP together with the router system log. The ZIP retains structured firewall evidence under the audit entry's `firewall` field, including the optional `trigger` (`netfilter_hook`, `fw4_event`, or `watchdog`) and nonnegative `duration_ms`, any failed `before` and `after` checks, and `outcome` (`restored`, `apply_failed`, or `verify_failed`). Raw command errors remain in the local journals. The ZIP keeps only known rule identities, exit codes, reasons and coarse error categories. Older entries have no `firewall` field.
+
+## Apply fails in TPROXY mode on Keenetic { #keenetic-tproxy-apply }
+
+The error `iptables-restore: line N failed` does not necessarily mean TPROXY is missing. Start with the exact Apply error and the [`firewall_apply.restore` entry in the diagnostic ZIP](#download-the-diagnostic-zip). If the reported operation is `commit`, it identifies the table whose commit failed, not a specific rule.
+
+In **Settings → Network → Interception mode**, KeenProxy reports whether TPROXY passed the preliminary check, was found unavailable, or could not be verified. Select **Check again** after correcting the reported problem. An unknown result does not block Apply. On OpenWrt with `iptables-nft`, the absence of a target from the legacy iptables list does not prove that TPROXY is unavailable.
+
+If the saved TPROXY mode is found unavailable at startup, the panel stays accessible without starting interception. KeenProxy never switches to compatible mode automatically. After correcting the problem, select **Check again**, then **Apply again**. This retry uses the saved settings without rewriting the configuration or its backup. To change modes instead, select **Compatible** and apply the draft. A successful preliminary check is not a traffic test.
+
+If a failed **Apply** may have changed the configuration on disk, **Apply again** cannot retry the retained startup settings safely. Review the draft and use the panel's regular **Apply** to confirm which settings to activate and save.
+
+In the KeeneticOS component list, check **Open Package support (OPKG)** and **Kernel modules for Netfilter**. Entware supplies the `iptables` commands separately. Even with Netfilter and Xtables-addons installed, the TPROXY module may be present on disk but not loaded.
+
+On Keenetic with legacy iptables, **Diagnostics → Kernel modules** checks for the `comment` match (`xt_comment`) for the temporary forwarding block during updates, and for registration of the IPv4 `TPROXY` target (`xt_TPROXY`). It reports IPv4 and IPv6 separately for the forwarding block and checks IPv6 registration only when IPv6 forwarding is enabled. For TPROXY readiness, see **Settings → Network → Interception mode**.
+
+**Version:** Manual module diagnostics first shipped in [v0.10.2](releases/0.10.2.md). The Overview warning and automatic module loading first shipped in [v0.11.0](releases/0.11.0.md).
+
+The Overview shows a warning when KeenProxy confirms a firmware module is present but unregistered and the applied TPROXY mode or managed updates need it. For the forwarding guard, a confirmed missing match in either required IP family is enough, even if the other family could not be checked. **Open diagnostics** shows the module details.
+
+**Load module** appears only for an eligible module found in the running firmware. If you are not signed in with a token, enter it for this load, even on a trusted network. This does not sign you in or save the token. Wait for any managed update to finish first. Loading does not download modules, change firewall rules, apply settings, or persist after reboot. If the kernel rejects the module or misses a dependency, check the firmware components and use the SSH checks below. After a successful TPROXY load, use **Apply** (or **Apply again** for saved settings), then test UDP from a client.
+
+Once the module's capability is registered and its file is verified, you can opt in to automatic loading in the same panel. This is separate from **Load module**, requires the same token authorization, and does not need **Apply**. KeenProxy uses the module from the current firmware, without saving a copy. It checks `xt_comment` at startup and before a managed update, and `xt_TPROXY` at startup only if the saved mode is TPROXY. Turning it off does not unload a running module. The option is stored beside the router configuration and is not part of YAML backups.
+
+For startup failures, check **Logs → System**. For a failure before an update, check the bootstrap output if you ran it over SSH, or `/opt/var/lib/keenproxy/updates/installer.log` for panel and scheduled updates.
+
+If you move the installation to another platform or switch from legacy iptables to nftables, existing opt-ins do not block startup.
+
+**Kernel and iptables checks.** Save as `test1.sh` and run `sh test1.sh` in an Entware SSH session. This does not apply rules or explicitly load modules.
 
 ```sh
+#!/bin/sh
+export PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin
+section() { printf '\n=== %s ===\n' "$1"; }
+iptables=/opt/sbin/iptables
+restore=/opt/sbin/iptables-restore
+
+section 'Kernel and Entware'
 uname -rm
-cat /proc/net/ip_tables_targets
-cat /proc/modules
-/opt/sbin/iptables -w --version
-/opt/sbin/iptables -w -t mangle -S AXUI_UDP
+if command -v opkg >/dev/null 2>&1; then
+    opkg list-installed | grep -E '^(iptables|xtables)([[:space:]]|-)'
+else
+    echo 'opkg not found'
+fi
+
+section 'iptables and iptables-restore'
+ls -l "$iptables" "$restore"
+"$iptables" -w --version 2>&1
+printf 'iptables version exit=%s\n' "$?"
+"$restore" --help </dev/null 2>&1
+
+section 'Kernel targets and modules (before iptables probes)'
+if [ -r /proc/net/ip_tables_targets ]; then
+    if grep -qx TPROXY /proc/net/ip_tables_targets; then
+        echo 'TPROXY target: registered'
+    else
+        echo 'TPROXY target: not listed or unreadable'
+    fi
+else
+    echo '/proc/net/ip_tables_targets unavailable'
+fi
+if [ -r /proc/modules ]; then
+    awk '
+        $1 ~ /^(xt_TPROXY|xt_socket|iptable_mangle)$/ {
+            printf "%s: loaded (size=%s, refs=%s)\n", $1, $2, $3
+            found = 1
+        }
+        END { if (!found) print "No matching loadable modules listed" }
+    ' /proc/modules
+else
+    echo '/proc/modules unavailable'
+fi
+
+section 'TPROXY userspace extension'
+help=$("$iptables" -t mangle -j TPROXY --help 2>&1)
+if ! printf '%s\n' "$help" |
+    grep -Ei 'TPROXY target options|--on-port|--on-ip|--tproxy-mark|error|failed|not found'; then
+    printf '%s\n' "$help" | tail -10
+fi
+
+section 'IPv4 mangle and KeenProxy rules'
+"$iptables" -w -t mangle -S >/dev/null
+printf 'mangle read exit=%s\n' "$?"
+if rules=$("$iptables" -w -t mangle -S KEENPROXY_UDP 2>&1); then
+    printf '%s\n' "$rules" | awk '
+        / -j TPROXY( |$)/ { count++ }
+        END { printf "KEENPROXY_UDP: %d TPROXY rule(s)\n", count }
+    '
+else
+    printf 'KEENPROXY_UDP unavailable: %s\n' "$rules"
+fi
+
+section 'Recent kernel messages'
+if messages=$(dmesg 2>&1); then
+    matches=$(printf '%s\n' "$messages" |
+        grep -Ei 'tproxy|x_tables|ip_tables|unknown symbol|invalid module' |
+        tail -30)
+    printf '%s\n' "${matches:-No matching kernel messages}"
+else
+    printf 'dmesg unavailable: %s\n' "$messages"
+fi
 ```
 
-`TPROXY` in `ip_tables_targets` confirms registration; absence from `/proc/modules` alone does not rule out built-in support. If transparent UDP is unnecessary, select compatible REDIRECT mode instead. Changing mode requires Apply and fresh client traffic tests.
+**Module files and tools.** Save as `test2.sh` and run `sh test2.sh` to check the running firmware without loading anything. An unavailable `/proc/config.gz` does not prevent the other checks.
 
-## Firewall rules disappeared
+```sh
+#!/bin/sh
+export PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin
+section() { printf '\n=== %s ===\n' "$1"; }
+release=$(uname -r)
+module="/lib/modules/$release/xt_TPROXY.ko"
 
-The watchdog normally checks every 30 seconds. Compatible NDM or firewall4 notifications can request an earlier check. Wait for a verified repair, then inspect the service log for the original iptables error. Missing kernel support, occupied ports and external firewall changes still require correction; recovery is not guaranteed to be lossless.
+section 'Module for the running kernel'
+printf 'Kernel release: %s\n' "$release"
+if [ -f "$module" ]; then
+    ls -l "$module"
+else
+    printf 'Not found at the expected path: %s\n' "$module"
+fi
 
-## Update or rollback failed
+section 'Other TPROXY module files'
+for dir in /lib/modules /opt/lib/modules; do
+    printf '%s:\n' "$dir"
+    if [ -d "$dir" ]; then
+        matches=$(find "$dir" -type f -iname '*tproxy*.ko*' -print)
+        printf '%s\n' "${matches:-  No matching files}"
+    else
+        echo '  Directory unavailable'
+    fi
+done
 
-Follow [Updates and recovery](getting-started.md#updates-and-recovery). Keep the previous binary, controller, configuration and token. Verify release checksums and run the current bootstrap from the LAN. Isolate client traffic after power loss or forced termination until a known-good installation passes DNS and TCP/UDP tests.
+section 'Module tools (not executed)'
+for tool in modprobe insmod modinfo; do
+    if path=$(command -v "$tool"); then
+        printf '%s: %s\n' "$tool" "$path"
+    else
+        printf '%s: not found\n' "$tool"
+    fi
+done
 
-## Reporting an issue
+section 'Kernel build options'
+if [ -r /proc/config.gz ] && command -v zcat >/dev/null 2>&1; then
+    zcat /proc/config.gz |
+        grep -E '^(# )?CONFIG_(NETFILTER_XT_TARGET_TPROXY|NF_TPROXY_IPV4)(=| is not set)' ||
+        echo 'No matching options found or kernel config could not be read'
+else
+    echo '/proc/config.gz or zcat unavailable'
+fi
+```
 
-Include the commit/build identity, router architecture, firmware, exact command or UI action, field-path error and sanitized service log lines. State which UDP/TCP DNS, HTTP, certificate-verified HTTPS and UDP tests actually ran. Never attach tokens, private keys, real connection links or unreviewed production configuration.
+If the help lists `--on-port`, `--on-ip`, and `--tproxy-mark`, the Entware command recognizes the extension. A successful `mangle` read only confirms that the table is accessible. Neither proves that the kernel will accept a TPROXY rule. `TPROXY` in `/proc/net/ip_tables_targets` confirms that the target is registered; absence from `/proc/modules` alone does not rule out built-in support.
+
+**If the target is missing but the firmware module exists**, the router owner can try loading it temporarily. Keep local recovery access and do this when it is safe to retest Apply. Use only the module shipped with the running firmware; do not download a `.ko` from another router or distribution.
+
+Save the optional loader as `load-tproxy.sh` and run it separately with `sh load-tproxy.sh`. It skips `insmod` if the target is already registered, the module is already loaded, or either kernel check fails.
+
+```sh
+#!/bin/sh
+export PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+targets=/proc/net/ip_tables_targets
+modules=/proc/modules
+module="/lib/modules/$(uname -r)/xt_TPROXY.ko"
+
+if grep -xq TPROXY "$targets"; then
+    echo 'TPROXY target already registered; skipping insmod'
+    exit 0
+elif [ "$?" -ne 1 ]; then
+    echo 'Cannot check kernel targets; skipping insmod' >&2
+    exit 1
+fi
+if grep -q '^xt_TPROXY ' "$modules"; then
+    echo 'xt_TPROXY already loaded but target not listed; skipping insmod' >&2
+    exit 1
+elif [ "$?" -ne 1 ]; then
+    echo 'Cannot check loaded modules; skipping insmod' >&2
+    exit 1
+fi
+if [ ! -f "$module" ]; then
+    printf 'Firmware module not found: %s\n' "$module" >&2
+    exit 1
+fi
+insmod "$module" || exit "$?"
+grep -x TPROXY "$targets"
+```
+
+In [issue #39](https://github.com/ordo-systems/keen-proxy/issues/39), the target appeared after this step. If it appears on your router, retry **Apply** in TPROXY mode. After a successful Apply, check that `/opt/sbin/iptables -w -t mangle -S KEENPROXY_UDP` shows a `-j TPROXY` rule for participating clients, then test UDP traffic from one of those clients. Manual module loading does not persist across reboot. If loading fails, capture its error and relevant lines from `dmesg | tail -30`. If Apply still fails, include the full Apply error and the reviewed diagnostic ZIP in your report. If you do not need transparent UDP interception, use the compatible (`redirect`) mode while investigating. Redact private addresses and kernel pointers before sharing command output.
+
+## Download the diagnostic ZIP
+
+1. Reproduce the problem and note the approximate time and time zone. Open **Diagnostics** in the web panel on your router.
+2. Find **Diagnostics archive** near the top of the page, below **Build details** when shown. Choose **Download ZIP**. Open the downloaded `keenproxy-diagnostics.zip` and review its contents before sharing.
+
+| File | What it contains |
+| --- | --- |
+| `README.txt` | Archive format and a summary of the privacy rules |
+| `config.json` | A sanitized summary of applied settings, including routing, connections, and DNS policies |
+| `status.json` | Runtime state at export time, including build identity, interception, connection health, and active fallbacks |
+| `journals/routes.jsonl`, `journals/audit.jsonl`, `journals/system.jsonl` | All readable records still retained by KeenProxy, with one event per line |
+
+The ZIP includes records still in memory and on disk, regardless of the filters, grouping, or time range selected in **Logs**. Older records may have rotated out. Draft changes are outside the archive.
+
+When `iptables-restore` fails during Apply, look for **Configuration apply failed** in `journals/audit.jsonl`. `firewall_apply.restore` describes the failed attempt; `rollback_restore` describes a separate restore failure during rollback, if any. The ZIP records the exit code, whether `-w` was used, and, when reported, the input line number and known table, operation, chain, and jump target. A `commit` failure identifies a table, not a particular rule. For automatic recovery, `firewall.restore` describes a failed `iptables-restore`, while `firewall.insert` identifies a failed jump insertion and its exit code. The earlier probe is recorded separately in `firewall.before`. Raw errors remain in the local journal; the ZIP does not include rule arguments or raw stderr.
+
+The export omits credentials, raw connection profiles, and free-form log messages. Names and addresses are removed or replaced with aliases that are consistent within one ZIP. Event times, ports, protocols, policies, and counts can still identify activity. Review the files before attaching them to an issue or sharing them privately.
+
+For one journal as plain text on the router, open **Logs**, select **Routing**, **Audit**, or **System**, then choose **Download log** and a time range. The text export masks known secrets but can include readable domains, addresses, and log details. Use the ZIP for a support report covering all three journals.
+
+**Download report** on the Diagnostics screen saves `keenproxy-diagnostics.json` with a status summary and results from any checks you ran for the selected connection. In the browser demo this report contains synthetic data, and ZIP download is available only in the router panel. For a restorable configuration, [download the full portable YAML and any required Native SRS files](user-guide.md#yaml-backups) and store them privately.
+
+## What should a bug report include?
+
+Include the expected and actual behavior, the running release and build details, router model and firmware, steps to reproduce, and the approximate time of the incident. Use a minimal synthetic configuration or attach a reviewed [diagnostic ZIP](#download-the-diagnostic-zip). Read [CONTRIBUTING](https://github.com/ordo-systems/keen-proxy/blob/main/CONTRIBUTING.md) and [SECURITY](https://github.com/ordo-systems/keen-proxy/blob/main/SECURITY.md).

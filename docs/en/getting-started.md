@@ -2,15 +2,13 @@
 
 ## OpenWrt support { #experimental-openwrt-support }
 
-AxUI Micro targets OpenWrt and Keenetic/Netcraze routers with **128 MiB of total RAM** and enough storage for the binary and its data. It supports one VLESS connection; see [Memory requirements](#memory-requirements) for what the Linux gate actually tests. Micro builds target x86-64 (`amd64`, baseline v1), 32-bit x86 (`386`, requires SSE2), ARM32 (ARMv5 or later, soft float, suffix `armv5`), ARM64 (`arm64`), little-endian MIPS (`mipsle`, soft float), and big-endian MIPS (`mipsbe`, soft float).
+KeenProxy requires **at least 256 MiB of total RAM** on OpenWrt and Keenetic/Netcraze routers, plus enough storage for the binary and its data. The experimental **micro** profile targets routers with as little as **128 MiB** of total RAM and supports a single AmneziaWG connection; see [Micro profile](#micro-profile). Releases provide full and lite Linux binaries for x86-64 (`amd64`, baseline v1), 32-bit x86 (`386`, requires SSE2), ARM32 (ARMv5 or later, soft float, suffix `armv5`), ARM64 (`arm64`), little-endian MIPS (`mipsle`, soft float), and big-endian MIPS (`mipsbe`, soft float).
 
-Native OpenWrt installation and command-line updates use the system shell and procd, without Entware. Both native OpenWrt and Entware support the six release architectures listed above. The native bootstrap installs missing userspace firewall packages from the feeds configured in the firmware: `iptables-nft`, which provides `iptables` and `iptables-restore`; `iptables-mod-tproxy` when the verified candidate plan uses UDP TPROXY and support is missing; and `kmod-nft-nat` when NAT support is missing for an nft-based iptables. Package names follow the OpenWrt 24.10/25.12 family, and the installer only refreshes package indexes when a dependency is missing. It does not change firewall4 configuration, replace an existing iptables backend, or modify Entware. The interception runtime still requires kernel Netfilter support. Verify interception with a test client on your firmware, especially on systems using firewall4. This does not add a native nftables backend. [OpenWrt netfilter documentation](https://openwrt.org/docs/guide-user/firewall/netfilter_iptables/netfilter_management)
+Native OpenWrt installation and panel updates use the system shell and procd, without Entware. Both native OpenWrt and Entware support the six release architectures listed above. The native bootstrap installs missing userspace firewall packages from the feeds configured in the firmware: `iptables-nft`, which provides `iptables` and `iptables-restore`; `iptables-mod-tproxy` when the verified candidate plan uses UDP TPROXY and support is missing; and `kmod-nft-nat` when NAT support is missing for an nft-based iptables. Package names follow the OpenWrt 24.10/25.12 family, and the installer only refreshes package indexes when a dependency is missing. It does not change firewall4 configuration, replace an existing iptables backend, or modify Entware. The interception runtime still requires kernel Netfilter support. Verify interception with a test client on your firmware, especially on systems using firewall4. This does not add a native nftables backend. [OpenWrt netfilter documentation](https://openwrt.org/docs/guide-user/firewall/netfilter_iptables/netfilter_management)
 
-The optional NDM netfilter hook is specific to compatible Keenetic/Netcraze firmware and remains unchanged. On OpenWrt without NDM it stays disabled and creates no NDM hook or event files. On a managed native OpenWrt installation, the running daemon can instead subscribe read-only to nftables netlink events for table, chain, and rule additions and deletions in the `inet fw4` table; a firewall start, restart, or reload can produce them. The observer ignores set updates, other tables and families, and AxUI's own iptables rules. It only schedules the same serialized rule check as the watchdog. It uses the kernel interface directly, runs no external command, requires no additional package, and does not write rules or configuration, reload the firewall, or restart the engine; no UCI section, firewall include, or script file is installed. If the kernel or permissions do not provide these notifications, the daemon keeps running and the watchdog remains the only trigger. The watchdog continues checking every 30 seconds by default in every case. Even when notifications are available, AxUI still uses compatible iptables tools and does not gain a native firewall4/nftables backend. See [firewall recovery](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
+The optional NDM netfilter hook is specific to compatible Keenetic/Netcraze firmware and remains unchanged. On OpenWrt without NDM it stays disabled and creates no NDM hook or event files. On a managed native OpenWrt installation, the running daemon can instead subscribe read-only to nftables netlink events for table, chain, and rule additions and deletions in the `inet fw4` table; a firewall start, restart, or reload can produce them. The observer ignores set updates, other tables and families, and KeenProxy's own iptables rules. It only schedules the same serialized rule check as the watchdog. It uses the kernel interface directly, runs no external command, requires no additional package, and does not write rules or configuration, reload the firewall, or restart the engine; no UCI section, firewall include, or script file is installed. If the kernel or permissions do not provide these notifications, the daemon keeps running and the watchdog remains the only trigger. The watchdog continues checking every 30 seconds by default in every case. Even when notifications are available, KeenProxy still uses compatible iptables tools and does not gain a native firewall4/nftables backend. See [firewall recovery](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
 
 ### Native OpenWrt installation
-
-These instructions require a published Micro release. Check for `axui-micro-linux-<arch>` on the release page before running the installer. A successful branch build does not publish an installable release, and an older Full/Lite release cannot substitute for Micro.
 
 Keep SSH/LAN recovery access, back up the configuration, and stop competing DNS/traffic interceptors. The service starts LAN DNS interception on its first start. Ensure enough persistent overlay storage for the binary, a staged replacement, and a rollback copy; `/tmp` free space alone is not sufficient.
 
@@ -34,28 +32,28 @@ This checks the architecture, free space, available memory, procd, and the HTTPS
 Then run as root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | KEENPROXY_PLATFORM=openwrt /bin/sh
 ```
 
-The bootstrap installs `/usr/bin/axui`, enables `/etc/init.d/axui` for boot through procd, and starts the service. It verifies checksums and validates the configuration before replacing a running version. On native OpenWrt it then installs any missing firewall packages, still before it takes the service lock or stops a running service; if package installation fails, nothing is replaced. After that, it verifies TPROXY support again when the plan uses UDP interception and stops before replacing anything if the tools are still unavailable. Packages installed by a run are not rolled back: if a later step fails and the previous files and service are restored, those packages remain installed. A bootstrap shipped with an older release may not install packages; if it stops because firewall tools are missing, rerun the current command-line bootstrap. A failed startup triggers restoration of the previous files and service. Micro embeds VLESS; no external helper is needed.
+The bootstrap installs `/usr/bin/keenproxy`, enables `/etc/init.d/keenproxy` for boot through procd, and starts the service. It verifies checksums and validates the configuration before replacing a running version. On native OpenWrt it then installs any missing firewall packages, still before it takes the service lock or stops a running service; if package installation fails, nothing is replaced. After that, it verifies TPROXY support again when the plan uses UDP interception and stops before replacing anything if the tools are still unavailable. Packages installed by a run are not rolled back: if a later step fails and the previous files and service are restored, those packages remain installed. A bootstrap shipped with an older release may not install packages; if it stops because firewall tools are missing, rerun the current command-line bootstrap. A failed startup triggers restoration of the previous files and service. Full and lite builds both embed TrustTunnel; no external helper is needed.
 
-The clean configuration is `/etc/axui/config.yaml`, with `api.token_file: /etc/axui/token` and `lan.interface: br-lan`. Change the bridge name if your firmware differs. Existing configurations and tokens are preserved. The CLI retains Entware defaults, so pass the native configuration explicitly:
+The clean configuration is `/etc/keenproxy/config.yaml`, with `api.token_file: /etc/keenproxy/token` and `lan.interface: br-lan`. Change the bridge name if your firmware differs. Existing configurations and tokens are preserved. The CLI retains Entware defaults, so pass the native configuration explicitly:
 
 ```sh
-axui --url -config /etc/axui/config.yaml
-axui --key -config /etc/axui/config.yaml
-/etc/init.d/axui status
+keenproxy --url -config /etc/keenproxy/config.yaml
+keenproxy --key -config /etc/keenproxy/config.yaml
+/etc/init.d/keenproxy status
 ```
 
-Use the same bootstrap command to update. Append `-s -- --version vX.Y.Z` to `/bin/sh` to choose a release; append `-s -- --uninstall` to stop and disable the native service and remove its binary/init script while retaining settings. Uninstall does not remove packages installed by the bootstrap. Release installation, updates and rollback are managed from the command line; the panel does not manage releases or schedule updates.
+Use the same bootstrap command to update. Append `-s -- --version vX.Y.Z --lite` to `/bin/sh` to choose a release/variant; append `-s -- --uninstall` to stop and disable the native service and remove its binary/init script while retaining settings. Uninstall does not remove packages installed by the bootstrap. Panel updates and scheduling work as described below.
 
-With a local copy of the script, `AXUI_PLATFORM=openwrt /bin/sh ./bootstrap.sh --uninstall` needs no network and installs no packages.
+With a local copy of the script, `KEENPROXY_PLATFORM=openwrt /bin/sh ./bootstrap.sh --uninstall` needs no network and installs no packages.
 
-Native release transactions require the checksummed `axui.openwrt` asset. Older releases without it are not valid native installation or rollback targets; rejection leaves the running version unchanged. Release records and update preferences live persistently under `/usr/share/axui/`; rule sets, logs, and derived state under `/var/lib/axui/` are normally volatile on OpenWrt.
+Native release transactions require the checksummed `keenproxy.openwrt` asset. Older releases without it are not valid native installation or rollback targets; rejection leaves the running version unchanged. Release records and update preferences live persistently under `/usr/share/keenproxy/`; rule sets, logs, and derived state under `/var/lib/keenproxy/` are normally volatile on OpenWrt.
 
-Keep private copies of the configuration, token and exact installed binaries off the router for recovery.
+Original [Native SRS files](user-guide.md#native-srs) are kept next to the persistent configuration, not under `/var`. They survive an ordinary reboot. Keep a separate copy of the exact binaries with your YAML backup.
 
-Automatic detection preserves an existing managed Entware installation rather than migrating it on an OpenWrt host. `AXUI_PLATFORM=openwrt` explicitly selects native installation; do not run native and Entware instances simultaneously. The remaining router-preparation and Entware shell commands below describe the Entware path only.
+Automatic detection preserves an existing managed Entware installation rather than migrating it on an OpenWrt host. `KEENPROXY_PLATFORM=openwrt` explicitly selects native installation; do not run native and Entware instances simultaneously. The remaining router-preparation and Entware shell commands below describe the Entware path only.
 
 ## Prepare the router
 
@@ -63,30 +61,31 @@ Automatic detection preserves an existing managed Entware installation rather th
 
 - **CPU.** The installer supports the six release architectures listed above. Use a matching Linux userspace; 32-bit x86 requires SSE2. For MIPS, confirm the byte order with the package architecture or the model guide.
 - **Firmware.** Use a Keenetic or Netcraze model with Open Package support (OPKG), an Entware shell, and compatible `iptables` tools. TCP interception uses REDIRECT. UDP interception in `tproxy` mode also requires kernel TPROXY support and policy routing.
-- **Storage.** Use an external USB drive for Entware and AxUI. Compare the release binary size with the free space on `/opt` and leave room for Entware, the configuration and a rollback copy.
-- **RAM.** Micro targets **128 MiB of total router RAM**. Check available memory with your usual router services running; reserve headroom for firmware, the engine, and connections. Monitor memory during the first test with your own configuration. See [Memory requirements](#memory-requirements).
+- **Storage.** Use an external USB drive for Entware and KeenProxy. Compare the release binary size with the free space on `/opt` and leave room for Entware, the configuration, rule sets and filter data, and a rollback copy. The lite binary is smaller and supports fewer protocols.
+- **RAM.** At least **256 MiB of total router RAM**, including for lite builds. The experimental micro profile is the exception: it targets routers with **128 MiB** of total RAM and supports only a single AmneziaWG connection. This is the supported hardware floor, not a guarantee that every workload fits. Check available memory with your usual router services running; reserve headroom for firmware, the engine, connections, and enabled lists. Monitor memory during the first test with your own configuration. The default 768 MiB Go memory recommendation is not a physical-memory requirement or a hard RSS limit.
 
 **Recommended firmware component.** Enable **Kernel modules for Netfilter** alongside OPKG if your model offers it. It supplies kernel support for packet filtering used by `iptables`; the Entware commands are a separate prerequisite. Check the component list for your exact model. [KeeneticOS component reference](https://support.keenetic.com/hopper/kn-3810/en/16327-os-component-description.html)
 
 If Apply fails with UDP interception enabled, see [TPROXY troubleshooting on Keenetic](troubleshooting.md#keenetic-tproxy-apply).
 
-### Memory requirements { #memory-requirements }
+### Micro profile { #micro-profile }
 
-Micro limits features and working data to fit its tested 128 MiB workload:
+The experimental **micro** profile is a maximally lightweight build for routers with as little as **128 MiB of total RAM**. It trades features for a small, verified memory footprint:
 
-- **One VLESS connection.** The engine registers only VLESS over TCP (plain, TLS, or Reality) plus direct/block routing; subscriptions, failover, other protocols, FakeIP, remote filter lists, and presets are not available. Configuration validation rejects them with an exact field path instead of silently dropping them.
+- **One AmneziaWG connection.** The engine registers only AmneziaWG plus direct/block routing; subscriptions, failover, other protocols, FakeIP, GeoIP databases, remote filter lists, and presets are not available. Configuration validation rejects them with an exact field path instead of silently dropping them.
 - **Bounded configuration.** At most one connection, 16 groups, 1024 total entries, 32 networks, and 128 clients. Exceeding a limit fails validation; nothing is truncated.
-- **Bounded runtime memory.** Production defaults cap the Go memory limit at 48 MiB with a 20% GC trigger and cap `GOMAXPROCS` at 2 (the scheduler's parallelism); the daemon is gated under a 128 MiB router container without swap with RSS and lifetime peak at most 64 MiB. Caches, journals, and statistics are reduced accordingly.
+- **Bounded runtime memory.** Production defaults cap the Go memory limit at 48 MiB with a 20% GC trigger and at most 2 OS threads; the daemon is certified under a 128 MiB router container without swap with RSS and lifetime peak at most 64 MiB. Caches, journals, and statistics are reduced accordingly.
 - **Minimal panel.** The web panel keeps status, the single connection, routing groups, clients, and basic settings. Update, diagnostics, journals, and other excluded sections are not present.
+- **Separate artifacts.** Micro builds ship as `keenproxy-micro-linux-<arch>` and install with `--micro`; the `full` and `lite` profiles keep their protocols and memory budgets.
 
-The dedicated `memory` check measures the daemon under a fixed workload in a Linux container. It does not certify a particular router, firmware, or sustained workload. On a real router, firmware and its services must still leave enough free memory.
+The profile is experimental and certified by the dedicated `memory-micro` gate. On a real router the firmware and its services must still leave enough free memory; 128 MiB total RAM is a hardware floor, not a guarantee for every workload.
 
 ### Choose where to install Entware
 
 | Method | How it works |
 | --- | --- |
 | **USB drive (recommended)** | A standard USB flash drive that your router recognizes is sufficient if it has enough space. Prepare an ext4 partition as described below, enable OPKG, then place the installer archive for your model in the partition's `install` folder. Select that partition in OPKG Package Manager. [Keenetic USB guide](https://support.keenetic.com/hopper-se/kn-3812/en/20980-installing-the-entware-repository-on-a-usb-drive.html) |
-| **Internal storage (not recommended)** | Available on selected models and firmware versions. The built-in partition can leave little room for updates and a rollback copy. If you use it, check free space on `/opt` before installing AxUI. The vendor guide covers setup from OPKG Package Manager, the CLI, and an installer archive. [Keenetic internal storage guide](https://support.keenetic.com/titan/kn-1811/en/18482-installing-opkg-entware-in-the-router-s-internal-memory.html) |
+| **Internal storage (not recommended)** | Available on selected models and firmware versions. The built-in partition can leave little room for updates, filter lists, and a rollback copy. If you use it, check free space on `/opt` before installing KeenProxy. The vendor guide covers setup from OPKG Package Manager, the CLI, and an installer archive. [Keenetic internal storage guide](https://support.keenetic.com/titan/kn-1811/en/18482-installing-opkg-entware-in-the-router-s-internal-memory.html) |
 
 **Prepare the USB drive on the router.** On supported models running KeeneticOS or NetcrazeOS 5.1 or later, enable the **Ext filesystem** component and the **EXT4 filesystem utilities** in the firmware component settings. Connect the drive and open **Management → Storage & Devices**. Choose **Format** for the partition you want to use, then select **EXT4**. Formatting erases the selected partition, so back up its files first. If the router does not offer this feature, format the drive as ext4 on a computer. [Keenetic formatting guide](https://support.keenetic.com/hero/kn-1013/en/100924-formatting-and-checking-a-file-system-on-a-usb-drive.html)
 
@@ -94,7 +93,7 @@ The linked manuals use specific models as examples. Use the components and insta
 
 ### Verify the environment
 
-After Entware setup, connect to the Entware shell from the LAN and change its initial password. Back up the router settings and keep local access for recovery. Run these read-only checks before copying AxUI:
+After Entware setup, connect to the Entware shell from the LAN and change its initial password. Back up the router settings and keep local access for recovery. Run these read-only checks before copying KeenProxy:
 
 ```sh
 uname -m
@@ -120,15 +119,15 @@ opkg update && opkg install curl ca-bundle ca-certificates
 
 On install or update, the bootstrap uses `flock` from the shell environment, including the BusyBox applet. If it is missing, the bootstrap installs it from the configured Entware feed before downloading a release.
 
-Stop competing traffic or DNS interception services before installation. AxUI begins intercepting LAN DNS when the daemon starts, including with the starter configuration. Run the bootstrap from `main`:
+Stop competing traffic or DNS interception services before installation. KeenProxy begins intercepting LAN DNS when the daemon starts, including with the starter configuration. Run the bootstrap from `main`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh
 ```
 
-By default, the bootstrap installs GitHub's latest published stable release, not a version still being prepared on `main`. It detects the CPU, selects the `axui-micro-linux-<arch>` asset, verifies the release files against `SHA256SUMS`, installs missing Entware `iptables` tools, creates a starter configuration if needed, and registers and starts `S99axui`. Older releases that only carry `axui-lite-linux-*` assets are rejected before the working installation is replaced. After installation and command-line updates, the installer prints the panel URL when the binary can determine it. Run `axui --key` in the router's Entware shell to display the current token; the installer never prints it automatically. See [panel access](user-guide.md#access-the-panel).
+By default, the bootstrap installs GitHub's latest published stable release, not a version still being prepared on `main`. It detects the CPU, verifies the release files against `SHA256SUMS`, installs missing Entware `iptables` tools, creates a starter configuration if needed, and registers and starts `S99keenproxy`. TrustTunnel runs inside sing-box-lx; no separate client is installed. After installation and command-line updates, the installer prints the panel URL when the binary can determine it. Run `keenproxy --key` in the router's Entware shell to display the current token; the installer never prints it automatically. See [panel access](user-guide.md#access-the-panel).
 
-On a clean install, the bootstrap creates `/opt/etc/axui/config.yaml` with a starter configuration and AxUI fills in defaults when it loads the file. Starting with `v1.0.0`, the daemon manages the split configuration storage described in [back up and restore settings](user-guide.md#yaml-backups). The daemon generates the login token on first startup if the token file is missing. `axui --key` reads the existing configured `api.token_file` without generating a replacement. The default path is `/opt/etc/axui/token`. On older releases without the flag, read that file (or your custom token path) directly. `axui --url` displays the configured access URL again; if an older binary or unavailable LAN address prevents discovery, the installer reports that limitation without rolling back a successful installation.
+On a clean install, the bootstrap creates `/opt/etc/keenproxy/config.yaml` with a starter configuration and KeenProxy fills in defaults when it loads the file. Starting with `v1.0.0`, the daemon manages the split configuration storage described in [back up and restore settings](user-guide.md#yaml-backups). The daemon generates the login token on first startup if the token file is missing. `keenproxy --key` reads the existing configured `api.token_file` without generating a replacement. The default path is `/opt/etc/keenproxy/token`. On older releases without the flag, read that file (or your custom token path) directly. `keenproxy --url` displays the configured access URL again; if an older binary or unavailable LAN address prevents discovery, the installer reports that limitation without rolling back a successful installation.
 
 Run the same command to update. Your configuration and token are preserved. The installer stages and validates the candidate before stopping the managed service. If the new service fails its startup check, it attempts to restore the previous files and restart the previous service. A manually started instance must be stopped before the installer can take over.
 
@@ -136,15 +135,17 @@ Starting with `v1.0.0`, after an upgrade from 0.x the daemon converts the config
 
 For releases from `v0.10.2`, the installer can retry once with the selected release's `bootstrap.sh` if architecture detection, candidate validation, an OpenWrt service-script compatibility check, or payload staging fails before changing the installation. It verifies the script against the same release's `SHA256SUMS` and keeps the selected version and options. It does not retry on a checksum failure or after a failed service start. A panel on an older release uses its embedded installer and does not gain this fallback until upgraded; use the current command-line bootstrap if it cannot update.
 
-To choose a release, replace `vX.Y.Z` with a published tag. Releases without the Micro asset and saved configurations that request unsupported features are rejected before the working installation is replaced.
+A panel update verifies both the installed tag and build variant before replacement. An older release bootstrap that does not understand `--expect-variant` cannot run as its fallback. If that happens, retry from the LAN using the command-line installer.
+
+To choose a release, replace `vX.Y.Z` with a published tag. The optional `--lite` flag selects the smaller build without QUIC/HTTP/3, and `--micro` selects the experimental AWG-only build for 128 MiB routers. `--lite` and `--micro` cannot be combined. `--without-trusttunnel` remains accepted for existing updaters and scripts, but no longer changes the payload: TrustTunnel is embedded. `--trusttunnel-only` is no longer accepted.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
-The tag must have installer assets and checksums attached. If publication is still in progress, wait for the assets and rerun the command. Service commands are `status`, `start`, `stop`, and `restart` on `/opt/etc/init.d/S99axui`. See the root README for manual installation. [Installation reference](https://github.com/n0namenull/axui#configuration-and-router-installation)
+The tag must have installer assets and checksums attached. If publication is still in progress, wait for the assets and rerun the command. Service commands are `status`, `start`, `stop`, and `restart` on `/opt/etc/init.d/S99keenproxy`. See the root README for manual installation. [Installation reference](https://github.com/ordo-systems/keen-proxy#configuration-and-router-installation)
 
-On Entware, the service tries to raise the daemon's open-file limit to at least 8192 at startup, keeping any higher limits. If the system does not allow the increase, the service warns and still starts. To confirm the effective limit, check `Max open files` in `/proc/<PID>/limits` for the AxUI process.
+On Entware, the service tries to raise the daemon's open-file limit to at least 8192 at startup, keeping any higher limits. If the system does not allow the increase, the service warns and still starts. To confirm the effective limit, check `Max open files` in `/proc/<PID>/limits` for the KeenProxy process.
 
 ### Verify release provenance
 
@@ -153,10 +154,10 @@ Releases published from a new draft after build provenance was introduced carry 
 To verify a downloaded file on a workstation with the GitHub CLI, resolve the release tag to its commit and require that exact workflow, branch, and commit:
 
 ```sh
-commit=$(gh api repos/n0namenull/axui/commits/refs/tags/vX.Y.Z --jq .sha) &&
+commit=$(gh api repos/ordo-systems/keen-proxy/commits/refs/tags/vX.Y.Z --jq .sha) &&
 printf '%s\n' "$commit" | grep -Eqx '[0-9a-f]{40}' &&
-gh attestation verify axui-micro-linux-arm64 --repo n0namenull/axui \
-  --cert-identity https://github.com/n0namenull/axui/.github/workflows/release.yml@refs/heads/main \
+gh attestation verify keenproxy-linux-arm64 --repo ordo-systems/keen-proxy \
+  --cert-identity https://github.com/ordo-systems/keen-proxy/.github/workflows/release.yml@refs/heads/main \
   --source-ref refs/heads/main --source-digest "$commit"
 ```
 
@@ -164,36 +165,95 @@ Replace `vX.Y.Z` and the file name as needed. The chain stops if the tag lookup 
 
 Resuming a draft from a later `main` commit creates no new attestations. Files that the original run signed before its upload failed still verify with those attestations; any other file in such a release has none. A matching `SHA256SUMS` entry then only shows that the file matches the release's checksum list, not that it was built by the release workflow.
 
-Releases that include `axui.spdx.json` also ship an SPDX software bill of materials for all binaries and the embedded panel. Verify it with the same command, then feed it to an SBOM-aware scanner, for example `grype sbom:axui.spdx.json`. See [Software bill of materials](development.md#software-bill-of-materials).
+Releases that include `keenproxy.spdx.json` also ship an SPDX software bill of materials for all binaries and the embedded panel. Verify it with the same command, then feed it to an SBOM-aware scanner, for example `grype sbom:keenproxy.spdx.json`. See [Software bill of materials](development.md#software-bill-of-materials).
 
-## Updates and recovery { #updates-and-recovery }
+## Update from the panel
 
-The panel does not manage releases. Use the same command-line bootstrap for installation, update and rollback. Keep a private off-router copy of the configuration, token, exact installed binary and service controller. For native OpenWrt, retain the matching `axui.openwrt` asset.
+On a managed Entware or native OpenWrt installation, **Settings → Updates** shows the installed version, the latest available stable release, and the previous installed version when recorded. Upgrade once with the command-line bootstrap if the current build predates panel updates. To make that older release a rollback target, first rerun the current bootstrap with the exact tag and build variant already installed, then upgrade. Native OpenWrt additionally requires that target release's procd asset. Update actions and schedule changes require the panel token, including on trusted networks.
 
-Select the destination with `--version vX.Y.Z`. For a scripted update or rollback, also pass `--expect-current vX.Y.Z`; a missing or mismatched installation record aborts before replacement. The installer validates the configuration and target files before replacing the running version and restores the previous files and service when startup fails. It rejects incompatible legacy configurations instead of discarding unsupported settings.
+After `v1.0.0` has migrated the configuration, the panel may still show **Roll back** for the recorded 0.x release. The installer rejects the split configuration before replacing the running version. Use the [manual offline downgrade](#offline-downgrade-to-0x) instead.
 
-The installer downloads and verifies release files while the old service is running. Before stopping it, the installer tries to block forwarded IPv4 traffic and, when IPv6 forwarding is enabled, IPv6 traffic. The router remains reachable from the LAN. Add `--require-guard` to fail before replacement if the required guard cannot be installed; without it, a missing guard is a warning and traffic in that address family can bypass AxUI during restart.
+The `v1.0.0` panel does not accept old sessions that stored the panel token in a cookie. If asked to sign in after updating, use your existing token. [HTTPS is recommended for token sign-in](user-guide.md#panel-https).
 
-Automatic rollback handles reported installer errors; it is not a crash-safe transaction. After power loss or a forced kill during replacement, isolate client traffic, retain staged recovery files and rerun the current bootstrap from the LAN with a known-good tag. If the same installed files are already present, the bootstrap does not restart a healthy service. A panel reachable in `management-only` mode does not prove active interception.
+Automatic installation is off by default. The panel still checks for releases. Enable automatic installation and save a time to install available releases during that minute in the router's local time, once per day while the service is running. Installation briefly restarts KeenProxy.
 
-On OpenWrt, disable software and hardware flow offloading and reload the firewall before updating. After any update or rollback, verify DNS and TCP/UDP routing from a test device before reconnecting other clients.
+The published `v0.9.3` and `v0.10.0` panels still use the older installer. If an update fails because forwarding cannot be blocked, follow the [0.10.1 SSH recovery instructions](releases/0.10.1.md#entware-update-recovery) on Keenetic or Netcraze with Entware. On native OpenWrt, use the [separate OpenWrt bootstrap command](#native-openwrt-installation). The bootstrap from the `v0.10.0` tag does not include the fix.
+
+The installer downloads and verifies the release files while the old service is still running. If the IPv4 NAT check encounters a busy `xtables` lock, it retries briefly before switching versions. If the lock stays busy, the update stops without replacing the running installation.
+
+Before stopping the old service, the installer tries to block forwarded IPv4 traffic and, if IPv6 forwarding is enabled, IPv6 traffic. The router remains reachable from the LAN. If a rule cannot be installed (for example, `ip6tables` is missing or the kernel rejects the rule), the installer logs a warning and continues. It keeps any rule it did install. Traffic in an unprotected address family may bypass KeenProxy during the restart. The installer still requires working interception after the restart and rolls back if the new release cannot restore it.
+
+For a strict command-line update, add `--require-guard` to the `main` bootstrap command. When replacing or starting an existing managed installation, this stops the update before stopping the service or replacing files if the IPv4 rule, or the IPv6 rule when forwarding is enabled, cannot be installed. It does not change panel or scheduled updates.
+
+Installed guard rules are removed once interception is active in the new or restored release. If neither restores interception, those rules stay in place. To restore access, rerun the bootstrap from the LAN with a working release and configuration. On OpenWrt, disable software and hardware flow offloading and reload the firewall before updating. The guard covers traffic that passes through the router's Netfilter forwarding chains.
+
+If `ip6tables` is unavailable, the installer cannot tell whether an earlier update left an IPv6 guard in place. If the guard remains, restore working `ip6tables` and rerun the bootstrap from the LAN.
+
+Rerunning the bootstrap with the same release and build variant does not restart a running service if the installed files are unchanged. If interception is inactive, the command exits with `running service does not have active routing`. The panel may still be reachable in `management-only` mode, for example when TPROXY is unavailable. From the LAN, fix and apply the interception settings, then rerun the bootstrap with the working release. Applying settings alone does not remove a guard left by the installer.
+
+**Roll back** reinstalls the previous published tag and build variant and switches off automatic installation. Older installation records that lack the previous variant use the current variant. Rollback needs access to GitHub and keeps the existing configuration and token when the target release can read them. The installer rejects an incompatible configuration before restarting the service. Rolling back to a version released before panel updates also restores that version's earlier panel. Use the command-line installer to upgrade again.
+
+Before rolling back, check the notes for the version you are leaving. For example, when returning from [1.1.0 to 1.0.0](releases/1.1.0.md#upgrade-and-rollback), a configuration can pass validation but still lose subscription selections on the first refresh if you did not restore the pre-upgrade backup.
+
+Switch builds within the same tag from the command line with or without `--lite` or `--micro`. This does not create a separate panel rollback target.
+
+For a scripted update that must start from a particular installation, use `--version` for the destination tag and `--expect-current` for the installed tag. Optionally add `--expect-variant full`, `--expect-variant lite`, or `--expect-variant micro` to check the installed build, independently of `--lite`/`--micro` for the new build. A missing or mismatched installation record aborts the update.
 
 ## First configuration
 
-Follow the [user guide](user-guide.md): add the VLESS link, create a small domain/IP group, choose a network/client policy and Apply. Verify routing and DNS from a test device.
+Follow the [user guide](user-guide.md): inspect a connection, add a domain group, choose a network/client policy, Apply, then verify using **Diagnostics** and **Logs**. Start with a small set of domains and one test device.
 
-Before starting a manually configured installation, run `axui --dry-run --config /path/to/config.yaml` to validate it and print the firewall plan without applying it. On native OpenWrt, add `--rule-sets /var/lib/axui/rule-sets`. The plan can show local addresses. Add `--show-sensitive` only when raw engine configuration is required; its output can contain connection secrets and private routing data.
+Before starting a manually configured installation, run `keenproxy --dry-run --config /path/to/config.yaml` to validate it and print the firewall plan and jumps without applying them. On native OpenWrt, run `keenproxy --dry-run --config /etc/keenproxy/config.yaml --rule-sets /var/lib/keenproxy/rule-sets` to use the service's paths. The plan can show local addresses. To also print the raw engine configuration and generated rule sets, explicitly add `--show-sensitive`. Do not share that output: it can contain connection secrets and private routing data. The managed installer uses the default dry-run output. See the [manual installation instructions](https://github.com/ordo-systems/keen-proxy#configuration-and-router-installation) to install from a local binary.
+
+## Updates and recovery { #updates-and-recovery }
+
+Before updating, download a [full YAML backup](user-guide.md#yaml-backups) from **Settings → YAML configuration** and read the target release's compatibility notes. If you use Native SRS, keep the exact binary for each SHA-256 digest listed in the YAML with the backup, including sets imported from URLs.
+
+Upgrading from 0.x to `v1.0.0` changes the on-disk format in one direction only. An automatic installer rollback before migration leaves the original configuration untouched; an intentional downgrade after migration requires restoring legacy files with the service stopped.
+
+Automatic rollback covers errors the installer can handle; it is not a crash-safe transaction. After power loss or a forced kill during replacement, do not assume the files all belong to the same release or that the forwarding guard survived. From the LAN, keep any staged recovery files and rerun the current bootstrap with a known-good tag and build variant before relying on client routing. It recovers its own interrupted locks once their processes exit and leaves previous staging files in place. If an [older lock directory](troubleshooting.md#configuration-migration-pending) blocks the retry, the bootstrap leaves it alone because it cannot identify its owner.
+
+If only a manual service action was interrupted, retry that action. With `flock`, the current Entware and OpenWrt controllers can recover their own service locks without a reboot. If an install, update, or rollback was interrupted during replacement, use the bootstrap recovery procedure above instead of just restarting the service.
+
+### Manually downgrade to 0.x offline { #offline-downgrade-to-0x }
+
+Use this procedure after a successful split-storage migration: the migration warning has cleared, and `config.yaml` is a schema 2 manifest with its `config.yaml.store` directory. Do not try to reverse the migration with panel rollback, bootstrap, or a 0.x backup import into 1.x. A return to 0.x also returns to HTTP and the old panel token cookie. Keep the 0.x panel on a trusted LAN only; never expose its HTTP port to untrusted clients.
+
+**Before upgrading from 0.x**, save the full YAML export from its panel. Keep a private off-router backup of the matching binary and controller (same platform, architecture, and Full/Lite variant), release record if present, token at `api.token_file`, and separately configured files such as local databases. Verify downloaded assets against that release's `SHA256SUMS`. Keep `config.yaml.previous` separately if you want to restore the previous snapshot. For native OpenWrt, save the matching `keenproxy.openwrt` controller, not the Entware script. Do not start the downgrade without a verified set of files.
+
+The following are the default paths for managed installations:
+
+| File or directory | Entware | Native OpenWrt |
+| --- | --- | --- |
+| Binary | `/opt/bin/keenproxy` | `/usr/bin/keenproxy` |
+| Service controller | `/opt/etc/init.d/S99keenproxy` | `/etc/init.d/keenproxy` |
+| Configuration directory | `/opt/etc/keenproxy/` | `/etc/keenproxy/` |
+| Managed release record | `/opt/share/keenproxy/release` | `/usr/share/keenproxy/release` |
+| Automatic update preferences | `/opt/var/lib/keenproxy/updates/preferences.json` | `/usr/share/keenproxy/updates/preferences.json` |
+| Rule-set directory | `/opt/var/lib/keenproxy/rule-sets` | `/var/lib/keenproxy/rule-sets` |
+
+1. Work as root over SSH from the LAN in a maintenance window. Disable automatic installation and make sure no update or other service action is running. Stop KeenProxy with the current controller's `stop` action and confirm that the daemon exited. The manual procedure does not install the updater's forwarding guard: isolate client traffic or block forwarding separately if traffic must not bypass KeenProxy while it is stopped.
+2. Before replacing anything, back up the stopped 1.x installation: its binary, controller, release record and update preferences, the entire configuration directory (including `config.yaml.store` and any `config.yaml.installation-secret`), and required files outside it, such as the token and panel TLS files. A separate 1.x full YAML export is useful for a later 1.x restore, not for 0.x.
+3. Move the split `config.yaml`, its `config.yaml.store` directory, and any `config.yaml.previous` out of the active configuration directory without deleting them. Restore the full pre-upgrade 0.x YAML as `config.yaml`. Restore the matching 0.x `config.yaml.previous` only if you saved it separately. Restore the token and other required files at the paths the YAML expects. Preserve ownership and private permissions (`0600` for YAML and token).
+4. Restore the saved 0.x binary and matching init script at the paths above, both executable. Use the 0.x release record only if its tag and Full/Lite variant match the binary; otherwise move the current record aside. Leave automatic updates off. Use the restored binary's `--dry-run --config` with the restored configuration and set `--rule-sets` to the corresponding directory above. Do not proceed if validation fails. A 0.x dry run can print secrets; do not share its output.
+5. Start with the restored controller's `start` action. Check the running version and active interception in the panel, then verify DNS and routing from a test device before letting other clients use the router. A working panel or HTTP probe alone is not enough.
+
+If validation, startup, or the traffic check fails, keep client traffic isolated. Stop 0.x if it started. Restore the saved 1.x binary, controller, release record, update preferences, configuration directory, and required external files together, then start with the 1.x controller and verify interception before reconnecting clients.
+
+The downgrade restores the pre-upgrade settings. Changes made in 1.x are not carried over.
+
+Migration leaves copies named `pre-upgrade-<sha256>.yaml` and, when there was a distinct previous snapshot, `pre-upgrade-previous-<sha256>.yaml` in `config.yaml.store`. They are recovery artifacts, not a substitute for keeping a known-good pre-upgrade backup. Do not pick a file by the order of its hash.
 
 ## Uninstall
 
 Run from the Entware root shell:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 With a local copy of the script, `/opt/bin/sh ./bootstrap.sh --uninstall` needs no network and installs no packages. If `flock` is absent, offline uninstall uses the older locking method and does not reclaim any existing installer or service lock.
 
-The command stops the managed service and removes `/opt/bin/axui` and `/opt/etc/init.d/S99axui`. It preserves `/opt/etc/axui/` (including the configuration files and token) and `/opt/var/lib/axui/` (logs and derived state). Run the regular installer again to reuse your settings.
+The command stops the managed service and removes `/opt/bin/keenproxy` and `/opt/etc/init.d/S99keenproxy`. It preserves `/opt/etc/keenproxy/` (including the configuration files and token), `/opt/var/lib/keenproxy/` (logs and derived state), and any previously installed external TrustTunnel client. KeenProxy no longer uses that executable. Run the regular installer again to reuse your settings.
 
-If a retained forwarding guard cannot be removed, uninstall returns an error and attempts to restore the previous installation, including its running and autostart state. If the firewall tools also fail to restore protection, forwarded traffic may bypass AxUI until interception starts. Fix the firewall-tool error before retrying from the LAN.
+If a retained forwarding guard cannot be removed, uninstall returns an error and attempts to restore the previous installation, including its running and autostart state. If the firewall tools also fail to restore protection, forwarded traffic may bypass KeenProxy until interception starts. Fix the firewall-tool error before retrying from the LAN.

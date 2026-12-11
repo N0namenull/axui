@@ -3,7 +3,7 @@
 set -eu
 PATH=/opt/sbin:/opt/bin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
-stage=/opt/axui-test-20261106
+stage=/opt/keenproxy-test-20261106
 umask 077
 [ -f "$stage/switch-started" ] || exit 0
 mkdir "$stage/rollback.lock" 2>/dev/null || exit 1
@@ -11,11 +11,11 @@ trap 'rmdir "$stage/rollback.lock" 2>/dev/null || true' EXIT
 exec >>"$stage/rollback.log" 2>&1
 date -u
 
-if [ -f "$stage/axui.pid" ]; then
-    read pid < "$stage/axui.pid"
+if [ -f "$stage/keenproxy.pid" ]; then
+    read pid < "$stage/keenproxy.pid"
     case "$pid" in ''|*[!0-9]*) echo 'Invalid test PID'; exit 1 ;; esac
     exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
-    if [ "$exe" = "$stage/axui" ]; then
+    if [ "$exe" = "$stage/keenproxy" ]; then
         kill -TERM "$pid" 2>/dev/null || true
         n=0
         while [ "$n" -lt 15 ] && kill -0 "$pid" 2>/dev/null; do
@@ -23,7 +23,7 @@ if [ -f "$stage/axui.pid" ]; then
             n=$((n+1))
         done
         exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
-        if [ "$exe" = "$stage/axui" ]; then
+        if [ "$exe" = "$stage/keenproxy" ]; then
             kill -KILL "$pid" 2>/dev/null || true
             sleep 1
         fi
@@ -34,14 +34,14 @@ if [ -f "$stage/axui.pid" ]; then
 fi
 
 # Never flush built-in chains or restore an old snapshot over live NDM rules.
-for row in 'nat PREROUTING AXUI_DNS' 'nat PREROUTING AXUI_TCP' \
-           'filter INPUT AXUI_DNS_GUARD' 'filter FORWARD AXUI_DNS_GUARD' \
-           'filter FORWARD AXUI_QUIC'; do
+for row in 'nat PREROUTING KEENPROXY_DNS' 'nat PREROUTING KEENPROXY_TCP' \
+           'filter INPUT KEENPROXY_DNS_GUARD' 'filter FORWARD KEENPROXY_DNS_GUARD' \
+           'filter FORWARD KEENPROXY_QUIC'; do
     set -- $row
     while /opt/sbin/iptables -w -t "$1" -D "$2" -j "$3" 2>/dev/null; do :; done
 done
-for row in 'nat AXUI_DNS' 'nat AXUI_TCP' \
-           'filter AXUI_DNS_GUARD' 'filter AXUI_QUIC'; do
+for row in 'nat KEENPROXY_DNS' 'nat KEENPROXY_TCP' \
+           'filter KEENPROXY_DNS_GUARD' 'filter KEENPROXY_QUIC'; do
     set -- $row
     if /opt/sbin/iptables -w -t "$1" -S "$2" >/dev/null 2>&1; then
         /opt/sbin/iptables -w -t "$1" -F "$2"

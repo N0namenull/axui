@@ -1,3 +1,5 @@
+//go:build keenproxy_micro
+
 package stats
 
 func init() {

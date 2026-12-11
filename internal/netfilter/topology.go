@@ -3,7 +3,7 @@ package netfilter
 import (
 	"net/netip"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // Topology is the runtime snapshot shared by protected destinations and
@@ -22,6 +22,9 @@ type Topology struct {
 func ReadConfigTopology(cfg *model.Config) (Topology, error) {
 	if cfg.OpenWrtScope != nil {
 		return ReadScopedTopology(cfg.LAN, cfg.OpenWrtScope)
+	}
+	if len(cfg.FakeIPNames()) != 0 {
+		return readFakeIPTopology(cfg.LAN)
 	}
 	return ReadTopology(cfg.LAN)
 }

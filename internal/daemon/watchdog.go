@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/n0namenull/axui/internal/compile"
+	"github.com/ordo-systems/keen-proxy/internal/compile"
 )
 
 // watch refreshes topology and neighbor addresses and restores missing interception rules.
@@ -23,8 +23,6 @@ func (d *Daemon) watch(ctx context.Context) {
 		_ = d.retryInactiveScopeCleanupLocked(ctx)
 		return // discovery is still useful in management-only mode
 	}
-	d.retryPersistLocked()
-	d.pruneRetiredHistoryLocked()
 	if prev := d.rollbackPending; prev != nil {
 		// Restore the previous snapshot before allowing neighbor refresh
 		// or firewall-only repair to update the plan.
@@ -124,7 +122,11 @@ func (d *Daemon) watch(ctx context.Context) {
 // intercept traffic that is no longer eligible.
 func (d *Daemon) discardUnsafePlanLocked(ctx context.Context) {
 	d.planPending = true
+	d.fenceFakeIPRecoveryLocked()
 	if !d.planOn && !d.planDetachPending {
+		if d.recoveringFakeIPDNS() {
+			d.keepFakeIPPoolGuard(ctx)
+		}
 		return
 	}
 	if err := d.detachFirewallLocked(ctx, firewallDetachTimeout); err != nil {

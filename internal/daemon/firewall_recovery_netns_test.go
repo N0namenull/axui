@@ -1,4 +1,4 @@
-//go:build linux && axui_netns
+//go:build linux && keenproxy_netns
 
 package daemon
 
@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/journal"
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 // A second writer removes a real chain at the boundary between restore and insert.
@@ -22,7 +22,7 @@ type chainRemovalRunner struct {
 
 func (r *chainRemovalRunner) Run(ctx context.Context, input, name string, args ...string) error {
 	run := netfilter.ExecRunner{}.Run
-	if r.restored && r.removals > 0 && name == "iptables-legacy" && strings.Join(args, " ") == "-w -t filter -I FORWARD 1 -j AXUI_QUIC" {
+	if r.restored && r.removals > 0 && name == "iptables-legacy" && strings.Join(args, " ") == "-w -t filter -I FORWARD 1 -j KEENPROXY_QUIC" {
 		r.removals--
 		if err := run(ctx, "", name, "-w", "-t", "filter", "-X", netfilter.ChainQUIC); err != nil {
 			r.t.Fatalf("remove chain between restore and insert: %v", err)
@@ -63,7 +63,7 @@ func TestFirewallRecoversWhenChainDisappearsBeforeInsert(t *testing.T) {
 			d.checkFirewall(ctx, "netfilter_hook")
 			d.mu.Unlock()
 
-			if runner.insertError == nil || !strings.Contains(runner.insertError.Error(), "Couldn't load target `AXUI_QUIC'") {
+			if runner.insertError == nil || !strings.Contains(runner.insertError.Error(), "Couldn't load target `KEENPROXY_QUIC'") {
 				t.Fatalf("did not reproduce missing-chain error: %v", runner.insertError)
 			}
 			entries := d.Journal(journal.Audit).Find(journal.Query{}, nil).Entries

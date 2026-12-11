@@ -1,22 +1,23 @@
 # Overview
 
-![AxUI logo](../assets/logo.png){ width="128" style="vertical-align: middle" }
+![KeenProxy logo](../assets/logo.png){ width="128" style="vertical-align: middle" } &nbsp; ![Ordo Systems](../assets/ordo-systems-logo.png){ width="160" style="vertical-align: middle" }
 
-AxUI Micro is an experimental routing application for Keenetic/Netcraze routers with Entware and native OpenWrt with procd. It sends selected domains, addresses, UDP ports, networks or devices through one VLESS connection, directly, or to a block rule. The panel edits configuration; the router daemon owns all network effects.
+KeenProxy is an experimental routing application for Keenetic and Netcraze routers with Entware and native OpenWrt routers using procd. It lets you send selected domains, addresses, countries, networks, or devices through a connection, connect directly, or block them. The web interface is the control panel; the router daemon applies the configuration and owns network effects. Firmware and iptables compatibility still require verification on the target router.
 
 ## Start here
 
-- **Prepare a router:** read [Getting started](getting-started.md).
-- **Learn the workflow:** follow the [user guide](user-guide.md).
+- **Explore first:** open the [browser demo](browser-demo.md). No router or credentials are required.
+- **Prepare a router:** read [Getting started](getting-started.md) before installing anything.
+- **Learn the workflow:** follow the [illustrated user guide](user-guide.md).
 - **Understand policy:** read [Routing and DNS](routing.md).
-- **Diagnose a failure:** see [Troubleshooting](troubleshooting.md).
-- **Manage releases:** use [command-line updates and recovery](getting-started.md#updates-and-recovery).
+- **Collect evidence:** use [Diagnostics and journal export](troubleshooting.md#download-the-diagnostic-zip) when reporting a router issue.
+- **Manage releases:** see [updates and rollback from the panel](getting-started.md#update-from-the-panel).
 
 ## The core idea
 
-Micro supports one VLESS link over TCP using no transport security, TLS or Reality. A **group** maps manual domain, IP/CIDR or UDP-port entries to that connection, Direct or Block. **Networks and clients** select Split, Full tunnel or Off. DNS has its own route and failure policy.
+A **connection** is a named tunnel, proxy, or router-interface profile. A [subscription](user-guide.md#subscriptions) is a routing target that selects one server from a provider feed. A **group** connects domains, addresses, countries, or categories to a routing target. **Networks and clients** determine which devices use those rules. **Overview**, **Logs**, and **Diagnostics** help you inspect the applied state.
 
-All routing settings share one draft. **Apply** validates and activates the complete configuration; **Discard** restores the last saved draft. The panel does not install releases, export diagnostic archives or provide routing journals.
+Routing settings share one draft. Review changes to connections or rules and choose **Apply**. **Discard** returns to the last saved configuration. Release installation and scheduling use their own controls under **Settings**.
 
 !!! warning "Experimental software"
-    Compatibility depends on architecture, firmware, kernel capabilities and available memory. Synthetic tests do not prove connectivity, DNS protection or compatibility with a particular router.
+    Compatibility depends on architecture, firmware, kernel capabilities, and build features. Synthetic demo results do not prove connectivity, DNS protection, or compatibility with your router.

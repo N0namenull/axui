@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/n0namenull/axui/internal/links"
+	"github.com/ordo-systems/keen-proxy/internal/links"
 )
 
 // MaxServers bounds one subscription so a hostile or misconfigured feed cannot

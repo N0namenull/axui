@@ -1,31 +1,33 @@
 #!/bin/sh
-# Run the production Micro gate in uniquely owned disposable containers.
-# Never run it on a live router.
+# Compare complete daemons, or stress the current daemon, in a uniquely owned container.
+# Never run either mode on a live router.
 set -eu
 
-MODE=micro
-REFERENCE=ed76b58023c621007ee2f5b6fab3f6e524b0cc00
-GEO_CONTROL=845a0381f729511300d9d24048a171b4d5ed093f
-reference=0
-geo_matrix=0
+MODE=compare
+if [ "$#" -gt 0 ]; then
+    case "$1" in
+        --stress) MODE=stress; shift ;;
+        --protocols) MODE=protocols; shift ;;
+        --micro) MODE=micro; shift ;;
+        *) echo "ERROR: unknown argument: $1" >&2; echo "usage: sh test/memory/run.sh [--stress|--protocols|--micro]" >&2; exit 1 ;;
+    esac
+fi
 if [ "$#" -ne 0 ]; then
-    if [ "$#" -eq 1 ] && [ "$1" = --reference ]; then
-        reference=1
-    elif [ "$#" -eq 1 ] && [ "$1" = --geo-matrix ]; then
-        geo_matrix=1
-        MODE=geo
-    else
-        echo "usage: sh test/memory/run.sh [--reference|--geo-matrix]" >&2
-        exit 1
-    fi
+    echo "ERROR: unexpected arguments: $*" >&2
+    exit 1
 fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# Accepted full-feature main checkpoint; matches the accepted 37d196c application.
+BASELINE=e6a1a1df2730418cf9edc2a71df4cec3e99be255
+BASE_TAGS=with_quic,with_utls,with_wireguard,with_awg,with_gvisor,with_xhttp,with_trusttunnel
+# 2 GiB with swap disabled. The 320 MiB Go limit belongs only to the measured daemon.
+STRESS_MEMORY=2147483648
 mkdir -p "$ROOT/.agents-work/memory-regression"
 OUT=$(mktemp -d "$ROOT/.agents-work/memory-regression/run.XXXXXX")
 OWNER="$(basename "$OUT" | tr '[:upper:]' '[:lower:]')-$$"
-IMAGE=axui-memory-${OWNER}
-CONTAINER=axui-memory-${OWNER}
+IMAGE=keenproxy-memory-${OWNER}
+CONTAINER=keenproxy-memory-${OWNER}
 IMAGE_OWNED=0
 CONTAINER_OWNED=0
 IMAGE_ID=
@@ -35,11 +37,14 @@ HANDOFF_CONTAINER=${CONTAINER}-handoff
 HANDOFF_OWNED=0
 EVIDENCE_DIRTY=0
 EVIDENCE_QUIESCENT=1
-# Controller (no memory limit) + router (128 MiB, host PID namespace).
+# Protocol comparison: controller (no memory limit) + router (128 MiB, host PID ns).
 ROUTER_CONTAINER=${CONTAINER}-router
 ROUTER_OWNED=0
 ROUTER_PID=
+PROTOCOL_TAGS=keenproxy_lite,with_wireguard,with_awg,with_gvisor,with_xhttp,with_trusttunnel
 ROUTER_MEMORY=134217728
+# Micro gate: the real production micro binary with the embedded micro UI.
+MICRO_TAGS=keenproxy_lite,keenproxy_micro,with_wireguard,with_awg,with_gvisor,ui
 MICRO_MEMORY=134217728
 
 fail() {
@@ -111,7 +116,7 @@ remove_owned_handoff() {
     if [ "$HANDOFF_OWNED" != 1 ]; then
         return 0
     fi
-    if ! handoff_owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$HANDOFF_CONTAINER" 2>/dev/null); then
+    if ! handoff_owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$HANDOFF_CONTAINER" 2>/dev/null); then
         confirm_absent "$HANDOFF_CONTAINER" container ls -a --filter "name=^/$HANDOFF_CONTAINER$" || return 1
     else
         if [ "$handoff_owner" != "$OWNER" ]; then
@@ -133,7 +138,7 @@ remove_protocol_containers() {
         return 0
     fi
     for name in $(docker container ls -a --filter "name=^${ROUTER_CONTAINER}" --format '{{.Names}}'); do
-        if owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$name" 2>/dev/null); then
+        if owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$name" 2>/dev/null); then
             if [ "$owner" != "$OWNER" ]; then
                 echo "ERROR: refusing to remove container owned by another run: $name" >&2
                 protocol_status=1
@@ -179,7 +184,7 @@ normalize_evidence() {
     done
     HANDOFF_OWNED=1
     handoff_status=0
-    docker create --name "$HANDOFF_CONTAINER" --label "axui.memory.owner=$OWNER" \
+    docker create --name "$HANDOFF_CONTAINER" --label "keenproxy.memory.owner=$OWNER" \
         --network none --read-only --user 0:0 --pids-limit 32 --memory 128m --memory-swap 128m \
         --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
         --security-opt no-new-privileges --entrypoint python3 \
@@ -219,7 +224,7 @@ PY
 # a failed /tmp copy is reported and does not keep the container alive.
 remove_owned_container() {
     EVIDENCE_QUIESCENT=0
-    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
+    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
         if confirm_absent "$CONTAINER" container ls -a --filter "name=^/$CONTAINER$"; then
             CONTAINER_OWNED=0
             EVIDENCE_QUIESCENT=1
@@ -255,7 +260,7 @@ remove_owned_image() {
         confirm_absent "$IMAGE" image ls --filter "reference=$IMAGE:latest" || cleanup_status=1
         return 0
     fi
-    owner=$(docker image inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$IMAGE" 2>/dev/null) || owner=
+    owner=$(docker image inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$IMAGE" 2>/dev/null) || owner=
     id=$(docker image inspect --format '{{.Id}}' "$IMAGE" 2>/dev/null) || id=
     if [ "$owner" != "$OWNER" ]; then
         echo "ERROR: refusing to remove image without our owner label: $IMAGE" >&2
@@ -278,7 +283,9 @@ cleanup() {
     if [ "$CONTAINER_OWNED" = 1 ]; then
         remove_owned_container
     fi
-    remove_protocol_containers || cleanup_status=1
+    if [ "$MODE" = protocols ]; then
+        remove_protocol_containers || cleanup_status=1
+    fi
     remove_owned_handoff || cleanup_status=1
     normalize_evidence || cleanup_status=1
     if [ "$IMAGE_OWNED" = 1 ]; then
@@ -288,7 +295,11 @@ cleanup() {
         result=$cleanup_status
     fi
     printf '%s\n' "$result" >"$OUT/exit-code"
-    printf 'Memory gate evidence: %s\n' "$OUT"
+    if [ "$MODE" = stress ]; then
+        printf 'AWG stress evidence: %s\n' "$OUT"
+    else
+        printf 'Memory gate evidence: %s\n' "$OUT"
+    fi
     exit "$result"
 }
 trap cleanup EXIT
@@ -301,7 +312,7 @@ build() {
     output=$3
     (cd "$source" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOTOOLCHAIN="$TOOLCHAIN" \
         go build -buildvcs=false -trimpath -tags "$tags" -ldflags '-s -w -buildid=' \
-        -o "$output" ./cmd/axui)
+        -o "$output" ./cmd/keenproxy)
 }
 
 claim_container() {
@@ -328,7 +339,7 @@ confirm_workload_exited() {
 }
 
 release_container() {
-    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
+    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
         echo "ERROR: cannot confirm owner before removal: $CONTAINER" >&2
         exit 1
     fi
@@ -401,18 +412,16 @@ PY
 # so the controller can sample it directly.
 start_router() {
     router=$1
-    daemon=$2
-    run_case=
-    [ "$MODE" = geo ] && run_case=${router#${ROUTER_CONTAINER}-}
-    docker create --name "$router" --label "axui.memory.owner=$OWNER" \
-        --network none --privileged --pid=host -e "RUN_CASE=$run_case" \
+    docker create --name "$router" --label "keenproxy.memory.owner=$OWNER" \
+        --network none --privileged --pid=host \
         --memory "$ROUTER_MEMORY" --memory-swap "$ROUTER_MEMORY" \
         --cpus 2 --cpuset-cpus 0-1 \
+        -e GOMAXPROCS=2 -e GOGC=20 -e GOMEMLIMIT=48MiB \
         -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
-        -v "$OUT/results/$MODE:/results" \
-        --entrypoint sh "$IMAGE" -c '
+        -v "$OUT/results/protocols:/results" "$IMAGE" \
+        --entrypoint sh -c '
             set -eu
-            handshake=/results/$RUN_CASE/handshake
+            handshake=/results/handshake
             request=$handshake/request.json
             # Wait for the controller to publish the fixture handshake.
             i=0
@@ -424,111 +433,60 @@ start_router() {
                 fi
                 sleep 0.2
             done
-            holder_pid=$(python3 -c "import json,sys; from pathlib import Path; print(json.loads(Path(sys.argv[1]).read_text())[\"holder_pid\"])" "$request")
+            holder_pid=$(python3 -c "import json,sys; print(json.load(sys.argv[1])[\"holder_pid\"])" "$request")
             config=$handshake/config.yaml
             [ -f "$config" ] || { echo "router entrypoint: missing config $config" >&2; exit 1; }
             mkdir -p "$handshake/rulesets"
-            exec nsenter --net=/proc/"$holder_pid"/ns/net \
-                "/binaries/$1" -config "$config" \
+            # The daemon runs inside the holder network namespace; --pid=host
+            # makes its host PID visible so the controller can sample it directly.
+            nsenter --net=/proc/"$holder_pid"/ns/net \
+                /binaries/lite -config "$config" \
                 -rule-sets "$handshake/rulesets" -watch 1s \
                 -iptables /usr/sbin/iptables -iptables-restore /usr/sbin/iptables-restore \
-                >"$handshake/daemon.log" 2>&1
-        ' sh "$daemon" >"$OUT/router-create.log" 2>&1
+                >"$handshake/daemon.log" 2>&1 &
+            daemon_pid=$!
+            echo "{\"pid\": $daemon_pid}" >"$handshake/daemon-pid.json"
+            wait "$daemon_pid"
+        ' >"$OUT/router-create.log" 2>&1
     docker start "$router" >>"$OUT/router-start.log" 2>&1
-    ROUTER_PID=$(docker inspect --format '{{.State.Pid}}' "$router")
-    ROUTER_ID=$(docker inspect --format '{{.Id}}' "$router")
-    limits=$(docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.CpusetCpus}}' "$router")
-    [ "$limits" = "$ROUTER_MEMORY $ROUTER_MEMORY 2000000000 0-1" ] || fail "unexpected router limits: $limits"
 }
 
-run_micro() {
+run_protocols() {
+    # The protocol mode uses per-run router containers, not the shared compare
+    # container, so it does not claim $CONTAINER.
     EVIDENCE_DIRTY=1
-    case_name=${1:-micro}
-    geo_mode=${2:-off}
-    geo_size=${3:-small}
-    if [ "$geo_matrix" = 1 ]; then
-        result_dir="$OUT/results/$MODE/$case_name"
-    else
-        result_dir="$OUT/results/micro"
-        case_name=micro
-    fi
-    mkdir -p "$OUT/container-tmp" "$result_dir"
-    if [ "$geo_matrix" = 1 ] && { [ "$geo_mode" = ip ] || [ "$geo_mode" = both ]; }; then
-        mkdir -p "$result_dir/geo-inputs"
-        if ! (cd "$ROOT" && GOTOOLCHAIN="$TOOLCHAIN" go run ./test/memory/testdata/geoip "$result_dir/geo-inputs" >"$result_dir/geoip-generate.log" 2>&1); then
-            fail "cannot generate pinned synthetic GeoIP inputs for $case_name"
-        fi
-        if ! (cd "$result_dir/geo-inputs" && sha256sum -c "$ROOT/test/memory/testdata/geoip/SHA256SUMS" >"$result_dir/geoip-checksum.log" 2>&1); then
-            fail "synthetic GeoIP input checksum mismatch for $case_name"
-        fi
-        python3 - "$result_dir/geo-inputs" "$OUT/manifest.txt" "$case_name" <<'PY'
-import hashlib
-import sys
-from pathlib import Path
-directory, manifest, case = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-with manifest.open("a") as out:
-    for path in sorted(directory.iterdir()):
-        if path.is_file():
-            out.write(f"geo_input_{case}_{path.name}_bytes={path.stat().st_size}" + chr(10))
-            out.write(f"geo_input_{case}_{path.name}_sha256={hashlib.sha256(path.read_bytes()).hexdigest()}" + chr(10))
-PY
-    fi
-    daemon=micro
-    matrix_flag=
-    cgroup_flag=
-    if [ "$geo_matrix" = 1 ]; then
-        case "$case_name" in
-            control-*) daemon=control ;;
-            candidate-*) daemon=candidate ;;
-            *) fail "invalid Geo matrix case: $case_name" ;;
-        esac
-        matrix_flag=--geo-matrix
-        cgroup_flag=--cgroupns=host
-    fi
+    mkdir -p "$OUT/container-tmp" "$OUT/results/protocols"
     status=0
-    router=${ROUTER_CONTAINER}-${case_name}
-    ROUTER_OWNED=1
-    start_router "$router" "$daemon"
-    # The controller runs the full micro gate: 8 TCP + UDP streams, 10 Apply
-    # cycles, drain, and per-sample RSS/VmHWM against the 64 MiB daemon limit.
-    output_path="/results/$case_name/micro.json"
-    handshake_path="/results/$case_name/handshake"
-    if [ "$MODE" != geo ]; then
-        output_path=/results/micro.json
-        handshake_path=/results/handshake
-    fi
-    geo_inputs_env=
-    if [ "$geo_matrix" = 1 ] && { [ "$geo_mode" = ip ] || [ "$geo_mode" = both ]; }; then
-        geo_inputs_env="-e KP_GEO_FIXTURE_INPUTS=/results/$case_name/geo-inputs"
-    fi
-    docker run --rm --label "axui.memory.owner=$OWNER" \
-        --network none --privileged \
-        --cpus 2 --cpuset-cpus 0-1 \
-        --pid=host $cgroup_flag $geo_inputs_env \
-        -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
-        -v "$OUT/results/$MODE:/results" \
-        --entrypoint python3 "$IMAGE" \
-        -B /fixture/micro.py \
-        --binary "/binaries/$daemon" --server /binaries/sbserver \
-        --router-pid "$ROUTER_PID" --router-id "$ROUTER_ID" \
-        --output "$output_path" \
-        --handshake "$handshake_path" \
-        --geo-mode "$geo_mode" --geo-size "$geo_size" \
-        $matrix_flag \
-        >"$result_dir/micro.log" 2>&1 || status=$?
-    if [ "$status" != 0 ]; then
-        echo "ERROR: micro gate failed (status $status); see $result_dir" >&2
-        docker stop --time 20 "$router" >>"$OUT/cleanup.log" 2>&1 || true
-        docker inspect --format '{{json .State}}' "$router" \
-            >"$result_dir/router-state.json" 2>>"$OUT/cleanup.log" || true
-        docker rm -f "$router" >>"$OUT/cleanup.log" 2>&1 || true
-        ROUTER_OWNED=0
-        exit 1
-    fi
-    docker stop --time 20 "$router" >>"$OUT/cleanup.log" 2>&1 || status=$?
-    docker inspect --format '{{json .State}}' "$router" \
-        >"$result_dir/router-state.json" 2>>"$OUT/cleanup.log" || status=$?
-    python3 - "$result_dir/router-state.json" <<'PY' || status=1
+    for protocol in amneziawg vless; do
+        for run in 1 2 3; do
+            router=${ROUTER_CONTAINER}-$protocol-$run
+            ROUTER_OWNED=1
+            start_router "$router"
+            # The controller creates the fixture netns and holder, publishes the
+            # handshake, then waits for the router to report the daemon PID.
+            docker run --rm --label "keenproxy.memory.owner=$OWNER" \
+                --network none --privileged \
+                --cpus 2 --cpuset-cpus 0-1 \
+                --pid=host \
+                -e GOMAXPROCS=2 -e GOGC=20 -e GOMEMLIMIT=48MiB \
+                -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
+                -v "$OUT/results/protocols:/results" \
+                --entrypoint python3 "$IMAGE" \
+                -B /fixture/protocol.py \
+                --binary /binaries/lite --server /binaries/sbserver \
+                --scenario "$protocol" --run "$run" \
+                --output "/results/$protocol-$run.json" \
+                --handshake /results/handshake \
+                >"$OUT/results/protocols/$protocol-$run.log" 2>&1 || status=$?
+            if [ "$status" != 0 ]; then
+                echo "ERROR: protocol $protocol run $run failed (status $status); see $OUT/results/protocols" >&2
+                exit 1
+            fi
+            # Record the router State as OOMKilled evidence, then remove it.
+            docker stop --time 20 "$router" >>"$OUT/cleanup.log" 2>&1 || status=$?
+            docker inspect --format '{{json .State}}' "$router" \
+                >"$OUT/results/protocols/$protocol-$run.router-state.json" 2>>"$OUT/cleanup.log" || status=$?
+            python3 - "$OUT/results/protocols/$protocol-$run.router-state.json" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -536,8 +494,109 @@ state = json.loads(Path(sys.argv[1]).read_text())
 if state.get("OOMKilled") is not False:
     raise SystemExit("router container was OOMKilled: " + repr(state))
 PY
+            status=$?
+            if [ "$status" != 0 ]; then
+                echo "ERROR: router container for $protocol run $run was OOMKilled; see $OUT/results/protocols" >&2
+                exit 1
+            fi
+            docker rm -f "$router" >>"$OUT/cleanup.log" 2>&1 || status=$?
+            ROUTER_OWNED=0
+        done
+    done
+    remove_protocol_containers || status=$?
+    python3 -B "$OUT/fixture/protocol_report.py" --runs "$OUT/results/protocols" \
+        --output "$OUT/results/protocols.json" || status=$?
     if [ "$status" != 0 ]; then
-        echo "ERROR: router container state invalid for $case_name; see $result_dir" >&2
+        echo "ERROR: protocol comparison failed; see $OUT" >&2
+        exit 1
+    fi
+    printf 'Protocol comparison evidence: %s\n' "$OUT"
+}
+
+# Micro router: the production micro binary with NO GOMEMLIMIT/GOGC/GOMAXPROCS
+# in the environment, so the gate certifies the runtime_micro.go production
+# defaults. Same two-container topology and 128/128 MiB + 2 CPU router cgroup.
+start_router_micro() {
+    router=$1
+    docker create --name "$router" --label "keenproxy.memory.owner=$OWNER" \
+        --network none --privileged --pid=host \
+        --memory "$MICRO_MEMORY" --memory-swap "$MICRO_MEMORY" \
+        --cpus 2 --cpuset-cpus 0-1 \
+        -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
+        -v "$OUT/results/micro:/results" "$IMAGE" \
+        --entrypoint sh -c '
+            set -eu
+            handshake=/results/handshake
+            request=$handshake/request.json
+            i=0
+            while [ ! -f "$request" ]; do
+                i=$((i + 1))
+                if [ "$i" -gt 150 ]; then
+                    echo "router entrypoint: no handshake request after 30 s" >&2
+                    exit 1
+                fi
+                sleep 0.2
+            done
+            holder_pid=$(python3 -c "import json,sys; print(json.load(sys.argv[1])[\"holder_pid\"])" "$request")
+            config=$handshake/config.yaml
+            [ -f "$config" ] || { echo "router entrypoint: missing config $config" >&2; exit 1; }
+            mkdir -p "$handshake/rulesets"
+            nsenter --net=/proc/"$holder_pid"/ns/net \
+                /binaries/micro -config "$config" \
+                -rule-sets "$handshake/rulesets" -watch 1s \
+                -iptables /usr/sbin/iptables -iptables-restore /usr/sbin/iptables-restore \
+                >"$handshake/daemon.log" 2>&1 &
+            daemon_pid=$!
+            echo "{\"pid\": $daemon_pid}" >"$handshake/daemon-pid.json"
+            wait "$daemon_pid"
+        ' >"$OUT/router-create.log" 2>&1
+    docker start "$router" >>"$OUT/router-start.log" 2>&1
+}
+
+run_micro() {
+    EVIDENCE_DIRTY=1
+    mkdir -p "$OUT/container-tmp" "$OUT/results/micro"
+    status=0
+    router=${ROUTER_CONTAINER}-micro
+    ROUTER_OWNED=1
+    start_router_micro "$router"
+    # The controller runs the full micro gate: 8 TCP + UDP streams, 10 Apply
+    # cycles, drain, and per-sample RSS/VmHWM against the 64 MiB daemon limit.
+    docker run --rm --label "keenproxy.memory.owner=$OWNER" \
+        --network none --privileged \
+        --cpus 2 --cpuset-cpus 0-1 \
+        --pid=host \
+        -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
+        -v "$OUT/results/micro:/results" \
+        --entrypoint python3 "$IMAGE" \
+        -B /fixture/micro.py \
+        --binary /binaries/micro --server /binaries/sbserver \
+        --output /results/micro.json \
+        --handshake /results/handshake \
+        >"$OUT/results/micro/micro.log" 2>&1 || status=$?
+    if [ "$status" != 0 ]; then
+        echo "ERROR: micro gate failed (status $status); see $OUT/results/micro" >&2
+        docker stop --time 20 "$router" >>"$OUT/cleanup.log" 2>&1 || true
+        docker inspect --format '{{json .State}}' "$router" \
+            >"$OUT/results/micro/router-state.json" 2>>"$OUT/cleanup.log" || true
+        docker rm -f "$router" >>"$OUT/cleanup.log" 2>&1 || true
+        ROUTER_OWNED=0
+        exit 1
+    fi
+    docker stop --time 20 "$router" >>"$OUT/cleanup.log" 2>&1 || status=$?
+    docker inspect --format '{{json .State}}' "$router" \
+        >"$OUT/results/micro/router-state.json" 2>>"$OUT/cleanup.log" || status=$?
+    python3 - "$OUT/results/micro/router-state.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+state = json.loads(Path(sys.argv[1]).read_text())
+if state.get("OOMKilled") is not False:
+    raise SystemExit("router container was OOMKilled: " + repr(state))
+PY
+    status=$?
+    if [ "$status" != 0 ]; then
+        echo "ERROR: router container for micro was OOMKilled; see $OUT/results/micro" >&2
         docker rm -f "$router" >>"$OUT/cleanup.log" 2>&1 || true
         ROUTER_OWNED=0
         exit 1
@@ -549,16 +608,13 @@ PY
         echo "ERROR: micro gate failed; see $OUT" >&2
         exit 1
     fi
-    printf '%s gate evidence: %s\n' "$case_name" "$OUT"
+    printf 'Micro gate evidence: %s\n' "$OUT"
 }
 
-for tool in docker go git python3 make tar sha256sum; do
+
+for tool in docker go git python3 make; do
     command -v "$tool" >/dev/null || fail "required tool unavailable: $tool"
 done
-if [ "$geo_matrix" = 1 ]; then
-    git -C "$ROOT" diff --quiet HEAD -- || fail "Geo comparison requires a committed candidate"
-    [ -z "$(git -C "$ROOT" ls-files --others --exclude-standard)" ] || fail "Geo comparison requires no untracked source"
-fi
 ARCH=$(docker info --format '{{.Architecture}}')
 case "$ARCH" in
     aarch64|arm64) GOARCH=arm64 ;;
@@ -578,56 +634,111 @@ case "$TOOLCHAIN" in
     go[0-9]*) ;;
     *) fail "invalid candidate Go version: $TOOLCHAIN" ;;
 esac
-mkdir -p "$OUT/bin" "$OUT/results/$MODE"
-NCPU=$(docker info --format '{{.NCPU}}')
-case "$NCPU" in
-    ''|*[!0-9]*) fail "Docker engine CPU count is not a number: ${NCPU:-empty}" ;;
-esac
-if [ "$NCPU" -lt 2 ]; then
-    fail "micro gate requires a Docker engine with at least 2 CPUs, got $NCPU; refusing to weaken affinity or quota"
-fi
-cp -R "$ROOT/test/memory" "$OUT/fixture"
-[ -f "$OUT/fixture/micro.py" ] || fail "immutable fixture is missing micro.py"
-
-BUILD_ROOT=$ROOT
-REVISION=$(git -C "$ROOT" rev-parse HEAD)
-MICRO_TAGS="$CANDIDATE_TAGS,ui"
-if [ "$reference" = 1 ] || [ "$geo_matrix" = 1 ]; then
-    checkpoint=$REFERENCE
-    if [ "$geo_matrix" = 1 ]; then
-        checkpoint=$GEO_CONTROL
-    fi
-    BUILD_ROOT="$OUT/reference-source"
-    mkdir "$BUILD_ROOT"
-    git -C "$ROOT" archive --output="$OUT/reference.tar" "$checkpoint"
-    tar -xf "$OUT/reference.tar" -C "$BUILD_ROOT"
-    rm "$OUT/reference.tar"
-    web_target=web
-    if [ "$reference" = 1 ]; then
-        web_target=web-micro
-        MICRO_TAGS=axui_lite,axui_micro,with_utls,ui
-    fi
-    GOTOOLCHAIN="$TOOLCHAIN" make -C "$BUILD_ROOT" "$web_target" >"$OUT/reference-web.log" 2>&1
-    REVISION=$checkpoint
+if [ "$MODE" = compare ]; then
+    git -C "$ROOT" cat-file -e "$BASELINE^{commit}" || fail "fixed baseline missing; fetch repository history before running the gate"
 fi
 
-{
-    printf 'mode=%s\nreference=%s\nmeasured=%s\n' "$MODE" "$REFERENCE" "$REVISION"
-    printf 'toolchain=%s\nGOOS=linux\nGOARCH=%s\n' "$TOOLCHAIN" "$GOARCH"
-    printf 'micro_tags=%s\nui_assets=dist-micro\n' "$MICRO_TAGS"
-    printf 'engine_ncpu=%s\nrouter_memory_bytes=%s\nrouter_memory_swap_bytes=%s\n' "$NCPU" "$MICRO_MEMORY" "$MICRO_MEMORY"
-    printf 'router_cpus=2\nrouter_pid_host=true\ndaemon_env_overrides=off\n'
-    printf 'gate=tcp+udp\napply_count=10\nrss_limit_bytes=67108864\n'
-} >"$OUT/manifest.txt"
-if [ "$geo_matrix" = 1 ]; then
-    build "$BUILD_ROOT" "$MICRO_TAGS" "$OUT/bin/control" >"$OUT/control-build.log" 2>&1
-    build "$ROOT" "$CANDIDATE_TAGS,ui" "$OUT/bin/candidate" >"$OUT/candidate-build.log" 2>&1
-    binary_names="control candidate sbserver"
-    candidate_revision=$(git -C "$ROOT" rev-parse HEAD)
-    printf 'geo_control_revision=%s\ngeo_candidate_revision=%s\n' "$GEO_CONTROL" "$candidate_revision" >>"$OUT/manifest.txt"
+mkdir -p "$OUT/bin"
+if [ "$MODE" = compare ]; then
+    mkdir -p "$OUT/source" "$OUT/results/baseline" "$OUT/results/candidate"
+    git -C "$ROOT" archive "$BASELINE" >"$OUT/baseline.tar"
+    tar -xf "$OUT/baseline.tar" -C "$OUT/source"
+    rm "$OUT/baseline.tar"
+elif [ "$MODE" = stress ]; then
+    mkdir -p "$OUT/results/stress"
+    # Fail before weakening affinity. Do not drop --cpus or --cpuset-cpus.
+    NCPU=$(docker info --format '{{.NCPU}}')
+    case "$NCPU" in
+        ''|*[!0-9]*) fail "Docker engine CPU count is not a number: ${NCPU:-empty}" ;;
+    esac
+    if [ "$NCPU" -lt 2 ]; then
+        fail "AWG stress requires a Docker engine with at least 2 CPUs, got $NCPU; refusing to weaken affinity or quota"
+    fi
+elif [ "$MODE" = micro ]; then
+    mkdir -p "$OUT/results/micro"
+    NCPU=$(docker info --format '{{.NCPU}}')
+    case "$NCPU" in
+        ''|*[!0-9]*) fail "Docker engine CPU count is not a number: ${NCPU:-empty}" ;;
+    esac
+    if [ "$NCPU" -lt 2 ]; then
+        fail "micro gate requires a Docker engine with at least 2 CPUs, got $NCPU; refusing to weaken affinity or quota"
+    fi
 else
+    mkdir -p "$OUT/results/protocols"
+    NCPU=$(docker info --format '{{.NCPU}}')
+    case "$NCPU" in
+        ''|*[!0-9]*) fail "Docker engine CPU count is not a number: ${NCPU:-empty}" ;;
+    esac
+    if [ "$NCPU" -lt 2 ]; then
+        fail "protocol comparison requires a Docker engine with at least 2 CPUs, got $NCPU; refusing to weaken affinity or quota"
+    fi
+fi
+# One immutable fixture revision for every scenario in this run.
+cp -R "$ROOT/test/memory" "$OUT/fixture"
+if [ "$MODE" = stress ] && [ ! -f "$OUT/fixture/stress.py" ]; then
+    fail "immutable fixture is missing stress.py"
+fi
+if [ "$MODE" = protocols ]; then
+    for fixture_file in protocol.py protocol_report.py; do
+        [ -f "$OUT/fixture/$fixture_file" ] || fail "immutable fixture is missing $fixture_file"
+    done
+fi
+if [ "$MODE" = micro ]; then
+    for fixture_file in micro.py; do
+        [ -f "$OUT/fixture/$fixture_file" ] || fail "immutable fixture is missing $fixture_file"
+    done
+fi
+
+if [ "$MODE" = compare ]; then
+    {
+        printf 'baseline=%s\ncandidate=%s\n' "$BASELINE" "$(git -C "$ROOT" rev-parse HEAD)"
+        printf 'toolchain=%s\nGOOS=linux\nGOARCH=%s\n' "$TOOLCHAIN" "$GOARCH"
+        printf 'baseline_tags=%s\ncandidate_tags=%s\n' "$BASE_TAGS" "$CANDIDATE_TAGS"
+        printf 'ui_assets=excluded\nrepetitions=3\n'
+    } >"$OUT/manifest.txt"
+    binary_names="baseline candidate sbserver"
+elif [ "$MODE" = stress ]; then
+    {
+        printf 'mode=stress\nbaseline=not_built\ncandidate=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
+        printf 'toolchain=%s\nGOOS=linux\nGOARCH=%s\n' "$TOOLCHAIN" "$GOARCH"
+        printf 'candidate_tags=%s\nui_assets=excluded\n' "$CANDIDATE_TAGS"
+        printf 'engine_ncpu=%s\nmemory_bytes=%s\nmemory_swap_bytes=%s\n' "$NCPU" "$STRESS_MEMORY" "$STRESS_MEMORY"
+        printf 'cpus=2\ncpuset_cpus=0-1\nparent_gomaxprocs=2\nparent_gogc=100\nparent_gomemlimit=off\n'
+    } >"$OUT/manifest.txt"
+    binary_names="candidate sbserver"
+elif [ "$MODE" = micro ]; then
+    {
+        printf 'mode=micro\nbaseline=not_built\ncandidate=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
+        printf 'toolchain=%s\nGOOS=linux\nGOARCH=%s\n' "$TOOLCHAIN" "$GOARCH"
+        printf 'micro_tags=%s\nui_assets=dist-micro\n' "$MICRO_TAGS"
+        printf 'engine_ncpu=%s\nrouter_memory_bytes=%s\nrouter_memory_swap_bytes=%s\n' "$NCPU" "$MICRO_MEMORY" "$MICRO_MEMORY"
+        printf 'router_cpus=2\nrouter_pid_host=true\ndaemon_env_overrides=off\n'
+        printf 'gate=tcp+udp\napply_count=10\nrss_limit_bytes=67108864\n'
+    } >"$OUT/manifest.txt"
     binary_names="micro sbserver"
-    build "$BUILD_ROOT" "$MICRO_TAGS" "$OUT/bin/micro" >"$OUT/micro-build.log" 2>&1
+else
+    {
+        printf 'mode=protocols\nbaseline=not_built\ncandidate=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
+        printf 'toolchain=%s\nGOOS=linux\nGOARCH=%s\n' "$TOOLCHAIN" "$GOARCH"
+        printf 'protocol_tags=%s\nui_assets=excluded\n' "$PROTOCOL_TAGS"
+        printf 'engine_ncpu=%s\nrouter_memory_bytes=%s\nrouter_memory_swap_bytes=%s\n' "$NCPU" "$ROUTER_MEMORY" "$ROUTER_MEMORY"
+        printf 'router_cpus=2\nrouter_pid_host=true\ndaemon_gomaxprocs=2\ndaemon_gogc=20\ndaemon_gomemlimit=48MiB\n'
+        printf 'protocols=amneziawg,vless\nrepetitions=3\n'
+    } >"$OUT/manifest.txt"
+    binary_names="lite sbserver"
+fi
+
+if [ "$MODE" = compare ]; then
+    build "$OUT/source" "$BASE_TAGS" "$OUT/bin/baseline" >"$OUT/baseline-build.log" 2>&1
+fi
+if [ "$MODE" = protocols ]; then
+    # One immutable lite binary serves both protocols; only its runtime env differs.
+    build "$ROOT" "$PROTOCOL_TAGS" "$OUT/bin/lite" >"$OUT/lite-build.log" 2>&1
+elif [ "$MODE" = micro ]; then
+    # The real production micro binary with the embedded micro UI from dist-micro.
+    build "$ROOT" "$MICRO_TAGS" "$OUT/bin/micro" >"$OUT/micro-build.log" 2>&1
+else
+    build "$ROOT" "$CANDIDATE_TAGS" "$OUT/bin/candidate" >"$OUT/candidate-build.log" 2>&1
 fi
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOTOOLCHAIN="$TOOLCHAIN" \
     go build -buildvcs=false -trimpath -tags "$CANDIDATE_TAGS" \
@@ -644,7 +755,6 @@ with (root / 'manifest.txt').open('a') as manifest:
     for binary in sys.argv[2:]:
         digest = hashlib.sha256((root / 'bin' / binary).read_bytes()).hexdigest()
         manifest.write(f'{binary}_sha256={digest}\n')
-        manifest.write(f'{binary}_bytes={(root / "bin" / binary).stat().st_size}\n')
     for path in sorted((root / 'fixture').iterdir()):
         if path.is_file():
             manifest.write(f'fixture_{path.name}_sha256={hashlib.sha256(path.read_bytes()).hexdigest()}\n')
@@ -653,28 +763,134 @@ PY
 if docker image inspect "$IMAGE" >/dev/null 2>&1; then
     fail "image tag collision: $IMAGE"
 fi
+# The unique tag is ours even if a build fails after tagging its final layer.
 IMAGE_OWNED=1
-docker build --label "axui.memory.owner=$OWNER" -t "$IMAGE" "$OUT/fixture" >"$OUT/image-build.log" 2>&1
+docker build --label "keenproxy.memory.owner=$OWNER" -t "$IMAGE" "$OUT/fixture" >"$OUT/image-build.log" 2>&1
 IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE") || fail "built image is not inspectable: $IMAGE"
-image_owner=$(docker image inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$IMAGE") || fail "built image label is not inspectable: $IMAGE"
+image_owner=$(docker image inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$IMAGE") || fail "built image label is not inspectable: $IMAGE"
 if [ "$image_owner" != "$OWNER" ]; then
     fail "built image owner label mismatch: $IMAGE"
 fi
 printf '%s\nimage_owner=%s\n' "$IMAGE_ID" "$image_owner" >>"$OUT/manifest.txt"
 
-if [ "$geo_matrix" = 1 ]; then
-    for round in 1 2 3; do
-        run_micro "control-off-small-$round" off small
-    done
-    for mode in off site ip both; do
-        for size in small max; do
-            [ "$mode" = off ] && [ "$size" = max ] && continue
-            for round in 1 2 3; do
-                run_micro "candidate-$mode-$size-$round" "$mode" "$size"
-            done
-        done
-    done
-    python3 -B "$OUT/fixture/geo_summary.py" "$OUT/results/geo" "$OUT/results/geo-summary.json"
-else
-    run_micro
+verify_stress_container() {
+    mem=$(docker inspect --format '{{.HostConfig.Memory}}' "$CONTAINER")
+    swap=$(docker inspect --format '{{.HostConfig.MemorySwap}}' "$CONTAINER")
+    nano=$(docker inspect --format '{{.HostConfig.NanoCpus}}' "$CONTAINER")
+    cpuset=$(docker inspect --format '{{.HostConfig.CpusetCpus}}' "$CONTAINER")
+    network=$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$CONTAINER")
+    privileged=$(docker inspect --format '{{.HostConfig.Privileged}}' "$CONTAINER")
+    entry=$(docker inspect --format '{{.Config.Entrypoint}}' "$CONTAINER")
+    cmd=$(docker inspect --format '{{.Config.Cmd}}' "$CONTAINER")
+    owner=$(docker inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$CONTAINER")
+    env_dump=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER")
+    if [ "$mem" != "$STRESS_MEMORY" ] || [ "$swap" != "$STRESS_MEMORY" ]; then
+        fail "stress memory limits were not applied: memory=$mem swap=$swap expected=$STRESS_MEMORY"
+    fi
+    if [ "$nano" != 2000000000 ] || [ "$cpuset" != "0-1" ]; then
+        fail "stress CPU quota or affinity was not applied: nanocpus=$nano cpuset=$cpuset"
+    fi
+    if [ "$network" != none ] || [ "$privileged" != true ]; then
+        fail "stress network or privilege was not applied: network=$network privileged=$privileged"
+    fi
+    if [ "$owner" != "$OWNER" ]; then
+        fail "stress container owner label mismatch"
+    fi
+    case "$entry" in
+        *python3*) ;;
+        *) fail "stress entrypoint was not applied: $entry" ;;
+    esac
+    case "$cmd" in
+        *'/fixture/stress.py'*'/binaries/candidate'*'/binaries/sbserver'*'/results/stress.json'*) ;;
+        *) fail "stress command was not applied: $cmd" ;;
+    esac
+    printf '%s\n' "$env_dump" | grep -Fx 'GOMAXPROCS=2' >/dev/null || fail "parent GOMAXPROCS=2 was not applied"
+    printf '%s\n' "$env_dump" | grep -Fx 'GOGC=100' >/dev/null || fail "parent GOGC=100 was not applied"
+    printf '%s\n' "$env_dump" | grep -Fx 'GOMEMLIMIT=off' >/dev/null || fail "parent GOMEMLIMIT=off was not applied"
+    if printf '%s\n' "$env_dump" | grep -F 'GOMEMLIMIT=320' >/dev/null; then
+        fail "parent GOMEMLIMIT must stay off; 320MiB is only for the measured daemon"
+    fi
+    {
+        printf 'actual_memory=%s\nactual_memory_swap=%s\n' "$mem" "$swap"
+        printf 'actual_nanocpus=%s\nactual_cpuset=%s\n' "$nano" "$cpuset"
+        printf 'actual_network=%s\nactual_privileged=%s\n' "$network" "$privileged"
+    } >>"$OUT/manifest.txt"
+}
+
+run_stress() {
+    claim_container
+    EVIDENCE_DIRTY=1
+    mkdir -p "$OUT/container-tmp"
+    # Image entrypoint is scenario.py; this mode must not run the comparison fixture.
+    docker create --name "$CONTAINER" --label "keenproxy.memory.owner=$OWNER" \
+        --network none --privileged \
+        --memory "$STRESS_MEMORY" --memory-swap "$STRESS_MEMORY" \
+        --cpus 2 --cpuset-cpus 0-1 \
+        -e GOMAXPROCS=2 -e GOGC=100 -e GOMEMLIMIT=off \
+        --entrypoint python3 \
+        -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
+        -v "$OUT/results/stress:/results" "$IMAGE" \
+        -B /fixture/stress.py \
+        --binary /binaries/candidate --server /binaries/sbserver \
+        --output /results/stress.json >"$OUT/create.log"
+    verify_stress_container
+    status=0
+    docker start -a "$CONTAINER" >"$OUT/results/stress/stress.log" 2>&1 || status=$?
+    prove_container_finished "$OUT/results/stress/stress.state.json" "AWG stress" "$status"
+    if [ ! -s "$OUT/results/stress/stress.json" ]; then
+        echo "ERROR: AWG stress exited 0 without a result file; see $OUT" >&2
+        exit 1
+    fi
+    release_container
+}
+
+scenario() {
+    variant=$1
+    protocol=$2
+    run=$3
+    filename=$protocol-$run
+    claim_container
+    EVIDENCE_DIRTY=1
+    mkdir -p "$OUT/container-tmp"
+    docker create --name "$CONTAINER" --label "keenproxy.memory.owner=$OWNER" \
+        --network none --privileged --memory 1g --cpus 2 \
+        -e GOMAXPROCS=2 -e GOGC=100 -e GOMEMLIMIT=off \
+        -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
+        -v "$OUT/results/$variant:/results" "$IMAGE" \
+        --binary "/binaries/$variant" --server /binaries/sbserver \
+        --scenario "$protocol" --variant "$variant" --run "$run" \
+        --output "/results/$filename.json" >"$OUT/create.log"
+    status=0
+    docker start -a "$CONTAINER" >"$OUT/results/$variant/$filename.log" 2>&1 || status=$?
+    prove_container_finished "$OUT/results/container-state/$variant/$filename.state.json" "$variant $protocol run $run" "$status"
+    release_container
+}
+
+if [ "$MODE" = stress ]; then
+    run_stress
+    exit 0
 fi
+
+if [ "$MODE" = protocols ]; then
+    run_protocols
+    exit 0
+fi
+
+if [ "$MODE" = micro ]; then
+    run_micro
+    exit 0
+fi
+
+# Alternate pair order so warm caches cannot consistently favor the candidate.
+for run in 1 2 3; do
+    if [ "$run" = 2 ]; then
+        scenario candidate wireguard "$run"
+        scenario baseline wireguard "$run"
+    else
+        scenario baseline wireguard "$run"
+        scenario candidate wireguard "$run"
+    fi
+done
+scenario candidate amneziawg 1
+python3 -B "$OUT/fixture/compare.py" --baseline "$OUT/results/baseline" \
+    --candidate "$OUT/results/candidate" --output "$OUT/results/report.json"

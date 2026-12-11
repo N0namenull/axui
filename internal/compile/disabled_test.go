@@ -3,7 +3,7 @@ package compile
 import (
 	"testing"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 func TestDisabledPresetHasNoDNSOrRouting(t *testing.T) {
@@ -12,7 +12,7 @@ func TestDisabledPresetHasNoDNSOrRouting(t *testing.T) {
 	if len(DomainNames(c)) != 0 || MatchesDomain(c, "example.com") || len(DNSRuleSets(c, nil)) != 0 {
 		t.Fatal("disabled preset participates in DNS")
 	}
-	sets, block, routed, _ := groupRuleSets(c, t.TempDir(), "", nil)
+	sets, block, routed, _ := groupRuleSets(c, t.TempDir(), "")
 	if len(sets)+len(block)+len(routed) != 0 {
 		t.Fatal("disabled preset compiled")
 	}

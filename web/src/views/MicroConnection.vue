@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NInput, NSwitch, NAlert, useMessage } from 'naive-ui'
-import { Plus, Trash2 } from '@lucide/vue'
-import { store, targetLabel } from '../store'
+import { NButton, NInput, NSelect, NSwitch, NAlert, useMessage } from 'naive-ui'
+import { Plus, Trash2, Upload, Power } from '@lucide/vue'
+import { store, targets, targetLabel, selectableTargets } from '../store'
 import { api } from '../api'
-import { removeConnection } from '../connectionDraft'
+import { selectAmneziaProfile, removeConnection } from '../connectionDraft'
+import { protocolOf } from '../conn'
 import type { Connection } from '../types'
 
 const { t } = useI18n()
@@ -13,30 +14,52 @@ const message = useMessage()
 const cfg = computed(() => store.state.config!)
 const connections = computed(() => cfg.value.connections ?? [])
 
-const linkText = ref('')
-const linkName = ref('')
-const adding = ref(false)
-const previewError = ref<string | null>(null)
+const importText = ref('')
+const importName = ref('')
+const importing = ref(false)
+const pickProfiles = ref<Connection[] | null>(null)
+const pickIndex = ref<number | null>(null)
 
-async function addLink() {
-  const link = linkText.value.trim()
-  if (!link) return
-  adding.value = true
-  previewError.value = null
+async function importProfile() {
+  const text = importText.value.trim()
+  if (!text) return
+  importing.value = true
   try {
-    const preview = await api.parseLink(link)
-    // Keep references from groups, clients and DNS intact on replacement.
-    const current = connections.value[0]
-    const id = current?.id ?? 'vless-1'
-    const name = linkName.value.trim() || preview.name || current?.name || id
-    cfg.value.connections = [{ id, name, type: 'link', link, disabled: current?.disabled }]
-    linkText.value = ''
-    linkName.value = ''
+    // A .conf is sent as a vpn://-style URI; the backend decodes the Amnezia envelope.
+    const uri = text.startsWith('vpn://') ? text : `vpn://amneziawg?conf=${encodeURIComponent(text)}`
+    const { profiles } = await api.importAmnezia(uri)
+    if (profiles.length === 1) {
+      addProfile(selectAmneziaProfile(profiles, 0), suggestedName(profiles[0]!))
+    } else {
+      pickProfiles.value = profiles
+      pickIndex.value = null
+    }
   } catch (e) {
-    previewError.value = e instanceof Error ? e.message : String(e)
+    message.error(e instanceof Error ? e.message : String(e))
   } finally {
-    adding.value = false
+    importing.value = false
   }
+}
+
+function suggestedName(profile: Connection): string {
+  return profile.name || importName.value.trim() || 'awg'
+}
+
+function confirmPick() {
+  if (!pickProfiles.value || pickIndex.value === null) return
+  addProfile(selectAmneziaProfile(pickProfiles.value, pickIndex.value), suggestedName(pickProfiles.value[pickIndex.value]!))
+  pickProfiles.value = null
+  pickIndex.value = null
+}
+
+function addProfile(profile: Connection, name: string) {
+  const id = profile.id || name
+  profile.id = id
+  profile.name = name
+  profile.type = 'amneziawg'
+  cfg.value.connections = [...connections.value, profile]
+  importText.value = ''
+  importName.value = ''
 }
 
 function toggle(c: Connection) {
@@ -44,36 +67,44 @@ function toggle(c: Connection) {
 }
 
 function remove(c: Connection) {
-  if (!removeConnection(cfg.value, c.id)) message.warning(t('conn.microInUse'))
+  if (!removeConnection(cfg.value.connections ?? [], c.id)) {
+    message.warning(t('conn.inUseDetour'))
+    return
+  }
 }
 </script>
 
 <template>
   <div class="page">
     <h1>{{ t('nav.connections') }}</h1>
-    <p class="hint">{{ t('conn.microIntro') }}</p>
+    <p class="hint">{{ t('conn.intro') }}</p>
 
-    <div v-if="connections.length <= 1" class="import">
-      <NInput v-model:value="linkName" :placeholder="t('conn.name')" class="name" />
-      <NInput v-model:value="linkText" type="textarea" :placeholder="t('conn.microLinkPlaceholder')" :autosize="{ minRows: 3 }" />
-      <NAlert v-if="previewError" type="error" class="pick">{{ previewError }}</NAlert>
-      <NButton type="primary" :loading="adding" :disabled="!linkText.trim()" @click="addLink">
-        <Plus :size="16" /> {{ t(connections.length ? 'conn.microReplace' : 'common.add') }}
+    <div class="import">
+      <NInput v-model:value="importName" :placeholder="t('conn.name')" class="name" />
+      <NInput v-model:value="importText" type="textarea" :placeholder="t('conn.amneziaPlaceholder')" :autosize="{ minRows: 3 }" />
+      <NButton type="primary" :loading="importing" :disabled="!importText.trim()" @click="importProfile">
+        <Upload :size="16" /> {{ t('conn.import') }}
       </NButton>
     </div>
+
+    <NAlert v-if="pickProfiles" type="info" class="pick">
+      <p>{{ t('conn.chooseProfile') }}</p>
+      <NSelect v-model:value="pickIndex" :options="pickProfiles.map((p, i) => ({ label: p.name || `#${i + 1}`, value: i }))" />
+      <NButton type="primary" :disabled="pickIndex === null" @click="confirmPick">{{ t('common.add') }}</NButton>
+    </NAlert>
 
     <div class="list">
       <div v-for="c in connections" :key="c.id" class="row">
         <div class="meta">
           <strong>{{ c.name || c.id }}</strong>
-          <span class="proto">VLESS</span>
+          <span class="proto">{{ protocolOf(c) }}</span>
           <span class="target">{{ targetLabel(c.id) }}</span>
         </div>
         <NSwitch :value="!c.disabled" @update:value="toggle(c)">
           <template #checked>{{ t('conn.on') }}</template>
           <template #unchecked>{{ t('conn.off') }}</template>
         </NSwitch>
-        <NButton quaternary :aria-label="t('common.delete')" @click="remove(c)">
+        <NButton quaternary @click="remove(c)">
           <Trash2 :size="16" />
         </NButton>
       </div>
@@ -87,7 +118,7 @@ function remove(c: Connection) {
 .hint{color:var(--muted)}
 .import{display:flex;flex-direction:column;gap:10px;margin:16px 0}
 .name{max-width:320px}
-.pick{margin:0}
+.pick{margin:12px 0;display:flex;flex-direction:column;gap:10px}
 .list{display:flex;flex-direction:column;gap:8px;margin-top:16px}
 .row{display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
 .meta{display:flex;flex-direction:column;flex:1}

@@ -558,23 +558,23 @@ class StressTests(unittest.TestCase):
     def test_goroutine_dump_signals_only_live_owned_go_processes(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            (directory / "axui.log").write_bytes(b"SIGQUIT: quit\n")  # an earlier dump does not count
-            daemon = GoProc(1, directory / "axui.log")
+            (directory / "keenproxy.log").write_bytes(b"SIGQUIT: quit\n")  # an earlier dump does not count
+            daemon = GoProc(1, directory / "keenproxy.log")
             server = GoProc(2, directory / "sbserver.log", code=0)
             client = GoProc(3, directory / "stress.log")
             fixture = type("F", (), {"directory": directory,
-                                     "processes": [("axui", daemon), ("sbserver", server), ("stress", client)]})()
+                                     "processes": [("keenproxy", daemon), ("sbserver", server), ("stress", client)]})()
             sent = []
             report = stress.dump_goroutines(fixture, sent=sent)
             self.assertEqual((daemon.signals, server.signals, client.signals), ([stress.signal.SIGQUIT], [], []))
-            self.assertEqual(report["axui"], "dumped to axui.log, status 2")
+            self.assertEqual(report["keenproxy"], "dumped to keenproxy.log, status 2")
             self.assertEqual(report["sbserver"], "not running")
             self.assertEqual(len(sent), 1)
 
-            silent = GoProc(4, directory / "axui.log", header=b"")
-            fixture.processes = [("axui", silent)]
-            report = stress.dump_goroutines(fixture, labels=("axui",), sent=sent)
-            self.assertEqual(report["axui"], "exited without a SIGQUIT dump, status 2")
+            silent = GoProc(4, directory / "keenproxy.log", header=b"")
+            fixture.processes = [("keenproxy", silent)]
+            report = stress.dump_goroutines(fixture, labels=("keenproxy",), sent=sent)
+            self.assertEqual(report["keenproxy"], "exited without a SIGQUIT dump, status 2")
             self.assertEqual(len(sent), 1)
 
     def test_same_pid_and_reaped_child_are_required(self):
@@ -631,7 +631,7 @@ class StressTests(unittest.TestCase):
         with patch.object(stress.Path, "read_bytes", lambda path: files[str(path)]), patch.object(stress.os, "readlink", read_executable):
             identity = stress.capture_identity(Proc(7), Proc(8), "/binaries/candidate", "/binaries/sbserver")
             self.assertEqual(identity["pid"], 7)
-            self.assertEqual(identity["environ"]["axui"]["GOMEMLIMIT"], "320MiB")
+            self.assertEqual(identity["environ"]["keenproxy"]["GOMEMLIMIT"], "320MiB")
             self.assertEqual(identity["environ"]["sbserver"]["GOMEMLIMIT"], "off")
             files["/proc/8/environ"] = daemon_blob
             with self.assertRaisesRegex(stress.StressError, "off"):
@@ -643,8 +643,8 @@ class StressTests(unittest.TestCase):
 
     def test_launch_prefix_and_transport_stay_on_the_awg_pair(self):
         self.assertEqual(
-            stress.prefix_daemon("axui", ("/bin/axui", "-config", "c")),
-            ("/usr/bin/env", "GOMEMLIMIT=320MiB", "/bin/axui", "-config", "c"))
+            stress.prefix_daemon("keenproxy", ("/bin/keenproxy", "-config", "c")),
+            ("/usr/bin/env", "GOMEMLIMIT=320MiB", "/bin/keenproxy", "-config", "c"))
         self.assertEqual(stress.prefix_daemon("sbserver", ("/bin/sbserver",)), ("/bin/sbserver",))
         config = {"connections": [
             {"type": "amneziawg", "amneziawg": PROFILE},
@@ -790,10 +790,10 @@ class StressTests(unittest.TestCase):
             with self.assertRaisesRegex(stress.StressError, "failed"):
                 stress.stop_owned(failed, stop)
             clean = Proc()
-            fixture = type("F", (), {"processes": [("stress", clean), ("axui", Proc(pid=3))]})()
+            fixture = type("F", (), {"processes": [("stress", clean), ("keenproxy", Proc(pid=3))]})()
             state = {"client": (clean, Path(tmp) / "state", stop)}
             stress.release_client(fixture, state)
-            self.assertEqual([label for label, _proc in fixture.processes], ["axui"])
+            self.assertEqual([label for label, _proc in fixture.processes], ["keenproxy"])
             self.assertIsNone(state["client"])
             self.assertEqual(state["stopped"].poll(), 0)
 
@@ -823,7 +823,7 @@ class StressTests(unittest.TestCase):
             output = root / "stress.json"
             directory = root / "ipc"
             directory.mkdir()
-            (directory / "axui.log").write_text("log")
+            (directory / "keenproxy.log").write_text("log")
             cleanup = scenario.Cleanup()
             stress.install_preserve(cleanup, directory, output, {})
             calls = []
@@ -839,7 +839,7 @@ class StressTests(unittest.TestCase):
             self.assertIn("stall", report["error"])
             artifacts = output.with_suffix(".artifacts")
             self.assertTrue((artifacts / "failure.log").is_file())
-            self.assertTrue((artifacts / "axui.log").is_file())
+            self.assertTrue((artifacts / "keenproxy.log").is_file())
             self.assertTrue((artifacts / "stats.json").is_file())
             self.assertFalse(directory.exists())
             self.assertEqual(calls, ["diag"])
@@ -856,7 +856,7 @@ class StressTests(unittest.TestCase):
             state["local_ports"] = list(range(40000, 40032))
             calls = []
 
-            daemon, server = GoProc(45, directory / "axui.log"), GoProc(46, directory / "sbserver.log")
+            daemon, server = GoProc(45, directory / "keenproxy.log"), GoProc(46, directory / "sbserver.log")
             udp_row = "  1: 00000000:1EDE 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 1 2 0 17"
             link_row = "5: memwg1: <POINTOPOINT,UP> mtu 1400\n    RX:  bytes packets errors dropped\n    9000 90 0 23"
             address_row = "5: memwg1: <POINTOPOINT,UP> mtu 1400\n    inet 198.51.100.1/24 scope global memwg1"
@@ -886,7 +886,7 @@ class StressTests(unittest.TestCase):
 
             fixture = type("F", (), {
                 "directory": directory, "client": "client", "router": "router", "wan": "wan",
-                "processes": [("stress", process), ("axui", daemon), ("sbserver", server)], "execute": execute,
+                "processes": [("stress", process), ("keenproxy", daemon), ("sbserver", server)], "execute": execute,
                 "api": lambda self, path: {"outbounds": [{"tag": "wg1", "active": 32}]},
                 "failure_snapshot": lambda self: None,
             })()
@@ -925,7 +925,7 @@ class StressTests(unittest.TestCase):
             self.assertIn("unreadable traffic publication", capture["recovery"]["error"])
             self.assertFalse(capture["recovery"]["recovered"])
             self.assertEqual(capture["api_stats"]["outbounds"][0]["active"], 32)
-            self.assertEqual(capture["goroutines"], {"axui": "dumped to axui.log, status 2",
+            self.assertEqual(capture["goroutines"], {"keenproxy": "dumped to keenproxy.log, status 2",
                                                      "sbserver": "dumped to sbserver.log, status 2"})
             self.assertNotIn("stop_after_diagnostic_shutdown", json.loads(output.read_text()))
             self.assertEqual(process.poll(), 0)
@@ -1045,7 +1045,7 @@ class StressTests(unittest.TestCase):
         healthy = lambda path: final(path, [])
 
         def dump_resets_client(directory, state_path):
-            return [("axui", GoProc(45, directory / "axui.log", lambda: final(state_path, reset)))]
+            return [("keenproxy", GoProc(45, directory / "keenproxy.log", lambda: final(state_path, reset)))]
 
         # Even a reset published after the confirmed dump is not attributed:
         # the client catches errors before it stamps the final publication.
@@ -1058,7 +1058,7 @@ class StressTests(unittest.TestCase):
 
         # A reset published before the dump: the times show the order, and
         # there is still no attribution.
-        report, capture = run(lambda d, _s: [("axui", GoProc(45, d / "axui.log"))],
+        report, capture = run(lambda d, _s: [("keenproxy", GoProc(45, d / "keenproxy.log"))],
                               lambda path: final(path, reset))
         self.assertNotIn("stop_after_diagnostic_shutdown", report)
         self.assertLess(report["client_last_publication"]["published_at"], report["diagnostic_signal_at"])
@@ -1066,15 +1066,15 @@ class StressTests(unittest.TestCase):
         # Exit 2 from a panic, with no SIGQUIT header, is not a dump.
         def panicked(directory, _state_path):
             return [(label, GoProc(pid, directory / (label + ".log"), header=b"panic: boom\n"))
-                    for label, pid in (("axui", 45), ("sbserver", 46))]
+                    for label, pid in (("keenproxy", 45), ("sbserver", 46))]
         report, capture = run(panicked, healthy)
         self.assertNotIn("diagnostic_signal_at", report)
         self.assertNotIn("diagnostic_signal_at", capture)
-        self.assertEqual(capture["goroutines"], {"axui": "exited without a SIGQUIT dump, status 2",
+        self.assertEqual(capture["goroutines"], {"keenproxy": "exited without a SIGQUIT dump, status 2",
                                                  "sbserver": "exited without a SIGQUIT dump, status 2"})
 
         # An unreadable client publication has no publication time.
-        report, capture = run(lambda d, _s: [("axui", GoProc(45, d / "axui.log"))])
+        report, capture = run(lambda d, _s: [("keenproxy", GoProc(45, d / "keenproxy.log"))])
         self.assertIn("error", report["client_last_publication"])
         self.assertIn("publication_error", capture["client_before_signal"])
 
@@ -1082,14 +1082,14 @@ class StressTests(unittest.TestCase):
         # reported with its live count, never as a terminal publication.
         def heartbeat(path):
             scenario.save_json(path, dict(live_state(10.0), published_at=stress.time.monotonic()))
-        report, capture = run(lambda d, _s: [("axui", GoProc(45, d / "axui.log"))], heartbeat,
+        report, capture = run(lambda d, _s: [("keenproxy", GoProc(45, d / "keenproxy.log"))], heartbeat,
                               client=Proc(steps=["timeout", -9]), stop_error="stress client stop timed out")
         self.assertIn("diagnostic_signal_at", report)
         self.assertEqual(report["client_last_publication"]["live"], 32)
         self.assertNotIn("client_final_published_at", report)
 
         # No live Go process: no signal at all.
-        report, capture = run(lambda d, _s: [("axui", GoProc(45, d / "axui.log", code=2))], healthy)
+        report, capture = run(lambda d, _s: [("keenproxy", GoProc(45, d / "keenproxy.log", code=2))], healthy)
         self.assertNotIn("diagnostic_signal_at", report)
         self.assertNotIn("diagnostic_signal_at", capture)
 

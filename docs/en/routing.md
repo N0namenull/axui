@@ -1,42 +1,221 @@
 # Routing and DNS
 
-For packet interception and recovery diagrams, see [How traffic flows](network-flow.md).
+For diagrams of interception, DNS, and route selection, see [How traffic flows](network-flow.md).
 
 ## Policy building blocks
 
 | Item | Purpose |
 | --- | --- |
-| Connection | One VLESS TCP link with no transport security, TLS or Reality |
-| Group | Manual domain, IP/CIDR or UDP-port entries with a target |
-| Direct | Connect without the configured tunnel |
+| Connection | A named tunnel, proxy, or router-interface profile that can be selected as a target |
+| Group | A domain/address list or country selector with a target |
+| Direct | Connect without a configured tunnel |
 | Block | Reject matching traffic |
-| Network | Default Split, Full tunnel or Off policy for a subnet |
-| Client | Per-device override identified by MAC address |
+| Network | Default policy for a subnet |
+| Client | Per-device policy identified by MAC address |
 
-Connection and group switches edit the shared draft; traffic changes only after **Apply**. Disabled groups and entries retain their saved values but do not match.
+Country **Except** selectors describe traffic outside the listed countries. Explicit domain lists and country rules express different levels of policy; inspect the routing journal to confirm which rule actually won for a request.
 
-## Rule order
+Connection and rule switches change the shared draft, not live traffic until **Apply**. A disabled group, domain/IP entry, country, or category selector is skipped while its saved value is retained. Later matching rules and the source policy still apply. If every geo selector is off, the group is inactive even with **Except** enabled.
 
-Global Block groups run first. In Split mode, explicit domain, address and UDP-port groups follow in their configured order. If no name is readable, bounded DNS-derived IPv4 observations can provide a fallback match. Client policies override network policies. Full tunnel sends participating TCP and UDP traffic to the selected connection without evaluating Split groups; Off bypasses the tunnel.
+## Country rules
 
-Domain routing uses TLS SNI or HTTP Host when available. DNS observations cannot reliably recover names hidden by ECH or an application's independent encrypted resolver. Shared/CDN addresses can be ambiguous; use explicit domains where possible.
+Country groups match the **destination IP address** against the GeoIP database. They do not inspect the visitor's nationality, the website's language, or its domain suffix. A country selection also does not select an exit server: the **Connection** column chooses the route separately.
 
-UDP destination-port groups apply only with TPROXY interception. Ports 53 and 443 cannot be selected: port 53 remains DNS, and forwarded UDP/443 is rejected to encourage TCP fallback rather than silently routed as ordinary UDP.
+### Send everything except Russia through a tunnel
+
+1. Create or import a working connection, then open **Rules → Whitelist**.
+2. In **Countries and categories**, choose **Add country rule**. A new group starts with Russia (`RU`) selected and **All except these** enabled. Select the group name to rename it if needed.
+3. In **Countries**, keep `RU`, or add more countries to exclude. Use **Only these countries** instead to match just the selected countries.
+4. Set **Connection** to the desired profile, for example **Finland WG**. **Direct** bypasses the tunnel; **Block** rejects matching traffic.
+5. Open **Connections → Clients** and ensure the relevant network or device uses **Split**. Review the shared draft and choose **Apply** once.
+
+The browser demo already includes **All except Russia → Finland WG**. You can edit it, Apply, and reload to reset the synthetic session.
+
+[![Country group excluding Russia and targeting Finland WG](../assets/screenshots/en-countries.png)](../assets/screenshots/en-countries.png)
+
+Open the country selector to search by country name or ISO code. Selected countries appear as code chips; removing a chip changes the draft.
+
+[![English country selector with Russia selected](../assets/screenshots/en-country-picker.png)](../assets/screenshots/en-country-picker.png)
+
+### Understand which rule wins
+
+Global block groups are evaluated first. Within a Split policy, explicit domain, address, and UDP port rules come first, then DNS-derived IP fallback, [Native SRS](user-guide.md#native-srs), and country and category rules. The [group priority editor](user-guide.md#group-priority) changes order within a phase, not which phase runs first. Device overrides take precedence over network defaults. **Full tunnel** uses its selected default connection and is a different policy from this split-routing recipe.
+
+| Example with the demo configuration | Result |
+| --- | --- |
+| A Steam domain matches **Steam direct** | Direct, even if its destination is outside Russia |
+| A domain matches **Video and social media** | Netherlands Reality, before the broad country rule |
+| No earlier rule matches and the destination is outside `RU` | Finland WG |
+| No earlier rule matches and the destination is in `RU` | The country exclusion does not match; the split policy falls back to Direct |
+
+**All except these** is an inverted match, not a command that forces selected countries to Direct. An earlier explicit rule may still route a Russian destination through another connection. Keep specific exceptions in domain/address groups.
+
+### Check the result
+
+On a real installation, confirm that the country database is loaded in **Diagnostics**, Apply the configuration, and inspect **Logs → Routing** for the selected outbound and matching rule. Missing GeoIP data must be resolved before relying on country routing. CDN addresses and database updates can change an IP's assigned country; use explicit domains or addresses when that distinction matters.
+
+The demo reports a synthetic loaded database and sample journal records. It demonstrates editing and Apply, but does not perform GeoIP lookups or verify real network traffic.
+
+## Country databases
+
+Country selectors use MMDB country databases, managed in **Rules → Country databases**. The list order is priority: the first enabled database that knows an address decides its country, and country rules follow the same precedence. Built-in sources can be enabled, disabled, and reordered. You can also add a custom database: an HTTPS link to `.mmdb`, `.mmdb.gz`, or `.tar.gz` (`{month}` expands to `YYYY-MM` and falls back to the previous month), or an absolute file path on the router.
+
+The router checks enabled databases daily. Files are downloaded over HTTPS only, checked against a published SHA-256 digest when the source has one, validated as a country MMDB, and then swapped in atomically. A failed download keeps the previous file and is retried after 10 minutes, with the delay doubling up to 6 hours. Changing the database list triggers a check right after **Apply**.
+
+Category databases are a second kind of IP database. Instead of countries, they label networks, for example `RU-BLOCKED`, `RE-FILTER`, or `TELEGRAM`. They never take part in country lookups. Groups select labels under **Categories**, alone or together with countries and **All except these**. Enabled category databases are combined, so a label matches if any of them reports it. The built-in runetfreedom sources publish each network under a single label, so a network that appears in several upstream lists matches only one of them. Category groups require at least one enabled category database.
+
+Use **Check an address** to see which country each database reports. A disabled database can be downloaded and checked on its own without affecting routing. A check covers database contents only; it does not show which routing rule won for a real connection.
+
+### Choose the download connection
+
+In **Rules → Country databases**, choose **Download through**, select a connection, and choose **Apply**. **Direct** is the default. The applied setting covers scheduled checks and manual downloads for all remote country and category databases, including release metadata and HTTPS redirects. It does not change client DNS or routing, and it does not affect local MMDB files.
+
+When a connection is selected, KeenProxy resolves download hostnames through that connection. For downloads from named servers, configure a DNS-over-HTTPS or DNS-over-TLS upstream with a literal IP address or an explicit bootstrap IP. A disabled or unavailable connection fails the update without using its fallback or a direct route. The last installed database stays in use.
+
+The YAML setting is `geoip.download_via`, set to a connection ID. Removing this field does not convert the split storage back to the 0.x format. To return to 0.x after migration, follow the [manual offline downgrade](getting-started.md#offline-downgrade-to-0x).
+
+## Fallback chains { #fallback-chains }
+
+A connection can point to another connection or Direct as its immediate fallback. The interface displays the resulting chain. Edit the selected profile's immediate fallback; downstream inherited edges belong to their own profiles. Avoid cycles. Choosing Direct as a fallback intentionally allows a direct path when the primary connection fails.
+
+Disabling a connection keeps its incoming group, client, network, and DNS references. Disabled chain members are skipped in favor of enabled configured backups, but the referring rule itself is not skipped. If none remain, traffic is blocked. There is no implicit Direct fallback. A disabled profile is not started or health-probed. Re-enable it and Apply to restore its saved settings. DNS remains subject to its separate strict/direct failure policy.
+
+Periodic health checks measure HTTP requests, not ICMP ping. They are separate from the manual HTTPS and transfer checks in Diagnostics.
 
 ## DNS
 
-The DNS listener accepts UDP and TCP on the LAN. Upstreams can use UDP, DNS-over-HTTPS or DNS-over-TLS. A hostname in a DoH/DoT URL needs a literal address or an explicit bootstrap IP; TLS still verifies the configured hostname.
+DNS settings choose upstream resolvers and whether requests travel directly or through a connection. Bootstrap addresses help resolve encrypted resolver hostnames. Failure policy controls whether a failed selected path may use direct DNS. Filter lists and exceptions change DNS answers, not every possible form of application traffic.
 
-DNS can use Direct or the VLESS connection. Routing through the connection requires DoH/DoT. Strict failure policy does not silently retry through Direct. The explicit direct fallback option is separate from application routing and must be chosen deliberately.
+On a network configured for sign-in without a token, KeenProxy can check and apply existing DNS destinations without asking for the token. For a new direct resolver, it must be able to identify a public numeric destination from the address or a bootstrap pin. A new private or unpinned resolver, a changed tunnel destination, or a changed system fallback requires the panel token. Confirming **Check** does not apply the draft or create a login session.
 
-Block groups can reject DNS names. Clients using an independent resolver bypass that DNS policy even if their application traffic is intercepted.
+Routing DNS through a connection requires DoH or DoT upstreams. For a provider feed, select the [subscription](user-guide.md#subscriptions) rather than an individual server; the selected tunnel can change as the subscription switches servers.
 
-If a trusted LAN resolver forwards queries back through this router, add its fixed source IPv4 address to `dns.bypass_sources`. Those UDP/TCP port-53 queries bypass AxUI interception and DNS blocks; other clients and ports are unchanged. Use a static address or DHCP reservation.
+An existing **VPN on the router** profile is eligible when KeenProxy can verify a native WireGuard interface with an IPv4 default route through it. The route can be in a policy table, but the router must be able to reach the resolver with the DNS socket bound to that interface. Interfaces configured as LAN or WAN, server-only WireGuard links without an outbound default route, and other or unverified devices are not selectable. **Check** uses the same binding as live DNS; apply changes to the connection profile before checking it. A named DoH or DoT server still uses its bootstrap IP and verifies TLS against the configured hostname.
 
-During Apply and rollback, DNS can temporarily return `SERVFAIL`. Verify both UDP and TCP DNS from a client after the applied state becomes ready. A successful DNS response alone does not prove application routing or DNS-leak protection.
+Arbitrary `direct`, `selector`, and `shadowtls` outbounds remain ineligible, including in fallback chains. If the selected VPN disappears or cannot reach the resolver, strict mode fails rather than retrying the resolver over WAN. Only the explicit DNS fallback setting permits a direct retry, which is reported as fallback. The built-in **Direct** member of a connection chain does not override this DNS policy.
 
-## Configuration limits
+When you apply settings, each enabled router VPN in the DNS fallback chain must be verifiable. Disabled members are skipped. A previously saved configuration can start before its tunnel comes up; strict DNS still fails until an eligible tunnel can reach the resolver. Loopback and link-local resolver addresses are not supported over a router VPN.
 
-Micro rejects unsupported protocols, subscriptions, failover, arbitrary native rule-set attachments, remote filter lists, FakeIP and extra connections. Validation reports the offending field instead of silently dropping it. Keep manual groups within the limits shown by the panel and the example configuration.
+Switching to DNS through a connection starts in strict mode and selects a compatible tunnel if one is available. If the selection stays empty, remove a **Direct** fallback from a tunnel or explicitly allow direct DNS before selecting a tunnel that needs it.
 
-With [experimental local Geo snapshots](development.md#experimental-geosite-and-geoip), GeoSite matches readable hostnames in intercepted traffic, and GeoIP matches destination addresses. In Split mode, explicit rules and their DNS-derived fallback run before GeoSite, then GeoIP. GeoSite snapshots do not add DNS blocking or DNS-to-IP fallback. Use separate groups for manual entries, GeoSite tags and country codes.
+If KeenProxy uses a resolver on the LAN and that resolver forwards requests through this router on port 53, the router can send them back to the same resolver. In **Settings → DNS → Advanced settings**, add the resolver's source IPv4 address to the DNS interception exceptions and choose **Apply**. This is `dns.bypass_sources` in YAML, for example `bypass_sources: ["192.168.1.100"]` under `dns`. Use a fixed address or DHCP reservation for the resolver. An empty list preserves the default interception behavior.
+
+The exception bypasses KeenProxy for all UDP/TCP port 53 queries from those addresses on the configured ingress interfaces, including DNS filtering for those queries. It does not affect other clients, application routing on other ports, or encrypted DNS rules. Only add trusted resolvers that need this exception; the router's own forwarding rules still apply.
+
+The KeenProxy DNS listener may return `SERVFAIL` while **Apply** switches the running configuration or while KeenProxy restores a failed change. Normal replies resume when the configuration and its interception rules are ready.
+
+Use your router's actual network test procedure to evaluate UDP/TCP interception and encrypted-DNS handling. Applications can use their own resolvers. The UI and demo do not establish universal DNS-leak protection.
+
+### FakeIP { #fake-ip }
+
+FakeIP lets KeenProxy recover the domain from a synthetic IPv4 address even when the application connection has no readable hostname. Enable it [in the group editor](user-guide.md#group-fake-ip), not in DNS settings. In YAML, `groups[].fake_ip` is optional and defaults to `false`.
+
+Only enabled, ordinary manual domain groups can select names for FakeIP. Managed presets, Native SRS groups, UDP port groups, country/category-only groups, and **Block** groups do not support it. FakeIP matches each active plain DNS name exactly: `example.com` does not select `www.example.com`, even though the routing rule matches both. Active wildcard and leading-dot entries are rejected in groups with FakeIP enabled. IP and CIDR entries can stay in the group but do not select any names for FakeIP.
+
+FakeIP requires ordinary TPROXY interception on one LAN interface and the IPv4 wildcard DNS listen address `0.0.0.0` with a port. KeenProxy rejects FakeIP with REDIRECT, `lan.additional_interfaces`, or `openwrt_scope`.
+
+- Only IPv4 clients that actually participate in interception and use KeenProxy DNS receive synthetic addresses. Clients excluded by policy or from DNS interception do not receive them. FakeIP does not cover applications using independent DNS (including private or encrypted DNS that bypasses KeenProxy) or hard-coded IP addresses.
+- Only selected exact names get FakeIP DNS changes. Existing DNS filtering, negative replies, and upstream errors are preserved. Only eligible positive answers for public IPv4 addresses (`A`) are synthesized. Existing `AAAA` suppression is unchanged. For eligible clients querying a selected name, KeenProxy answers successful `HTTPS`/`SVCB` queries without service bindings, so applications do not use their address hints or alternate targets instead of resolving an `A` record. Queries with DNSSEC's DO bit, authenticated answers requested with AD, and TSIG messages are excluded from FakeIP rewriting.
+- TPROXY intercepts ordinary UDP from participating clients. Forwarded UDP/443 is rejected under the existing policy: applications using QUIC must be able to fall back to TCP. The existing [IPv4 port-forward exception](network-flow.md) still applies. TCP and UDP port 53 remain DNS traffic.
+- FakeIP reserves the fixed `198.18.0.0/15` range while enabled. Do not use it for another network. KeenProxy maps synthetic destinations back to their domains and resolves those domains through the configured DNS policy. CIDR and country rules use the real IPv4 answers when evaluating a recovered destination. Neither direct nor tunneled connections dial the synthetic address.
+
+**Apply** assigns addresses to newly selected names in a batch. All FakeIP groups share one pool and one mapping database (`config.yaml.fake-ip.db`, next to the configuration file). Mappings survive **Apply** and restarts, and KeenProxy never reassigns an address to a different name. A fresh installation keeps up to 4,096 mappings over its lifetime, including removed names. KeenProxy rejects an **Apply** that would exceed this limit rather than serving real answers for the extra names. KeenProxy does not provide a mapping reset.
+
+When a name is no longer selected by any enabled FakeIP group, KeenProxy stops synthesizing its DNS answers. The old mapping remains usable for clients with cached synthetic addresses as long as FakeIP is still active. Turning off or removing the last group that selects names turns FakeIP off. Clear the affected clients' DNS caches when doing so, or expect possible interruptions until those answers expire.
+
+### AdGuard Home per-device filters
+
+To keep DNS interception and apply AdGuard Home rules by client IP, configure a trusted AdGuard Home HTTPS DNS endpoint on the router or on a separate server. In **Settings → DNS**, select **Direct** and use that DoH URL as the only resolver. If the URL uses a hostname, pin it to the server's IP under **Advanced settings**. The certificate must match the URL and have a chain trusted by KeenProxy. In AdGuard Home, add only the source IP that KeenProxy's requests arrive from to `trusted_proxies` (often `127.0.0.1` on the same router). Do not trust an entire LAN or an address shared by unrelated clients.
+
+Enable **Forward client IP to trusted DoH** and choose **Apply**. If the resolver is outside your LAN, it will receive the original IP addresses of your devices. Enable this only for a resolver you trust. In YAML, `dns.client_ip_upstream` must exactly match the sole `dns.upstreams` URL. KeenProxy sends `X-Real-IP` for client DNS queries and for lookups made when a client connects to a FakeIP address. Diagnostics and background lookups have no client identity. KeenProxy keeps inspecting the answers for routing as before. If this resolver is unavailable, client DNS fails rather than falling back to another resolver. Do not configure AdGuard Home to use KeenProxy as its own upstream.
+
+Enabling forwarding or changing its recipient, including the DoH URL or its bootstrap address, requires the panel token or a session already signed in with it. You can keep the same recipient or turn forwarding off without a token on a network configured for tokenless sign-in. **Check** does not send client IP addresses and still follows the DNS destination rules above.
+
+To verify, query the same domain from two devices with different AdGuard Home rules. Check each answer and both source addresses in the AdGuard Home query log. To disable forwarding, turn off the setting and apply, or remove `dns.client_ip_upstream` from YAML before restoring it to an older version.
+
+## Experimental OpenWrt scoped inlet
+
+Use `openwrt_scope` when clients on one OpenWrt LAN need corporate DNS and access to selected internal HTTP or HTTPS services through a tunnel. This experimental option reserves one routing group for one IPv4 ingress.
+
+In **Settings → Network and interception → OpenWrt dedicated ingress**, configure the scope and use the panel's shared **Apply** action. The card reports applied status separately from draft changes. Active status does not prove that the tunnel or resolver is reachable. Before applying a removal, use **Undo removal** to restore the previous ingress settings without discarding other draft edits.
+
+If you still need a tunnel profile or routing group, add them in the same draft before applying. KeenProxy checks the complete scope when you apply the configuration.
+
+### Prepare OpenWrt
+
+1. Use OpenWrt with firewall4 (`nftables`) and TPROXY. An Entware-only router without fw4 is not supported. On OpenWrt 24.10, install `kmod-nft-tproxy` and `kmod-ipt-conntrack` in addition to the ordinary KeenProxy firewall packages.
+2. Bring up the client interface and the separate tunnel (for example, OpenConnect). Use their Linux device names, not OpenWrt logical network names if they differ. Assign an IPv4 address to the client interface. Verify that the router can reach the corporate resolver and service subnet through the tunnel and route replies back to the clients.
+3. Keep the fw4 input policy for the client zone compatible with intercepted DNS and TCP. KeenProxy owns the scoped DNAT, TPROXY, conntrack and guard rules, but does not manage fw4 zones or client return routes. Remove equivalent hand-written interception rules before enabling the scope; do not expose the internal listeners to WAN.
+
+### Configure and apply
+
+In the panel, select the group before adding its corporate names to avoid an ordinary DNS preview. The group can be selected before its rules are complete if it already targets the bound tunnel. Finish adding its domain suffixes and private IPv4 prefixes before choosing **Apply**.
+
+To configure in YAML instead, download the full portable YAML from **Settings → YAML configuration** and keep an unmodified backup. Do not edit the on-disk configuration files directly; the daemon manages `config.yaml` and the rules file it references. Merge the following example into a copy: reuse your existing `lan` and `intercept` sections and append to the existing `connections` and `groups` lists. This is a fragment, not a replacement for the full configuration.
+
+```yaml
+lan:
+  interface: br-lan
+  additional_interfaces: [br-work]
+intercept:
+  mode: tproxy
+connections:
+  - id: work-tunnel
+    type: singbox
+    outbound: {type: direct, bind_interface: tun-work}
+groups:
+  - name: Work
+    target: work-tunnel
+    entries: [corp.example, "10.77.0.0/24"]
+openwrt_scope:
+  ingress: br-work
+  group: Work
+  dns_listen: "192.168.50.1:15354"
+  dns_upstream: udp://10.77.0.53
+  tcp_port: 18082
+  reply_mark: 12
+```
+
+| Setting | What to use |
+| --- | --- |
+| `ingress` | A device configured as `lan.interface` or in `lan.additional_interfaces`, never WAN or loopback. |
+| `group` | The unique name of an enabled group with at least one active domain suffix and one explicit RFC 1918 IPv4 prefix. Use remote prefixes that do not overlap locally protected networks. Its target must be an enabled standalone raw sing-box profile with exactly `type: direct` and `bind_interface` in `outbound`, no subscription or fallback. Bind it to the tunnel, not to an intercept interface, WAN or loopback. |
+| `dns_listen` | The router's IPv4 address on `ingress` and a free port other than 53. Clients continue to use DNS on port 53; do not point them at this listener. |
+| `dns_upstream` | A private IPv4 resolver reachable through the tunnel, as `udp://address` or `udp://address:port` (default 53). This does not belong in the ordinary DNS upstream list. |
+| `tcp_port` | A free local port other than 53, distinct from the DNS listener and the ordinary DNS, interception and API ports. |
+| `reply_mark` | An unused packet mark. Reserve the conntrack zone given by its low 16 bits, which must be nonzero. The mark must not match the TPROXY mask in `intercept.fwmark`: `reply_mark & fwmark` must differ from `fwmark`. |
+
+Use **Import file** or paste the full edited YAML and choose **Validate import → Load into draft → Apply**. See [the YAML backup and restore workflow](user-guide.md#yaml-backups). Start fresh test connections after changes; existing conntrack mappings can survive Apply.
+
+### Check from a client
+
+| Test | Expected result |
+| --- | --- |
+| On `br-work`, query a known `corp.example` name on the router's IPv4 address over UDP and TCP port 53: `dig -4 @192.168.50.1 host.corp.example A` and `dig -4 +tcp @192.168.50.1 host.corp.example A`. | Both reach the private resolver through the tunnel. Other names still use ordinary DNS. DNS bypass sources are not intercepted, and DNS block policies still apply. |
+| From a client in split mode on `br-work`, open a known HTTPS service by its corporate name over IPv4 TCP, for example `curl -4 --http1.1 https://host.corp.example/`. | The original destination IP must be in `10.77.0.0/24` **and** sing-box must extract a matching name from the TCP stream, such as TLS SNI or an HTTP `Host` header. Global block rules still take precedence. |
+| From the same client, try plain SSH to that name, for example `ssh -4 host.corp.example`. | DNS can succeed, but the captured TCP connection is rejected: resolving the name does not authorize the IP for later flows. RDP, SMB, database protocols and direct-IP requests are also rejected if they do not expose a matching name. There is no IP-only mode. |
+| Repeat the lookups on another ingress using that LAN's router IPv4 address, or use an Off or Full tunnel client for the application test. | The scoped group is not used on other inlets or in the ordinary DNS route cache. Off and Full tunnel clients keep ordinary application routing; those modes do not by themselves exempt a client on `br-work` from scoped DNS. |
+| During an authorized maintenance window, disconnect the tunnel and retry with fresh queries and connections. | Corporate lookups fail without using ordinary DNS as a backup. Matching application flows fail without switching to direct routing. Ordinary DNS for other names is still available if its own upstreams are healthy. |
+
+### Diagnose or disable
+
+- **Corporate DNS fails:** check the actual ingress device and its assigned listener address, the client's DNS bypass setting, fw4 input policy and reachability of `dns_upstream` through the bound tunnel.
+- **DNS works but HTTPS fails:** check the service's original IPv4 address against the configured private prefixes, confirm that the connection exposes the corporate name, and check global blocks. An HTTP success does not prove HTTPS or general DNS-leak protection.
+- **The scoped interface or its listener IPv4 address is missing, or a scoped DNS or TCP port is in use at startup:** KeenProxy keeps the panel available in management-only mode, without interception on any LAN. Once the interface, address, and ports are ready, retry the saved configuration under **Settings → Network and interception**, or correct the scope and choose **Apply**. The address or port becoming available does not itself activate interception.
+- **Retry is refused after a failed Apply that may have changed the file on disk:** review the draft and use the regular **Apply** to activate and save the intended settings.
+- **Only the `dns_listen` IPv4 address disappears at runtime:** if the interface still qualifies as a regular LAN ingress, ordinary application TCP and UDP policy stays in place. The scope guard blocks DNS captured by the scope and matching application TCP traffic rather than falling back to ordinary routing. Ordinary DNS continues on other eligible LANs.
+- **The whole client interface disappears or becomes ineligible at runtime:** KeenProxy guards the scope and removes ordinary interception rules for that interface, while keeping them on other eligible LANs. A replacement interface can require a brief shared-core restart. Tunnel loss alone affects only traffic that needs that tunnel.
+- **A separate Apply fails:** interception can still pause while rollback is pending if the previous configuration cannot be restored without the unavailable ingress.
+- **To disable the scope:** remove it in the card or YAML and Apply, or restore a compatible saved YAML. Also remove the dedicated group and connection if you do not want them to participate in ordinary routing after removing the scope. Reconnect and verify ordinary DNS and routing. To return to 0.x, follow the [manual offline downgrade](getting-started.md#offline-downgrade-to-0x).
+
+This is not a LAN ACL or a general kill switch. It does not cover IPv6, non-DNS UDP or an external flush of all firewall rules.
+
+## DNS filters { #dns-filters }
+
+1. Open **Rules → Filters** and add a catalog list or a custom HTTPS source in domains, hosts, or DNS adblock format. Start with one HaGeZi level if using HaGeZi.
+2. Check which sources are enabled. Use **Update daily** for sources that should refresh automatically. Choose **Apply**, then **Download / update lists** to fetch the enabled lists now. Check the download status and rule count on each source.
+3. If a list breaks a site, add its domain to **List exceptions** and Apply. Exceptions cover the domain and its subdomains. Explicit block groups still take priority.
+
+DNS filters can block lookups for ads, trackers, and other listed domains. They work when clients use the intercepted DNS path. Ads served from the same hostname as the content and requests that use an independent resolver can still get through.
+
+See the [user guide](user-guide.md) for screenshots and [Troubleshooting](troubleshooting.md) for interpreting evidence.

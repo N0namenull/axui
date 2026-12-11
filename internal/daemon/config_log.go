@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"syscall"
 
-	"github.com/n0namenull/axui/internal/compile"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/compile"
+	"github.com/ordo-systems/keen-proxy/internal/engine"
+	"github.com/ordo-systems/keen-proxy/internal/fakeip"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 // configStageError carries an explicit safe stage or reason alongside the
@@ -50,6 +52,10 @@ func configFailureReason(err error) string {
 	switch {
 	case errors.As(err, &savedFailure):
 		return savedFailure.Error()
+	case errors.Is(err, fakeip.ErrExhausted):
+		return fakeip.ErrExhausted.Error()
+	case errors.Is(err, engine.ErrFakeIPStore):
+		return engine.ErrFakeIPStore.Error()
 	case errors.Is(err, compile.ErrIngressRuleBudget):
 		return compile.ErrIngressRuleBudget.Error()
 	case errors.Is(err, compile.ErrOpenWrtScopeTopology):

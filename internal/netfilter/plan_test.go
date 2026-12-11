@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 func testPlan(mode model.InterceptMode) Plan {
@@ -19,30 +19,30 @@ func testPlan(mode model.InterceptMode) Plan {
 
 func TestRenderTProxy(t *testing.T) {
 	want := `*nat
-:AXUI_DNS - [0:0]
-:AXUI_TCP - [0:0]
--A AXUI_DNS -i br0 -p udp -m udp --dport 53 -j REDIRECT --to-ports 5354
--A AXUI_DNS -i br0 -p tcp -m tcp --dport 53 -j REDIRECT --to-ports 5354
--A AXUI_TCP -d 192.168.0.0/16 -j RETURN
--A AXUI_TCP -s 192.168.7.88/32 -j RETURN
--A AXUI_TCP -p tcp -m tcp --dport 53 -j RETURN
--A AXUI_TCP -i br0 -s 192.168.7.104/32 -p tcp -j REDIRECT --to-ports 7901
+:KEENPROXY_DNS - [0:0]
+:KEENPROXY_TCP - [0:0]
+-A KEENPROXY_DNS -i br0 -p udp -m udp --dport 53 -j REDIRECT --to-ports 5354
+-A KEENPROXY_DNS -i br0 -p tcp -m tcp --dport 53 -j REDIRECT --to-ports 5354
+-A KEENPROXY_TCP -d 192.168.0.0/16 -j RETURN
+-A KEENPROXY_TCP -s 192.168.7.88/32 -j RETURN
+-A KEENPROXY_TCP -p tcp -m tcp --dport 53 -j RETURN
+-A KEENPROXY_TCP -i br0 -s 192.168.7.104/32 -p tcp -j REDIRECT --to-ports 7901
 COMMIT
 *mangle
-:AXUI_UDP - [0:0]
--A AXUI_UDP -d 192.168.0.0/16 -j RETURN
--A AXUI_UDP -p udp -m udp --dport 53 -j RETURN
--A AXUI_UDP -p udp -m udp --dport 443 -j RETURN
--A AXUI_UDP -s 192.168.7.88/32 -j RETURN
--A AXUI_UDP -p udp -m conntrack --ctstate DNAT --ctdir REPLY -j RETURN
--A AXUI_UDP -i br0 -s 192.168.7.104/32 -p udp -j TPROXY --on-port 7902 --on-ip 127.0.0.1 --tproxy-mark 0x2000/0x2000
+:KEENPROXY_UDP - [0:0]
+-A KEENPROXY_UDP -d 192.168.0.0/16 -j RETURN
+-A KEENPROXY_UDP -p udp -m udp --dport 53 -j RETURN
+-A KEENPROXY_UDP -p udp -m udp --dport 443 -j RETURN
+-A KEENPROXY_UDP -s 192.168.7.88/32 -j RETURN
+-A KEENPROXY_UDP -p udp -m conntrack --ctstate DNAT --ctdir REPLY -j RETURN
+-A KEENPROXY_UDP -i br0 -s 192.168.7.104/32 -p udp -j TPROXY --on-port 7902 --on-ip 127.0.0.1 --tproxy-mark 0x2000/0x2000
 COMMIT
 *filter
-:AXUI_QUIC - [0:0]
-:AXUI_DNS_GUARD - [0:0]
--A AXUI_QUIC -s 192.168.7.88/32 -j RETURN
--A AXUI_QUIC -p udp --dport 443 -m conntrack --ctstate DNAT -j RETURN
--A AXUI_QUIC -i br0 -s 192.168.7.104/32 -p udp -m udp --dport 443 -j REJECT --reject-with icmp-port-unreachable
+:KEENPROXY_QUIC - [0:0]
+:KEENPROXY_DNS_GUARD - [0:0]
+-A KEENPROXY_QUIC -s 192.168.7.88/32 -j RETURN
+-A KEENPROXY_QUIC -p udp --dport 443 -m conntrack --ctstate DNAT -j RETURN
+-A KEENPROXY_QUIC -i br0 -s 192.168.7.104/32 -p udp -m udp --dport 443 -j REJECT --reject-with icmp-port-unreachable
 COMMIT
 `
 	if got := testPlan(model.InterceptTProxy).Render(); got != want {
@@ -78,9 +78,9 @@ func TestRenderDNSBypassIsScopedToLANPort53(t *testing.T) {
 			p.BlockEncryptedDNS = true
 			baseline := p.Render()
 			p.DNSBypassSources = []netip.Addr{netip.MustParseAddr("192.168.7.104")}
-			dnsReturns := "-A AXUI_DNS -i br0 -s 192.168.7.104/32 -p udp -m udp --dport 53 -j RETURN\n" +
-				"-A AXUI_DNS -i br0 -s 192.168.7.104/32 -p tcp -m tcp --dport 53 -j RETURN\n"
-			firstDNSRule := "-A AXUI_DNS "
+			dnsReturns := "-A KEENPROXY_DNS -i br0 -s 192.168.7.104/32 -p udp -m udp --dport 53 -j RETURN\n" +
+				"-A KEENPROXY_DNS -i br0 -s 192.168.7.104/32 -p tcp -m tcp --dport 53 -j RETURN\n"
+			firstDNSRule := "-A KEENPROXY_DNS "
 			want := strings.Replace(baseline, firstDNSRule, dnsReturns+firstDNSRule, 1)
 			if got := p.Render(); got != want {
 				t.Errorf("Render() =\n%s\nwant\n%s", got, want)

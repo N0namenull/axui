@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 	"gopkg.in/yaml.v3"
 )
 

@@ -16,16 +16,8 @@ endpoint="repos/$GH_REPO/releases/$RELEASE_ID"
 
 fail() { echo "Release $RELEASE_TAG: $*" >&2; exit 1; }
 
-# Only recovery can repair an already published mixed payload.
-case "$RELEASE_PAYLOAD" in
-    micro) variants=('micro-') ;;
-    legacy) [[ "$RELEASE_RECOVERY" == true ]] || fail 'new releases require Micro'; variants=('' 'lite-') ;;
-    legacy-micro) [[ "$RELEASE_RECOVERY" == true ]] || fail 'new releases require Micro'; variants=('' 'lite-' 'micro-') ;;
-    *) fail 'unknown release payload' ;;
-esac
-
 [[ "$RELEASE_RECOVERY" == true || "$RELEASE_NATIVE" == true ]] ||
-    fail 'draft releases require axui.openwrt'
+    fail 'draft releases require keenproxy.openwrt'
 
 check_identity() {
     local release revision
@@ -39,18 +31,19 @@ check_identity() {
     [[ "$revision" == "$RELEASE_REVISION" ]] || fail 'tag no longer points to the built commit'
 }
 
-assets=(axui-source.tar.gz axui-notices.tar.gz install.sh BUILD_INFO.txt)
+assets=(keenproxy-source.tar.gz keenproxy-notices.tar.gz install.sh BUILD_INFO.txt)
 if [[ "$RELEASE_BOOTSTRAP" == true ]]; then assets+=(bootstrap.sh); fi
-if [[ "$RELEASE_ENTWARE_CONTROLLER" == true ]]; then assets+=(S99axui); fi
-if [[ "$RELEASE_SBOM" == true ]]; then assets+=(axui.spdx.json); fi
+if [[ "$RELEASE_ENTWARE_CONTROLLER" == true ]]; then assets+=(S99keenproxy); fi
+if [[ "$RELEASE_SBOM" == true ]]; then assets+=(keenproxy.spdx.json); fi
 read -ra architectures <<< "$RELEASE_ARCHITECTURES"
 for arch in "${architectures[@]}"; do
     [[ "$arch" =~ ^(amd64|386|armv5|arm64|mipsle|mipsbe)$ ]]
-    for variant in "${variants[@]}"; do
-        assets+=("axui-${variant}linux-$arch")
-    done
+    assets+=("keenproxy-linux-$arch" "keenproxy-lite-linux-$arch")
+    if [[ "${RELEASE_MICRO:-false}" == true ]]; then
+        assets+=("keenproxy-micro-linux-$arch")
+    fi
 done
-if [[ "$RELEASE_NATIVE" == true ]]; then assets+=(axui.openwrt); fi
+if [[ "$RELEASE_NATIVE" == true ]]; then assets+=(keenproxy.openwrt); fi
 [[ "$(awk '{ print $2 }' SHA256SUMS | LC_ALL=C sort)" == "$(printf '%s\n' "${assets[@]}" | LC_ALL=C sort)" ]] ||
     fail 'checksum manifest does not list exactly the expected files'
 sha256sum --check --strict SHA256SUMS
@@ -116,6 +109,13 @@ for name in "${assets[@]}"; do
 done
 if [[ "$RELEASE_RECOVERY" == false ]]; then
     [[ "$(jq length <<< "$remote")" == "${#assets[@]}" ]] || fail 'draft contains unexpected assets'
+    # Read the pinned files from the tag, but never run tools from it.
+    (
+        cd "$workflow_root/release-source"
+        [[ "$(git rev-parse HEAD)" == "$RELEASE_REVISION" ]] ||
+            fail 'promotion preflight checkout does not match the built commit'
+        python3 -I "$workflow_root/tools/update-presets.py" --check
+    )
 fi
 check_identity
 if [[ "$RELEASE_RECOVERY" == false ]]; then

@@ -11,10 +11,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/compile"
-	"github.com/n0namenull/axui/internal/dnsfront"
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/compile"
+	"github.com/ordo-systems/keen-proxy/internal/dnsfront"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 type scopeRecoveryRunner struct {
@@ -30,7 +30,7 @@ func (r *scopeRecoveryRunner) Run(ctx context.Context, input, name string, args 
 	if name == "nft" {
 		if input != "" {
 			r.nft = input
-			if strings.Contains(input, "table ip axui_scope {") {
+			if strings.Contains(input, "table ip keenproxy_scope {") {
 				r.scopePresent = true
 			} else {
 				r.removeAttempts++
@@ -156,7 +156,7 @@ func TestScopeTopologyDNSAddressLossGuardsWithoutRemovingOrdinaryRules(t *testin
 		t.Fatalf("scope was not fenced after losing its DNS address:\n%s", runner.nft)
 	}
 	if d.eng.Generation() != core || d.dns != ordinaryDNS || runner.detaches != 0 ||
-		!strings.Contains(runner.restoreInput, "-A AXUI_TCP -i br-work -s 192.168.7.0/24 -p tcp -j REDIRECT") {
+		!strings.Contains(runner.restoreInput, "-A KEENPROXY_TCP -i br-work -s 192.168.7.0/24 -p tcp -j REDIRECT") {
 		t.Fatalf("ordinary interception was disrupted by losing only the DNS address:\n%s", runner.restoreInput)
 	}
 }
@@ -180,6 +180,36 @@ func TestScopeApplyRebindGuardsBeforePublicationWithoutDetachingJumps(t *testing
 	}
 	if !strings.Contains(runner.nft, " drop") || strings.Contains(runner.nft, " dnat to ") {
 		t.Fatalf("Apply did not fence the old scope before rebinding:\n%s", runner.nft)
+	}
+}
+
+func TestScopeColdStartupRejectsMissingDNSAddress(t *testing.T) {
+	cfg := scopeRecoveryConfig(t, 10594)
+	cfg.Intercept.Mode = model.InterceptTProxy
+	cfg.Intercept.TCPPort = 10595
+	runner := &scopeRecoveryRunner{}
+	d := newMemoryDaemon(t, writeSavedConfig(t, cfg), runner)
+	t.Cleanup(d.shutdown)
+	d.tproxyProbe = func(context.Context) netfilter.TProxyReadiness {
+		return netfilter.TProxyReadiness{State: netfilter.TProxyReady}
+	}
+	d.readTopology = func(cfg *model.Config) (netfilter.Topology, error) {
+		return netfilter.Topology{
+			Ingress:          netfilter.IngressSelection{Interfaces: cfg.LAN.IngressInterfaces()},
+			ScopeUnavailable: "scoped DNS listen address is not assigned to ingress",
+		}, nil
+	}
+	var activationErr error
+	d.mu.Lock()
+	blocked, err := d.startLocked(t.Context(), func(ctx context.Context, cfg *model.Config) error {
+		activationErr = d.applyLocked(ctx, cfg)
+		return activationErr
+	})
+	d.mu.Unlock()
+	if err != nil || blocked == nil || !errors.Is(activationErr, compile.ErrOpenWrtScopeTopology) ||
+		runner.applyCalls != 0 || d.Status(t.Context()).DNS != "" {
+		t.Fatalf("startup with no scoped DNS address was not rejected before activation: blocked=%t err=%v activation=%v",
+			blocked != nil, err, activationErr)
 	}
 }
 

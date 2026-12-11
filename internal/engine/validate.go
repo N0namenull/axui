@@ -8,7 +8,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	sjson "github.com/sagernet/sing/common/json"
 
-	"github.com/n0namenull/axui/internal/awg"
+	"github.com/ordo-systems/keen-proxy/internal/awg"
 )
 
 // Validate checks schemas and constructors without starting listeners, polling,

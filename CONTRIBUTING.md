@@ -1,12 +1,12 @@
-# Contributing to AxUI
+# Contributing to KeenProxy
 
-AxUI welcomes contributors from around the world. Useful contributions include router compatibility reports, reproducible routing tests, protocol integration, accessibility, translations, and clearer documentation.
+KeenProxy welcomes contributors from around the world. Useful contributions include router compatibility reports, reproducible routing tests, protocol integration, accessibility, translations, and clearer documentation.
 
 ## Start with a reproducible case
 
 Describe the expected behavior, actual behavior, commit/build tags, router architecture, firmware, and relevant kernel capabilities. Include a minimal synthetic configuration and the exact command or UI action that triggers the issue. Keep one issue or change focused on one problem.
 
-For failures on the router, include the exact command, relevant sanitized service log lines, configuration validation result, and observed DNS/TCP/UDP behavior. Include the approximate incident time and time zone. Review every attachment for secrets and private addresses.
+For failures on the router, use **Diagnostics → Diagnostics archive → Download ZIP** and review the archive before attaching it. Include the approximate incident time and time zone so maintainers can find the relevant records. See the [archive guide](docs/en/troubleshooting.md#download-the-diagnostic-zip).
 
 Never attach real private keys, passwords, tokens, connection URLs, complete production YAML, unreviewed support exports, or browsing histories. A hostname or process being reachable does not prove that a tunnel transfers application data successfully.
 
@@ -16,7 +16,7 @@ For a router-specific report, explain how you retained access and restored the p
 
 See the root [README](README.md) for toolchain requirements and build commands. Go build tags are significant: an untagged test run does not exercise the normal protocol registry. Frontend dependencies are locked with npm; use `npm ci`.
 
-Download dependencies with `go mod download` before Go commands; no Git submodules are required. The root `go.mod` pins the embedded engine and corresponding dependency forks through versioned `replace` directives. To upgrade, select an exact release, verify dependency revisions, update the pins together, and review `go.sum`. Makefile and CI select Go 1.27.4 from the root `go` directive, which also declares the language floor.
+Download dependencies with `go mod download` before Go commands; no Git submodules are required. The root `go.mod` pins sing-box-lx `v1.14.4-lx.37` and the four corresponding dependency forks through versioned `replace` directives. To upgrade, select an exact release, verify its four dependency revisions, update all five pins together, and review `go.sum`. Makefile and CI select Go 1.27.4 from the root `go` directive, which also declares the language floor.
 
 The main code boundaries are:
 
@@ -26,9 +26,9 @@ The main code boundaries are:
 | `internal/compile` | Deterministic sing-box/rule-set/firewall-plan generation |
 | `internal/daemon` | Runtime lifecycle, applying changes, recovery, and health |
 | `internal/netfilter` | Owned iptables chains and policy-routing lifecycle |
-| `internal/dnsfront`, `domaincache` | DNS transport and bounded observations |
-| `internal/engine`, `links` | Embedded VLESS engine and link parsing |
-| `internal/api`, `stats` | Authenticated management and bounded runtime telemetry |
+| `internal/dnsfront`, `domaincache`, `filterlist` | DNS transport, bounded observations, and DNS-only filtering |
+| `internal/engine`, `links`, `trusttunnel` | Embedded engine and protocol/client adaptation |
+| `internal/api`, `journal`, `stats` | Authenticated management, journals, and telemetry |
 | `web/src` | Typed API client, shared draft state, and Vue interface |
 
 ## Make the smallest verifiable change
@@ -51,7 +51,7 @@ CGO_ENABLED=0 make test
 CGO_ENABLED=0 make vet
 make test-race
 make check-secrets
-cd web && npm test && npm run build:micro
+cd web && npm test && npm run build
 ```
 
 CI scans for leaked credentials with gitleaks. A pull request scans only the commits on that branch, including commits whose change was removed later. A run on `main` scans every commit reachable from `main`. Both include changes that exist only in a merge commit, and a range whose endpoints are not commits fails instead of passing. `make check-secrets` runs that main-style scan locally. The scans catch accidental leaks; they are not a security gate. A pull request runs the workflow, `tools/scan-secrets.sh`, and the gitleaks policy from its own checkout, so it can change what is scanned. Code-owner review of those files is the control against a deliberate bypass. A clean scan does not replace a manual review of configuration and Git history. Do not commit a detectable fixture: deleting it in a later commit does not remove it from the scan.
@@ -60,7 +60,7 @@ The Entware service tests use a C compiler (`cc`) on Linux to build a small test
 
 For routing, DNS, or firewall behavior, also run `make integration` with Docker. This uses a privileged disposable container; review the Makefile and test script before running it. Changes to separate tools should be tested from their own Go modules as appropriate.
 
-Public local application builds (`make build` and `make build-router`) require `make memory`, including under parallel make. The CI-only target `make build-router-ci` compiles the same router artifacts and does not certify memory. The gate runs the production VLESS daemon in a 128 MiB container without swap, verifies TCP/UDP traffic and 10 Apply operations, and fails when any daemon RSS sample or lifetime VmHWM exceeds 64 MiB. Run `make memory-regression-unit` for the gate's own contract tests. Preserve phase samples, transfer/Apply evidence, and failed results; never relax a threshold solely to pass a change. See the [memory gate contract](docs/en/development.md#memory-regression-gate). Docker absence is a failure for a gated local build, not a bypass. CI reports **Micro 128 MiB** and **Router builds** as independent jobs and does not use `make -o`. Legacy release recovery retains the tagged source's original gates. Required-status configuration is separate; see [RELEASING.md](RELEASING.md).
+Public local application builds (`make build`, `make build-router`, and `make build-router-lite`) require `make memory-regression` and `make memory-stress`, including under parallel make. The CI-only targets `make build-router-ci` and `make build-router-lite-ci` compile the same router artifacts and do not certify memory. The fixed accepted main checkpoint `e6a1a1d`, application-equivalent to the accepted `37d196c` build, and candidate run identical synthetic WireGuard workloads in disposable Linux containers; a separate short candidate-only AWG scenario records traffic and memory and is not the continuous stress gate. The stress gate builds only the current daemon, gives it a 320 MiB Go soft budget, and fails when RSS or lifetime `VmHWM` reaches 384 MiB or verified load is too low. Run `make memory-regression-unit` for the gate's own contract tests. Preserve phase samples, transfer/Apply evidence, and failed results; never relax a threshold or rebase the baseline solely to pass a change. See the [memory gate contract](docs/en/development.md#memory-regression-gate) for the explicit acceptance rationale. Docker absence is a failure for a gated local build, not a bypass. CI reports **Memory regression**, **AWG stress (320 MiB)**, and **Router builds** as independent jobs and does not use `make -o`. Do not pass `make -o memory-stress` or `make -o memory-regression` locally. The tagged-source release asset job may use both flags only after the matching steps succeed in that same job. Required-status configuration is separate; see [RELEASING.md](RELEASING.md).
 
 For a comment-only change, executable-token comparison plus normal build/test checks can establish that behavior was preserved. Do not invent tests that only assert comment wording. Report unavailable checks and remaining failures explicitly.
 
@@ -70,7 +70,7 @@ Explain the concrete problem and resulting behavior. Include relevant validation
 
 ## Versioning and pull request titles
 
-AxUI uses [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`. Choose the bump by the effect on users, including configuration files, API, CLI, installation, and upgrades.
+KeenProxy uses [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`. Choose the bump by the effect on users, including configuration files, API, CLI, installation, and upgrades.
 
 | Change | Bump after 1.0.0 | Example |
 | --- | --- | --- |

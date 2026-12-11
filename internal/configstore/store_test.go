@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/compile"
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/compile"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 )
 
 const legacyFixture = `# The installer and older versions use this full format.
 schema_version: 1
-api: {listen: '127.0.0.1:8086', token_file: '/opt/etc/axui/token'}
+api: {listen: '127.0.0.1:8086', token_file: '/opt/etc/keenproxy/token'}
 lan: {interface: br0, wan: eth3}
 dns:
   route: direct
@@ -495,8 +495,8 @@ func TestUncertainSyncRetryDoesNotRotatePrevious(t *testing.T) {
 }
 
 func TestInterruptedProcessAndSharedReaderLock(t *testing.T) {
-	if action := os.Getenv("AXUI_CONFIGSTORE_TEST_ACTION"); action != "" {
-		path := os.Getenv("AXUI_CONFIGSTORE_TEST_PATH")
+	if action := os.Getenv("KEENPROXY_CONFIGSTORE_TEST_ACTION"); action != "" {
+		path := os.Getenv("KEENPROXY_CONFIGSTORE_TEST_PATH")
 		if action == "reader" {
 			if s, err := openStore(path, unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
 				if s != nil {
@@ -522,7 +522,7 @@ func TestInterruptedProcessAndSharedReaderLock(t *testing.T) {
 	run := func(t *testing.T, path, action string, exit int) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestInterruptedProcessAndSharedReaderLock$")
-		cmd.Env = append(os.Environ(), "AXUI_CONFIGSTORE_TEST_ACTION="+action, "AXUI_CONFIGSTORE_TEST_PATH="+path)
+		cmd.Env = append(os.Environ(), "KEENPROXY_CONFIGSTORE_TEST_ACTION="+action, "KEENPROXY_CONFIGSTORE_TEST_PATH="+path)
 		out, err := cmd.CombinedOutput()
 		var child *exec.ExitError
 		if exit == 0 && err == nil || errors.As(err, &child) && child.ExitCode() == exit {

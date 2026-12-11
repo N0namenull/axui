@@ -1,18 +1,20 @@
+//go:build keenproxy_micro
+
 package model
 
 import "testing"
 
 // TestMicroValidateVariant pins the micro configuration contract: one standalone
-// VLESS TCP link plus bounded domain/IP rules pass; every excluded feature and
-// every memory-budget ceiling is rejected with a field path.
+// AmneziaWG connection plus bounded domain/IP rules pass; every excluded
+// feature and every memory-budget ceiling is rejected with a field path.
 func TestMicroValidateVariant(t *testing.T) {
 	valid := func() *Config {
 		cfg := &Config{
 			Connections: []Connection{{
-				ID: "proxy", Type: ConnLink,
-				Link: "vless://b831381d-6324-4d53-ad4f-8cda48b30811@203.0.113.10:443?security=reality&sni=www.microsoft.com&pbk=tvZ2YiYXOGqFTXOZAqXFFaMhL1ABrjt1ggskfbbPVDU&sid=6ba85179&fp=chrome&type=tcp#micro",
+				ID: "awg", Type: ConnAmneziaWG,
+				AmneziaWG: "[Interface]\nPrivateKey = yAnPBz8MfwAAcP/TeWzYt7qo0JfOgOEh2t8Qn7QzpU0=\nAddress = 10.77.0.2/32\nMTU = 1280\n\n[Peer]\nPublicKey = wMjIyiHEwH6BmG3jZ0hR8YyY4JzP4b0YcJ0Y0b0YpU0=\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 0.0.0.0/0\n",
 			}},
-			Groups: []Group{{Name: "tunnel", Target: "proxy", Entries: []string{"example.com", "198.51.100.0/24"}}},
+			Groups: []Group{{Name: "tunnel", Target: "awg", Entries: []string{"example.com", "198.51.100.0/24"}}},
 			// Fresh configs create enabled built-ins; the installer YAML for
 			// micro explicitly disables them.
 			GeoIP: GeoIP{Databases: []GeoIPDatabase{{ID: "dbip", Enabled: false}}},
@@ -41,21 +43,12 @@ func TestMicroValidateVariant(t *testing.T) {
 		want string
 	}{
 		{"second connection", func(c *Config) {
-			c.Connections = append(c.Connections, Connection{ID: "second", Type: ConnLink, Link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.11:443?security=none"})
+			c.Connections = append(c.Connections, Connection{ID: "second", Type: ConnAmneziaWG})
 		}, "connections"},
 		{"wireguard type", func(c *Config) {
 			c.Connections[0].Type = ConnWireGuard
 		}, "connections[0]"},
-		{"amneziawg type", func(c *Config) {
-			c.Connections[0] = Connection{ID: "proxy", Type: ConnAmneziaWG, AmneziaWG: "[Interface]\nPrivateKey = yAnPBz8MfwAAcP/TeWzYt7qo0JfOgOEh2t8Qn7QzpU0=\nAddress = 10.77.0.2/32\nMTU = 1280\n\n[Peer]\nPublicKey = wMjIyiHEwH6BmG3jZ0hR8YyY4JzP4b0YcJ0Y0b0YpU0=\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 0.0.0.0/0\n"}
-		}, "connections[0]"},
-		{"non-VLESS link", func(c *Config) {
-			c.Connections[0].Link = "trojan://pw@203.0.113.10:443#x"
-		}, "connections[0]"},
-		{"disabled VLESS WebSocket", func(c *Config) {
-			c.Connections[0].Disabled = true
-			c.Connections[0].Link = "vless://11111111-2222-3333-4444-555555555555@203.0.113.10:443?type=ws"
-		}, "connections[0]"},
+		{"link type", func(c *Config) { c.Connections[0].Type = ConnLink }, "connections[0]"},
 		{"raw singbox type", func(c *Config) { c.Connections[0].Type = ConnSingBox }, "connections[0]"},
 		{"detour", func(c *Config) { c.Connections[0].Detour = "x" }, "detour"},
 		{"fallback", func(c *Config) { c.Connections[0].Fallback = "x" }, "fallback"},

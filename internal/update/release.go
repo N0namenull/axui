@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	latestReleaseURL = "https://api.github.com/repos/n0namenull/axui/releases/latest"
-	releaseTagURL    = "https://api.github.com/repos/n0namenull/axui/releases/tags/"
+	latestReleaseURL = "https://api.github.com/repos/ordo-systems/keen-proxy/releases/latest"
+	releaseTagURL    = "https://api.github.com/repos/ordo-systems/keen-proxy/releases/tags/"
 )
 
 var stable = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
@@ -35,39 +35,42 @@ func newer(candidate, current string) bool {
 	return false
 }
 
-// releaseReady verifies the sole supported build variant payload. Full and
-// Lite releases were retired; their differently named assets are never offered.
-func releaseReady(tag string, names []string, arch, platform string) bool {
+func releaseReady(tag string, names []string, variant, arch, platform string) bool {
 	if !stable.MatchString(tag) {
 		return false
 	}
-	binary := "axui-micro-linux-" + arch
+	binary := "keenproxy-linux-" + arch
+	if variant == "lite" {
+		binary = "keenproxy-lite-linux-" + arch
+	} else if variant == "micro" {
+		binary = "keenproxy-micro-linux-" + arch
+	}
 	if !slices.Contains(names, binary) || !slices.Contains(names, "SHA256SUMS") {
 		return false
 	}
 	switch platform {
 	case "", "entware":
-		return slices.Contains(names, "S99axui") && slices.Contains(names, "install.sh")
+		return slices.Contains(names, "S99keenproxy") && slices.Contains(names, "install.sh")
 	case "openwrt":
-		return slices.Contains(names, "axui.openwrt")
+		return slices.Contains(names, "keenproxy.openwrt")
 	default:
 		return false
 	}
 }
 
 // fetchLatest accepts only complete, stable releases from the official repository.
-func fetchLatest(ctx context.Context, client *http.Client, arch, platform string) (string, error) {
-	return fetchRelease(ctx, client, latestReleaseURL, arch, platform)
+func fetchLatest(ctx context.Context, client *http.Client, variant, arch, platform string) (string, error) {
+	return fetchRelease(ctx, client, latestReleaseURL, variant, arch, platform)
 }
 
-func fetchTagged(ctx context.Context, client *http.Client, tag, arch, platform string) (string, error) {
+func fetchTagged(ctx context.Context, client *http.Client, tag, variant, arch, platform string) (string, error) {
 	if !stable.MatchString(tag) {
 		return "", fmt.Errorf("invalid release tag")
 	}
-	return fetchRelease(ctx, client, releaseTagURL+tag, arch, platform)
+	return fetchRelease(ctx, client, releaseTagURL+tag, variant, arch, platform)
 }
 
-func fetchRelease(ctx context.Context, client *http.Client, releaseURL, arch, platform string) (string, error) {
+func fetchRelease(ctx context.Context, client *http.Client, releaseURL, variant, arch, platform string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseURL, nil)
 	if err != nil {
 		return "", err
@@ -81,10 +84,10 @@ func fetchRelease(ctx context.Context, client *http.Client, releaseURL, arch, pl
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("release check returned HTTP %d", resp.StatusCode)
 	}
-	return decodeRelease(resp.Body, arch, platform)
+	return decodeRelease(resp.Body, variant, arch, platform)
 }
 
-func decodeRelease(body io.Reader, arch, platform string) (string, error) {
+func decodeRelease(body io.Reader, variant, arch, platform string) (string, error) {
 	var release struct {
 		Tag        string `json:"tag_name"`
 		Draft      bool   `json:"draft"`
@@ -103,7 +106,7 @@ func decodeRelease(body io.Reader, arch, platform string) (string, error) {
 			names = append(names, asset.Name)
 		}
 	}
-	if release.Draft || release.Prerelease || !releaseReady(release.Tag, names, arch, platform) {
+	if release.Draft || release.Prerelease || !releaseReady(release.Tag, names, variant, arch, platform) {
 		return "", fmt.Errorf("latest stable release does not have the required assets")
 	}
 	return release.Tag, nil

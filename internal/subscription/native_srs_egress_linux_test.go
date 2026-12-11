@@ -1,4 +1,4 @@
-//go:build axui_netns
+//go:build keenproxy_netns
 
 package subscription
 

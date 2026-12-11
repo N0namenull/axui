@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 // ErrStartupNotBlocked means there is no saved startup activation to retry.
@@ -68,9 +68,6 @@ func (d *Daemon) RetrySavedTProxy(ctx context.Context) error {
 	}
 	if d.recoveryConfigStale {
 		return errRecoveryConfigStale
-	}
-	if err := d.cfg.ValidateVariant(); err != nil {
-		return err
 	}
 	return d.applyConfigLocked(ctx, d.cfg, false)
 }

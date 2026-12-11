@@ -10,13 +10,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/n0namenull/axui/internal/compile"
-	"github.com/n0namenull/axui/internal/configstore"
-	"github.com/n0namenull/axui/internal/engine"
-	"github.com/n0namenull/axui/internal/journal"
-	"github.com/n0namenull/axui/internal/microgeo"
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/catalog"
+	"github.com/ordo-systems/keen-proxy/internal/compile"
+	"github.com/ordo-systems/keen-proxy/internal/configstore"
+	"github.com/ordo-systems/keen-proxy/internal/engine"
+	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
 // ErrStaleConfig reports a PUT whose base revision no longer matches the
@@ -45,9 +45,9 @@ func (d *Daemon) revisionToken(seq uint64) string {
 func (d *Daemon) Apply(ctx context.Context, cfg *model.Config) error {
 	by, from := applyActor(ctx)
 	cfg.Defaults()
+	catalog.AutoUpdate(cfg)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	defer func() { d.candidateGeo = preparedGeo{} }()
 	if d.opt.InitialConfig != nil {
 		return ErrConfigStarting
 	}
@@ -59,6 +59,7 @@ func (d *Daemon) Apply(ctx context.Context, cfg *model.Config) error {
 		d.audit(by, "Configuration rejected", "config", "error", ErrPanelAccess.Error()+from)
 		return err
 	}
+	prepareSubscriptionChanges(d.cfg, cfg)
 	if err := cfg.ValidateDraft(); err != nil {
 		d.audit(by, "Configuration rejected", "config", "error", "validate configuration"+from)
 		return err
@@ -67,15 +68,36 @@ func (d *Daemon) Apply(ctx context.Context, cfg *model.Config) error {
 		d.audit(by, "Configuration rejected", "config", "error", err.Error()+from)
 		return err
 	}
-	// Resolve immutable inputs and compile before disturbing the active plan.
-	geo, err := d.prepareGeoLocked(ctx, cfg)
-	if err != nil {
-		d.audit(by, "Configuration rejected", "config", "error", "load Geo snapshots"+from)
-		return err
+	// Retained GeoSite IDs must keep their source and parser so existing group
+	// references cannot silently start following an ordinary SRS feed.
+	for _, source := range cfg.NativeRuleSets {
+		if prior, ok := nativeSRSSource(d.cfg, source.ID); ok && prior.GeoSiteTags != "" &&
+			(source.GeoSiteTags == "" || source.URL != prior.URL) {
+			err := errors.New("converting or retargeting GeoSite selections requires recreating them with new IDs")
+			d.audit(by, "Configuration rejected", "config", "error", err.Error()+from)
+			return err
+		}
 	}
-	if _, err := compile.Compile(compile.Input{Config: cfg, RuleSetDir: d.opt.RuleSetDir, Micro: model.Micro, Geo: geo}); err != nil {
+	// Compile first so protocol errors do not disturb the running configuration.
+	plan, err := compile.Compile(compile.Input{Config: cfg, RuleSetDir: d.opt.RuleSetDir, NativeRuleSetDir: d.nativeSRSDir, Micro: model.Micro})
+	if err != nil {
 		d.audit(by, "Configuration rejected", "config", "error", configFailureReason(atConfigStage(err, "compile configuration"))+from)
 		return err
+	}
+	if plan.BlockedRouterTransports {
+		raw, err := compile.ConnectionValidationConfig(cfg, model.Micro)
+		if err == nil {
+			err = engine.Validate(ctx, raw)
+		}
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			// Constructor errors may contain secrets from connection parameters.
+			err = errors.New("core rejected connection parameters: check type, required fields, and keys")
+			d.audit(by, "Configuration rejected", "config", "error", err.Error()+from)
+			return err
+		}
 	}
 	return d.applyConfigLocked(ctx, cfg, true)
 }
@@ -116,6 +138,10 @@ func (d *Daemon) applyConfigLocked(ctx context.Context, cfg *model.Config, save 
 		cfg = &candidate
 	}
 	by, from := applyActor(ctx)
+	if err := d.checkNativeSRS(cfg); err != nil {
+		d.audit(by, "Configuration rejected", "config", "error", err.Error()+from)
+		return atConfigStage(err, "native SRS preflight")
+	}
 	if err := d.openWrtScopePreflight(ctx, cfg); err != nil {
 		d.audit(by, "Configuration rejected", "config", "error", configFailureReason(err)+from)
 		return err
@@ -131,6 +157,12 @@ func (d *Daemon) applyConfigLocked(ctx context.Context, cfg *model.Config, save 
 	if err != nil {
 		d.audit(by, "Configuration rejected", "config", "error", configFailureReason(err)+from)
 		return err
+	}
+	if names := cfg.FakeIPNames(); len(names) != 0 {
+		if err := d.eng.CheckExistingFakeIPCapacity(names); err != nil {
+			d.audit(by, "Configuration rejected", "config", "error", configFailureReason(err)+from)
+			return err
+		}
 	}
 	prev := d.cfg
 	changes := configChanges(prev, cfg)
@@ -148,7 +180,7 @@ func (d *Daemon) applyConfigLocked(ctx context.Context, cfg *model.Config, save 
 		// Rollback must compile from the previous snapshot, not from draft ingress
 		// or a second ARP scan.
 		d.neighbors = neighbors
-		if errors.Is(err, compile.ErrIngressRuleBudget) || errors.Is(err, compile.ErrOpenWrtScopeTopology) || errors.Is(err, compile.ErrSubscriptionProfile) || errors.Is(err, microgeo.ErrSnapshot) ||
+		if errors.Is(err, compile.ErrIngressRuleBudget) || errors.Is(err, compile.ErrOpenWrtScopeTopology) || errors.Is(err, compile.ErrSubscriptionProfile) ||
 			compile.RejectedSavedConnection(err) != nil {
 			d.audit(by, "Configuration rejected", "config", "error", configFailureReason(err)+from)
 			return err
@@ -231,14 +263,27 @@ func (d *Daemon) applyConfigLocked(ctx context.Context, cfg *model.Config, save 
 		d.unsaved = cfg
 	}
 	cfg.Revision = d.nextRevisionLocked()
-	d.retireConnectionHistoryLocked(prev, cfg)
+	d.syncSubscriptionSourcesLocked(prev, cfg)
+	d.syncNativeSRSLocked(cfg)
+	d.trackRemovedConnectionsLocked(prev, cfg)
 	d.live.Store(cfg)
 	d.dnsAdmission.Resume()
 	d.recoveryConfigStale = false // The saved root and the retained configuration agree again.
 	if activation != nil {
 		d.startupBlocked = nil
+		d.startupNativeSRSRecovery = false
 		close(activation)
 	}
+	geoChanged := geoDownloadChanged(prev, cfg)
+	if geoChanged {
+		d.cancelGeoUpdateLocked(errGeoSuperseded)
+	}
+	if geoChanged || !slices.Equal(prev.GeoIP.Databases, cfg.GeoIP.Databases) {
+		// Check the new download policy and newly enabled databases promptly.
+		d.wakeGeo()
+	}
+	d.wakeSubs()
+	go d.refreshConnCountries(context.Background())
 	if saveErr != nil {
 		d.audit(by, "Configuration applied but not saved", "config", "warn", configstore.DiagnosticReason(saveErr)+from)
 		return fmt.Errorf("%w: %w", ErrConfigNotSaved, saveErr)
@@ -258,8 +303,8 @@ func (d *Daemon) applyConfigLocked(ctx context.Context, cfg *model.Config, save 
 	return nil
 }
 
-// finishRecoveryApplyLocked saves a management-only recovery without advancing
-// the retained snapshot on activation failure.
+// finishRecoveryApplyLocked saves a management-only recovery before spending
+// FakeIP slots, without advancing the retained snapshot on activation failure.
 func (d *Daemon) finishRecoveryApplyLocked(ctx context.Context, cfg *model.Config, save bool) error {
 	if err := d.applyAdmissionLocked(ctx); err != nil {
 		return err
@@ -269,7 +314,13 @@ func (d *Daemon) finishRecoveryApplyLocked(ctx context.Context, cfg *model.Confi
 			return atConfigStage(err, "save configuration: "+configstore.DiagnosticReason(err))
 		}
 	}
-	return nil
+	err := d.activateFakeIP()
+	if err != nil && save {
+		// Disk now holds cfg; saved retry must not use the retained snapshot.
+		d.recoveryConfigStale = true
+		return &savedRecoveryActivationError{cause: err}
+	}
+	return err
 }
 
 var errInstallInterception = errors.New("interception rules")
@@ -328,6 +379,7 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 		}
 		prepared = true
 		d.dnsAdmission.Suspend()
+		d.invalidateFakeIP()
 		d.dnsResumeAfterFirewall = false
 		if rebindScope {
 			// Fence only the scope. Leave the ordinary entry jumps in place across
@@ -342,6 +394,9 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 		// Publishing can change the old plan's dependencies before iptables.
 		d.planPending = false
 		d.resetDomainGeneration()
+		if prev != nil && (d.rollbackPending != nil || !slices.Equal(prev.GeoIP.Databases, cfg.GeoIP.Databases)) {
+			d.reloadGeoLocked(cfg)
+		}
 		d.cfg = cfg
 		d.coreRestarted = false
 		phase := timing.begin("publish rule sets")
@@ -353,7 +408,7 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 		}
 		return atConfigStage(err, "publish rule sets")
 	}
-	coreCtx := ctx
+	coreCtx := engine.WithPostStartHook(ctx, d.reselectWith)
 	if rebindScope {
 		coreCtx = engine.WithForcedRestart(coreCtx)
 	}
@@ -373,15 +428,20 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 	} else if restarted && prev != nil && d.startupBlocked == nil {
 		d.coreRestarted = true
 		d.log.Info("sing-box core restarted with new configuration")
+	} else if !restarted {
+		// A manual pick may change even when the compiled bytes do not.
+		d.reselectLocked()
 	}
 	d.dependenciesPending = false
 	d.domainFallback.Store(compile.NewDNSFallbackMatcher(cfg))
+	d.filters.Configure(cfg.Filters)
 
 	if d.dns == nil || d.rollbackPending != nil || rebindScope ||
 		(restarted && cfg.DNS.Route == "connection") ||
 		(cfg.OpenWrtScope != nil && d.dnsScoped == nil) ||
 		!reflect.DeepEqual(d.dnsPolicy.OpenWrtScope, cfg.OpenWrtScope) ||
 		(len(d.dnsPolicy.LAN.AdditionalInterfaces) != 0) != (len(cfg.LAN.AdditionalInterfaces) != 0) ||
+		(out.Plan.FakeIP && (d.dnsPolicy.LAN.Interface != cfg.LAN.Interface || d.dnsBoundIfIndex != topology.PrimaryIfIndex)) ||
 		dnsFrontendChanged(d.dnsPolicy.DNS, cfg.DNS) || dnsGroupsChanged(d.dnsPolicy.Groups, cfg.Groups) ||
 		!reflect.DeepEqual(dnsRouterVPNs(d.dnsPolicy, d.dnsPolicy.DNS), dnsRouterVPNs(cfg, cfg.DNS)) ||
 		(cfg.DNS.Route == "connection" && dnsOutboundPrefix(d.dnsPolicy, cfg.DNS.Connection) != dnsOutboundPrefix(cfg, cfg.DNS.Connection)) {
@@ -424,6 +484,10 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 	err = d.installFirewall(ctx)
 	timing.end("firewall", phase, err == nil)
 	if err != nil {
+		if errors.Is(err, engine.ErrFakeIPStore) {
+			d.dependenciesPending = true
+			return atConfigStage(err, "provision FakeIP address book")
+		}
 		if d.startupBlocked == nil && d.plan.OpenWrtScope == nil && !d.scopeMayExist {
 			if cleanupErr := d.removeFirewall(); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("remove failed interception: %w", cleanupErr))
@@ -436,17 +500,14 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 		d.commitMemoryLimit(cfg)
 	}
 	d.ndms.accepted = routing
-	if d.candidateGeo.cfg == cfg {
-		d.activeGeo = d.candidateGeo
-		d.candidateGeo = preparedGeo{}
-	}
 	applied = true
 	return nil
 }
 
-// applyCoreLocked starts or restarts the engine. The caller holds d.mu.
+// Every core start, including recovery and watchdog updates, must seed runtime
+// selections before admitting traffic. The caller holds d.mu.
 func (d *Daemon) applyCoreLocked(ctx context.Context, raw []byte) (bool, error) {
-	return d.eng.ApplyCtx(ctx, raw)
+	return d.eng.ApplyCtx(engine.WithPostStartHook(ctx, d.reselectWith), raw)
 }
 
 // dnsFrontendChanged ignores the firewall-only source exemptions.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/route/rule"
 )
@@ -40,7 +40,7 @@ func TestDNSFallbackOnlyWithoutDomain(t *testing.T) {
 func TestDuplicateGroupsDoNotDuplicateDNSDeclarations(t *testing.T) {
 	g := model.Group{Name: "same", Target: "direct", Entries: []string{"example.com"}}
 	cfg := &model.Config{Groups: []model.Group{g, g}}
-	sets, _, _, _ := groupRuleSets(cfg, t.TempDir(), "", nil)
+	sets, _, _, _ := groupRuleSets(cfg, t.TempDir(), "")
 	seen := map[string]bool{}
 	for _, set := range sets {
 		tag := set["tag"].(string)

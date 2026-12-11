@@ -6,8 +6,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/n0namenull/axui/internal/devices"
-	"github.com/n0namenull/axui/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/devices"
+	"github.com/ordo-systems/keen-proxy/internal/model"
 )
 
 // Device combines an ARP neighbor, configured client identity, and observed hostname.

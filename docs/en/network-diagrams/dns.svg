@@ -5,7 +5,7 @@
   <rect x="20" y="25" width="195" height="50" rx="10" fill="#ffffff" stroke="#85a490"/>
   <text x="117.5" y="56" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#19392a" font-weight="700">LAN device</text>
   <rect x="263" y="25" width="194" height="50" rx="10" fill="#e3f2d5" stroke="#85a490"/>
-  <text x="360.0" y="56" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#19392a" font-weight="700">AxUI DNS</text>
+  <text x="360.0" y="56" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#19392a" font-weight="700">KeenProxy DNS</text>
   <rect x="505" y="25" width="195" height="50" rx="10" fill="#ffffff" stroke="#85a490"/>
   <text x="602.5" y="56" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#19392a" font-weight="700">Upstream resolver</text>
   <path d="M215 42H262" fill="none" stroke="#4d6c58" stroke-width="2" marker-end="url(#arrow)"/>

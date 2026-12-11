@@ -10,24 +10,32 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n0namenull/axui/internal/devices"
-	"github.com/n0namenull/axui/internal/engine"
+	"github.com/ordo-systems/keen-proxy/internal/devices"
+	"github.com/ordo-systems/keen-proxy/internal/engine"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/option"
 	sjson "github.com/sagernet/sing/common/json"
 
-	"github.com/n0namenull/axui/internal/model"
-	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
+// Keys are valid base64 encodings of 32 zero bytes; no real keys are needed.
 const testYAML = `
 lan: {interface: br0, wan: eth3}
 dns: {upstreams: ["https://1.1.1.1/dns-query"]}
 intercept: {mode: tproxy}
 connections:
   - id: fi
-    type: link
-    link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.10:42820?security=none"
+    type: wireguard
+    wireguard:
+      private_key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      address: ["10.13.13.2/32"]
+      mtu: 1408
+      peer:
+        endpoint: 203.0.113.10:42820
+        public_key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        keepalive: 25
 groups:
   - {name: Foreign, target: fi, entries: ["youtube.com", "149.154.160.0/20"]}
   - {name: Ads, target: block, entries: ["ads.example.com"]}
@@ -42,16 +50,11 @@ clients:
 
 func compileWith(t *testing.T, phone string) Output {
 	t.Helper()
-	return compileAt(t, phone, "/var/axui")
-}
-
-func compileAt(t *testing.T, phone, ruleSetDir string) Output {
-	t.Helper()
 	cfg, err := model.Parse([]byte(testYAML))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := Compile(Input{Config: cfg, RuleSetDir: ruleSetDir, Micro: true, Neighbors: devices.Neighbors{
+	out, err := Compile(Input{Config: cfg, RuleSetDir: "/var/keenproxy", Neighbors: devices.Neighbors{
 		Unique: map[string]devices.ARPBinding{"02:00:00:00:00:10": {IP: netip.MustParseAddr(phone)}},
 	}})
 	if err != nil {
@@ -69,7 +72,7 @@ func TestLocalPresetIsNotARoutingRule(t *testing.T) {
 	}
 	const name = "local-preset-only.example"
 	cfg.LocalPresets = []model.LocalPreset{{ID: "local-list", Name: "Local", Entries: []string{name}}}
-	in := Input{Config: cfg, RuleSetDir: "/var/axui"}
+	in := Input{Config: cfg, RuleSetDir: "/var/keenproxy"}
 	local, err := Compile(in)
 	if err != nil {
 		t.Fatal(err)
@@ -87,17 +90,18 @@ func TestLocalPresetIsNotARoutingRule(t *testing.T) {
 	}
 }
 
-// The production registry must accept the generated rules and VLESS outbound.
+// sing-box must accept the schema, tag references, and WireGuard keys.
 func TestSingBoxAcceptsConfig(t *testing.T) {
+	out := compileTest(t)
 	dir := t.TempDir()
-	out := compileAt(t, "192.168.7.104", dir)
 	for name, raw := range out.RuleSets {
 		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	config := []byte(strings.ReplaceAll(string(out.SingBox), "/var/keenproxy/", dir+"/"))
 	ctx := engine.Context(context.Background())
-	opts, err := sjson.UnmarshalExtendedContext[option.Options](ctx, out.SingBox)
+	opts, err := sjson.UnmarshalExtendedContext[option.Options](ctx, config)
 	if err != nil {
 		t.Fatalf("sing-box could not parse configuration: %v\n%s", err, out.SingBox)
 	}
@@ -181,7 +185,7 @@ func TestPlanFromModel(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Error("VLESS server address must be in Bypass")
+		t.Error("WireGuard server address must be in Bypass")
 	}
 }
 
@@ -244,7 +248,7 @@ func TestCompileNoEligibleIngressInstallsNothing(t *testing.T) {
 		t.Fatalf("plan must keep source policy but no ingress: %+v", out.Plan)
 	}
 	rules := out.Plan.Render()
-	for _, forbidden := range []string{"-i ", "AXUI_DNS -i", "REDIRECT --to-ports 7901", "TPROXY"} {
+	for _, forbidden := range []string{"-i ", "KEENPROXY_DNS -i", "REDIRECT --to-ports 7901", "TPROXY"} {
 		if strings.Contains(rules, forbidden) {
 			t.Fatalf("empty eligible ingress rendered %q:\n%s", forbidden, rules)
 		}
@@ -540,7 +544,7 @@ func TestCompileLearnedPositiveUsesObservedIngress(t *testing.T) {
 	}
 }
 
-func TestVLESSFirewallBypassUsesOnlyIPv4(t *testing.T) {
+func TestWireGuardFirewallBypassUsesOnlyIPv4(t *testing.T) {
 	for _, tc := range []struct {
 		name, endpoint, host, bypass string
 	}{
@@ -549,24 +553,30 @@ func TestVLESSFirewallBypassUsesOnlyIPv4(t *testing.T) {
 		{"mapped", "[::ffff:203.0.113.10]:42820", "::ffff:203.0.113.10", "203.0.113.10/32"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := model.Parse([]byte(testYAML))
+			yaml := strings.Replace(testYAML, "endpoint: 203.0.113.10:42820", `endpoint: "`+tc.endpoint+`"`, 1)
+			cfg, err := model.Parse([]byte(yaml))
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg.Connections[0].Link = "vless://11111111-2222-3333-4444-555555555555@" + tc.endpoint
-			out, err := Compile(Input{Config: cfg, RuleSetDir: t.TempDir(), Micro: true})
+			out, err := Compile(Input{Config: cfg, RuleSetDir: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got := out.ServerHosts["fi"]; got != tc.host {
 				t.Errorf("ServerHosts[fi] = %q, want %q", got, tc.host)
 			}
-			var sb map[string]any
+			var sb struct {
+				Endpoints []struct {
+					Peers []struct {
+						Address string `json:"address"`
+					} `json:"peers"`
+				} `json:"endpoints"`
+			}
 			if err := json.Unmarshal(out.SingBox, &sb); err != nil {
 				t.Fatal(err)
 			}
-			if got := outboundByTag(t, sb, "fi")["server"]; got != tc.host {
-				t.Errorf("sing-box VLESS server = %v, want %q", got, tc.host)
+			if len(sb.Endpoints) != 1 || len(sb.Endpoints[0].Peers) != 1 || sb.Endpoints[0].Peers[0].Address != tc.host {
+				t.Errorf("sing-box lost WireGuard peer %q: %+v", tc.host, sb.Endpoints)
 			}
 			for _, prefix := range out.Plan.Bypass {
 				if !prefix.Addr().Is4() {
@@ -574,10 +584,10 @@ func TestVLESSFirewallBypassUsesOnlyIPv4(t *testing.T) {
 				}
 			}
 			rules := out.Plan.Render()
-			if !strings.Contains(rules, "-A AXUI_TCP -i br0 -s 192.168.7.0/24 -p tcp -j REDIRECT") {
+			if !strings.Contains(rules, "-A KEENPROXY_TCP -i br0 -s 192.168.7.0/24 -p tcp -j REDIRECT") {
 				t.Fatal("fixture must render interception for the IPv4 network")
 			}
-			if tc.bypass != "" && !strings.Contains(rules, "-A AXUI_TCP -d "+tc.bypass+" -j RETURN\n") {
+			if tc.bypass != "" && !strings.Contains(rules, "-A KEENPROXY_TCP -d "+tc.bypass+" -j RETURN\n") {
 				t.Errorf("IPv4 firewall missing peer bypass for %s", tc.bypass)
 			}
 		})
@@ -589,7 +599,7 @@ func TestPlanFromModelDNSBypassSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := Compile(Input{Config: cfg, RuleSetDir: "/var/axui"})
+	out, err := Compile(Input{Config: cfg, RuleSetDir: "/var/keenproxy"})
 	if err != nil {
 		t.Fatal(err)
 	}

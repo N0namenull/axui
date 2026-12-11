@@ -8,13 +8,20 @@ set -eu
 tags=$1
 shift
 
+# Derive the variant from the build tags so smoke.sh can skip the diagnostics,
+# ECH, subscription and failover checks the micro build does not expose.
+case "$tags" in
+    *keenproxy_micro*) kp_variant=micro ;;
+    *) kp_variant=full ;;
+esac
+
 arch=${KP_ENTWARE_ARCH:-arm64}
 case "$arch" in
 arm64)
     platform=linux/arm64
     feed=https://bin.entware.net/aarch64-k3.10
     goarch=arm64
-    image=axui-adguard-test-arm64
+    image=keenproxy-adguard-test-arm64
     ;;
 amd64)
     platform=linux/amd64
@@ -40,10 +47,10 @@ fetch_release() {
     shift 2
     release="$work/releases/$tag"
     mkdir -p "$release"
-    base="https://github.com/n0namenull/axui/releases/download/$tag"
+    base="https://github.com/ordo-systems/keen-proxy/releases/download/$tag"
     download "$base/SHA256SUMS" "$release/SHA256SUMS"
     (cd "$release" && printf '%s  SHA256SUMS\n' "$manifest_sha" | shasum -a 256 -c -)
-    for asset in axui-linux-arm64 S99axui install.sh "$@"; do
+    for asset in keenproxy-linux-arm64 S99keenproxy install.sh "$@"; do
         download "$base/$asset" "$release/$asset"
         (cd "$release" && awk -v asset="$asset" '$2 == asset' SHA256SUMS | shasum -a 256 -c -)
     done
@@ -55,16 +62,34 @@ if [ "$arch" = arm64 ]; then
     fetch_release v0.14.4 762699fe294bce0cf301964b7caf6c4f1fd6de775f380e3eba8f217e076f7f59 bootstrap.sh
 fi
 
-CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -tags "$tags" -o "$work/axui" ./cmd/axui
-CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/probe" ./test/netns/microprobe
-CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/peer" ./test/netns/sbserver
-"$@" run ./test/memory/testdata/geoip "$work/geo-inputs"
-geo_sums=$PWD/test/memory/testdata/geoip/SHA256SUMS
-(cd "$work/geo-inputs" && shasum -a 256 -c "$geo_sums")
-docker run --rm --init --privileged --platform "$platform" \
-    -e "KP_ENTWARE_FEED=$feed" -e "KP_ENTWARE_ARCH=$arch" \
-    -v "$work:/binaries:ro" -v "$PWD/test/entware:/work:ro" \
-    -v "$PWD/test/netns/micro.sh:/micro.sh:ro" \
-    -v "$PWD/test/entware/geo-service.sh:/platform-service.sh:ro" \
-    -v "$PWD/tools/S99axui:/platform-controller:ro" \
-    debian:bookworm-slim sh /micro.sh entware
+CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -tags "$tags" -o "$work/keenproxy" ./cmd/keenproxy
+CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" test -c -tags "$tags" -o "$work/keenproxy-detour-test" ./internal/engine
+
+if [ "$arch" = amd64 ] && [ "$kp_variant" != micro ]; then
+    docker run --rm --init --privileged --platform "$platform" \
+        -e "KP_ENTWARE_FEED=$feed" -e "KP_ENTWARE_ARCH=$arch" \
+        --mount "type=bind,source=$work/keenproxy,target=/work/keenproxy,readonly" \
+        --mount "type=bind,source=$work/keenproxy-detour-test,target=/work/keenproxy-detour-test,readonly" \
+        --mount "type=bind,source=$PWD/test/entware/topology.sh,target=/work/topology.sh,readonly" \
+        --mount "type=bind,source=$PWD/test/entware/opkg-retry.sh,target=/work/opkg-retry.sh,readonly" \
+        --mount "type=bind,source=$PWD/test/entware/download.sh,target=/work/download.sh,readonly" \
+        --mount "type=bind,source=$PWD/test/entware/ech.sh,target=/work/ech.sh,readonly" \
+        "$image" sh /work/ech.sh
+    exit
+fi
+
+CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/udp-probe" ./test/netns/udp-probe
+docker build --platform "$platform" --build-arg DEBIAN_BASE=arm64v8/debian:bookworm-slim -t "$image" \
+    -f test/netns/adguard.Dockerfile test/netns
+docker run --rm --init --privileged --platform "$platform" -e "KP_ENTWARE_FEED=$feed" -e "KP_ENTWARE_ARCH=$arch" -e "KP_VARIANT=$kp_variant" \
+    --mount "type=bind,source=$work/keenproxy,target=/work/keenproxy,readonly" \
+    --mount "type=bind,source=$work/keenproxy-detour-test,target=/work/keenproxy-detour-test,readonly" \
+    --mount "type=bind,source=$work/udp-probe,target=/work/udp-probe,readonly" \
+    --mount "type=bind,source=$PWD/test/netns/udp-ports.sh,target=/work/udp-ports.sh,readonly" \
+    --mount "type=bind,source=$work/releases,target=/work/releases,readonly" \
+    --mount "type=bind,source=$PWD/tools,target=/work/tools,readonly" \
+    --mount "type=bind,source=$PWD/test/entware/topology.sh,target=/work/topology.sh,readonly" \
+    --mount "type=bind,source=$PWD/test/entware/opkg-retry.sh,target=/work/opkg-retry.sh,readonly" \
+    --mount "type=bind,source=$PWD/test/entware/download.sh,target=/work/download.sh,readonly" \
+    --mount "type=bind,source=$PWD/test/entware/smoke.sh,target=/work/smoke.sh,readonly" \
+    "$image" sh /work/smoke.sh

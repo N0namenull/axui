@@ -4,14 +4,14 @@
     "target": "firewall",
     "action": "Interception rules restored",
     "result": "warn",
-    "details": "Synthetic diagnostic record; trigger: not recorded; before: nat/PREROUTING -> AXUI_TCP; iptables: Couldn't load target 'AXUI_TCP': No such file or directory; outcome: restored"
+    "details": "Synthetic diagnostic record; trigger: not recorded; before: nat/PREROUTING -> KEENPROXY_TCP; iptables: Couldn't load target 'KEENPROXY_TCP': No such file or directory; outcome: restored"
   },
   {
     "actor": "watchdog",
     "target": "firewall",
     "action": "Interception rules not restored",
     "result": "error",
-    "details": "Synthetic diagnostic record; trigger: netfilter_hook; before: nat/PREROUTING -> AXUI_TCP; iptables: Couldn't load target 'AXUI_TCP': No such file or directory; outcome: verify_failed",
+    "details": "Synthetic diagnostic record; trigger: netfilter_hook; before: nat/PREROUTING -> KEENPROXY_TCP; iptables: Couldn't load target 'KEENPROXY_TCP': No such file or directory; outcome: verify_failed",
     "firewall": {
       "trigger": "netfilter_hook",
       "outcome": "verify_failed",
@@ -19,15 +19,15 @@
       "before": {
         "table": "nat",
         "chain": "PREROUTING",
-        "target": "AXUI_TCP",
+        "target": "KEENPROXY_TCP",
         "exit_code": 2,
         "reason": "command_failed",
-        "error": "iptables: Couldn't load target 'AXUI_TCP': No such file or directory"
+        "error": "iptables: Couldn't load target 'KEENPROXY_TCP': No such file or directory"
       },
       "after": {
         "table": "filter",
         "chain": "FORWARD",
-        "target": "AXUI_QUIC",
+        "target": "KEENPROXY_QUIC",
         "exit_code": 2,
         "reason": "command_failed",
         "error": "iptables: synthetic verification failure"
@@ -39,7 +39,7 @@
     "target": "firewall",
     "action": "Interception rules restored",
     "result": "warn",
-    "details": "Synthetic diagnostic record; trigger: watchdog; before: nat/PREROUTING -> AXUI_TCP; iptables: Couldn't load target 'AXUI_TCP': No such file or directory; outcome: restored",
+    "details": "Synthetic diagnostic record; trigger: watchdog; before: nat/PREROUTING -> KEENPROXY_TCP; iptables: Couldn't load target 'KEENPROXY_TCP': No such file or directory; outcome: restored",
     "firewall": {
       "trigger": "watchdog",
       "outcome": "restored",
@@ -47,10 +47,10 @@
       "before": {
         "table": "nat",
         "chain": "PREROUTING",
-        "target": "AXUI_TCP",
+        "target": "KEENPROXY_TCP",
         "exit_code": 2,
         "reason": "command_failed",
-        "error": "iptables: Couldn't load target 'AXUI_TCP': No such file or directory"
+        "error": "iptables: Couldn't load target 'KEENPROXY_TCP': No such file or directory"
       }
     }
   },
@@ -59,7 +59,7 @@
     "target": "firewall",
     "action": "Interception rules restored",
     "result": "warn",
-    "details": "Synthetic diagnostic record; trigger: netfilter_hook; before: nat/PREROUTING -> AXUI_TCP; iptables: Couldn't load target 'AXUI_TCP': No such file or directory; outcome: restored",
+    "details": "Synthetic diagnostic record; trigger: netfilter_hook; before: nat/PREROUTING -> KEENPROXY_TCP; iptables: Couldn't load target 'KEENPROXY_TCP': No such file or directory; outcome: restored",
     "firewall": {
       "trigger": "netfilter_hook",
       "outcome": "restored",
@@ -67,10 +67,10 @@
       "before": {
         "table": "nat",
         "chain": "PREROUTING",
-        "target": "AXUI_TCP",
+        "target": "KEENPROXY_TCP",
         "exit_code": 2,
         "reason": "command_failed",
-        "error": "iptables: Couldn't load target 'AXUI_TCP': No such file or directory"
+        "error": "iptables: Couldn't load target 'KEENPROXY_TCP': No such file or directory"
       }
     }
   }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # ------------------------------------------------------------------------------
-#  AxUI probe — inspect router kernel and firmware capabilities
+#  KeenProxy probe — inspect router kernel and firmware capabilities
 #
 #  Read-only by default; active checks require an explicit --active flag.
 #  Active checks create temporary probe-owned objects:
@@ -33,7 +33,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-[ -z "${OUT}" ] && OUT="/opt/tmp/axui-probe-$(date +%Y%m%d-%H%M%S).txt"
+[ -z "${OUT}" ] && OUT="/opt/tmp/keenproxy-probe-$(date +%Y%m%d-%H%M%S).txt"
 mkdir -p "$(dirname "${OUT}")" 2>/dev/null
 
 PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -43,7 +43,7 @@ export PATH
 F_TPROXY=unknown; F_SOCKET=unknown; F_SET=unknown; F_TUN=unknown
 F_REDIRECT=unknown; F_LOCAL_ROUTE=unknown; F_ALIAS=unknown; F_IPSET_TIMEOUT=unknown
 F_IPV6=unknown; F_ARCH=unknown; F_MEM_MB=unknown; F_FW=unknown
-FACTS=/tmp/axui-probe-facts.$$
+FACTS=/tmp/keenproxy-probe-facts.$$
 
 have() { command -v "$1" >/dev/null 2>&1; }
 fact() { echo "$1=$2" >> "${FACTS}"; }
@@ -228,12 +228,12 @@ probe_misc() {
 # ------------------------------------------------------------------------------
 # Active checks
 # ------------------------------------------------------------------------------
-P_CHAIN=AXUIPROBE
-P_SET=axuiprobe
+P_CHAIN=KEENPROXYPROBE
+P_SET=keenproxyprobe
 # BusyBox ip accepts numeric table IDs only up to 255.
 P_TABLE=201
 P_MARK=0x7a7a0000/0xffff0000
-P_TUN=axuiprb0
+P_TUN=keenproxyprb0
 P_ALIAS=""
 
 cleanup() {
