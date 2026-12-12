@@ -318,12 +318,14 @@ def parse_hwm(text):
 
 
 def read_memory(text):
+    # Parse VmHWM first so a missing or below-RSS value raises StressError
+    # before scenario.parse_status can raise ScenarioError for the same condition.
+    hwm = parse_hwm(text)
     row = scenario.parse_status(text)
-    row["hwm_bytes"] = parse_hwm(text)
-    if row["hwm_bytes"] < row["rss_bytes"]:
+    row["hwm_bytes"] = hwm
+    if hwm < row["rss_bytes"]:
         raise StressError("VmHWM below current RSS")
     return row
-
 
 def exceeds_rss(row, limit=HARD_RSS_BYTES):
     """VmHWM is the ceiling. Current RSS alone can miss a spike between samples."""

@@ -53,13 +53,10 @@ def parse_status(text):
     rss, anon = values.get("VmRSS:", 0), values.get("RssAnon:", 0)
     if not 0 < anon <= rss:
         raise ScenarioError("missing or inconsistent procfs RSS/anonymous RSS")
-    # VmHWM is optional here: some procfs readers omit it. stress.read_memory
-    # requires it and enforces the ceiling; parse_status stays fail-soft so the
-    # RSS/anon contract is unchanged.
-    hwm = values.get("VmHWM:")
-    if hwm is not None and hwm < rss:
-        raise ScenarioError("VmHWM below current RSS")
-    return {"rss_bytes": rss, "anon_bytes": anon, "hwm_bytes": hwm}
+    # VmHWM is optional here; stress.read_memory requires it and enforces the
+    # ceiling. parse_status stays fail-soft on VmHWM so the RSS/anon contract
+    # is unchanged for callers that only need RSS.
+    return {"rss_bytes": rss, "anon_bytes": anon, "hwm_bytes": values.get("VmHWM:")}
 
 
 def phase_metrics(samples):
