@@ -235,8 +235,10 @@ jobs:
       - name: Micro 128 MiB gate
         run: |
           # Older drafts checked out through source_ref may lack the micro
-          # targets; only certify the micro gate when it exists.
-          if make -qp memory-micro >/dev/null 2>&1; then
+          # targets; only certify the micro gate when it exists. make -qp
+          # returns 1 for out-of-date PHONY prerequisites, so grep the
+          # Makefile instead of relying on make's exit code.
+          if grep -q '^memory-micro:' Makefile; then
             make memory-micro
           else
             echo 'No memory-micro target in this revision; skipping the micro gate.'
@@ -288,8 +290,9 @@ jobs:
       - name: Router cross-builds
         run: |
           # Older drafts checked out through source_ref may lack the micro
-          # targets; build them only when they exist.
-          if make -qp build-router-micro-ci >/dev/null 2>&1; then
+          # targets; build them only when they exist. make -qp returns 1 for
+          # out-of-date PHONY prerequisites, so grep the Makefile instead.
+          if grep -q 'build-router-micro-ci:' Makefile; then
             make build-router-ci build-router-lite-ci build-router-micro-ci
           else
             make build-router-ci build-router-lite-ci
