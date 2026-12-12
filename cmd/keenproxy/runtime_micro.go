@@ -12,16 +12,16 @@ import (
 
 // configureRuntime installs the micro runtime defaults for a 128 MiB router.
 // Explicit GOMEMLIMIT, GOGC, and GOMAXPROCS environment values are respected;
-// the production defaults are 48 MiB soft GC budget, 20 GC percent, and at
+// the production defaults are a 32 MiB soft GC budget, 10 GC percent, and at
 // most two Ps. The hard 64 MiB RSS/VmHWM gate is certified separately.
 func configureRuntime() {
 	if _, ok := os.LookupEnv("GOMEMLIMIT"); !ok {
-		limit := int64(48 << 20)
+		limit := int64(32 << 20)
 		debug.SetMemoryLimit(limit)
 		microMemoryLimit = &limit
 	}
 	if _, ok := os.LookupEnv("GOGC"); !ok {
-		debug.SetGCPercent(20)
+		debug.SetGCPercent(10)
 	}
 	if _, ok := os.LookupEnv("GOMAXPROCS"); !ok {
 		runtime.GOMAXPROCS(min(2, runtime.GOMAXPROCS(0)))

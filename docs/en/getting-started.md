@@ -74,7 +74,7 @@ The experimental **micro** profile is a maximally lightweight build for routers 
 
 - **One AmneziaWG connection.** The engine registers only AmneziaWG plus direct/block routing; subscriptions, failover, other protocols, FakeIP, GeoIP databases, remote filter lists, and presets are not available. Configuration validation rejects them with an exact field path instead of silently dropping them.
 - **Bounded configuration.** At most one connection, 16 groups, 1024 total entries, 32 networks, and 128 clients. Exceeding a limit fails validation; nothing is truncated.
-- **Bounded runtime memory.** Production defaults cap the Go memory limit at 48 MiB with a 20% GC trigger and cap `GOMAXPROCS` at 2 (the scheduler's parallelism); the daemon is gated under a 128 MiB router container without swap with RSS and lifetime peak at most 64 MiB. Caches, journals, and statistics are reduced accordingly.
+- **Bounded runtime memory.** Production defaults cap the Go memory limit at 32 MiB with a 10% GC trigger and cap `GOMAXPROCS` at 2 (the scheduler's parallelism); the daemon is gated under a 128 MiB router container without swap with RSS and lifetime peak at most 64 MiB. Caches, journals, and statistics are reduced accordingly.
 - **Minimal panel.** The web panel keeps status, the single connection, routing groups, clients, and basic settings. Update, diagnostics, journals, and other excluded sections are not present.
 - **Separate artifacts.** Micro builds ship as `keenproxy-micro-linux-<arch>` and install with `--micro`; the `full` and `lite` profiles keep their protocols and memory budgets.
 
