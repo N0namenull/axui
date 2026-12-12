@@ -408,3 +408,29 @@ func TestMemoryLimitDefaultAndExplicitOff(t *testing.T) {
 		})
 	}
 }
+
+// Options.MemoryLimitMiB pins the variant soft GC budget before the daemon
+// captures its baseline, so a micro build keeps the budget configureRuntime
+// installed instead of clearing it back to unlimited.
+func TestMemoryLimitOptionSetsBaseline(t *testing.T) {
+	holdMemoryLimit(t)
+	debug.SetMemoryLimit(math.MaxInt64)
+	limit := int64(48)
+	d := New(Options{
+		ConfigPath:     filepath.Join(t.TempDir(), "config.yaml"),
+		RuleSetDir:     t.TempDir(),
+		ARPPath:        filepath.Join(t.TempDir(), "arp"),
+		Firewall:       &netfilter.Firewall{Run: &gateRunner{}, IPTables: "iptables", Restore: "iptables-restore"},
+		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		WatchInterval:  time.Hour,
+		MemoryLimitMiB: &limit,
+		SingBoxLog:     os.DevNull,
+	})
+	requireLimit(t, 48*memoryMiB)
+	if d.memoryBaseline != 48*memoryMiB {
+		t.Fatalf("memoryBaseline = %d, want %d", d.memoryBaseline, 48*memoryMiB)
+	}
+	if d.memoryDefault != 48*memoryMiB {
+		t.Fatalf("memoryDefault = %d, want %d", d.memoryDefault, 48*memoryMiB)
+	}
+}
