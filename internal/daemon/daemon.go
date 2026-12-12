@@ -51,15 +51,10 @@ type Options struct {
 	WatchInterval time.Duration // watchdog interval for firewall and neighbor checks
 	Firewall      *netfilter.Firewall
 	Log           *slog.Logger
-	Journals      journal.Set // nil creates in-memory journals
-	SingBoxLog    string      // sing-box log destination (see engine.LogOutput)
-	NativeOpenWrt bool        // native controller permits probing for an orphaned nft scope on startup
-	// MemoryLimitMiB is the variant's soft GC memory budget in MiB, applied by
-	// New before the daemon captures its baseline. The micro build sets 48 so
-	// daemon.New preserves the budget configureRuntime installed instead of
-	// clearing it back to unlimited. Nil leaves the process limit untouched.
-	MemoryLimitMiB *int64
-	DeviceNames    func(context.Context, map[string]netip.Addr) map[string]devices.Name // optional local name source
+	Journals      journal.Set                                                          // nil creates in-memory journals
+	SingBoxLog    string                                                               // sing-box log destination (see engine.LogOutput)
+	NativeOpenWrt bool                                                                 // native controller permits probing for an orphaned nft scope on startup
+	DeviceNames   func(context.Context, map[string]netip.Addr) map[string]devices.Name // optional local name source
 	// OnStartupBlocked runs under the daemon lock once management-only startup
 	// is initialized and residual interception rules are confirmed removed.
 	// It must return promptly without calling daemon methods.
@@ -217,9 +212,6 @@ type Daemon struct {
 // It captures the current process memory limit and does not start listeners
 // or install interception rules.
 func New(opt Options) *Daemon {
-	if opt.MemoryLimitMiB != nil {
-		debug.SetMemoryLimit(*opt.MemoryLimitMiB << 20)
-	}
 	baseline := debug.SetMemoryLimit(-1)
 	memoryDefault := baseline
 	if baseline == math.MaxInt64 && os.Getenv("GOMEMLIMIT") == "" {

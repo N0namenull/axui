@@ -14,10 +14,7 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/journal"
 )
 
-// memoryLimit, gcPercent, and maxProcs read back the runtime state installed
-// by configureRuntime in a helper subprocess. They must not run in the test
-// binary: debug.SetMemoryLimit(-1) and debug.SetGCPercent(-1) clear the very
-// limits under test and would disable GC for the rest of the process.
+// Read the runtime settings in a subprocess because SetGCPercent(-1) disables GC.
 func memoryLimit() int64 { return debug.SetMemoryLimit(-1) }
 
 func gcPercent() int { return debug.SetGCPercent(-1) }
@@ -43,15 +40,7 @@ func TestMicroRuntime(t *testing.T) {
 func runRuntimeReport(t *testing.T, extraEnv ...string) (int64, int, int) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMicroRuntime$")
-	env := []string{"KEENPROXY_RUNTIME_REPORT=1"}
-	for _, key := range []string{"GOMEMLIMIT", "GOGC", "GOMAXPROCS"} {
-		if _, ok := os.LookupEnv(key); !ok {
-			continue
-		}
-		env = append(env, key+"="+os.Getenv(key))
-	}
-	env = append(env, extraEnv...)
-	cmd.Env = env
+	cmd.Env = append([]string{"KEENPROXY_RUNTIME_REPORT=1"}, extraEnv...)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("runtime helper failed: %v; output %q", err, out)

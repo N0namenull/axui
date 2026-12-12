@@ -16,9 +16,7 @@ import (
 // most two Ps. The hard 64 MiB RSS/VmHWM gate is certified separately.
 func configureRuntime() {
 	if _, ok := os.LookupEnv("GOMEMLIMIT"); !ok {
-		limit := int64(32 << 20)
-		debug.SetMemoryLimit(limit)
-		microMemoryLimit = &limit
+		debug.SetMemoryLimit(32 << 20)
 	}
 	if _, ok := os.LookupEnv("GOGC"); !ok {
 		debug.SetGCPercent(10)
@@ -27,12 +25,6 @@ func configureRuntime() {
 		runtime.GOMAXPROCS(min(2, runtime.GOMAXPROCS(0)))
 	}
 }
-
-// microMemoryLimit is the micro variant's soft GC memory budget in bytes. It
-// matches the GOMEMLIMIT configureRuntime installs when the environment does
-// not override it, so daemon.New preserves the same limit instead of clearing
-// it back to unlimited. A full or lite build leaves this nil.
-var microMemoryLimit *int64
 
 // newJournals creates bounded journals for micro. Routes stay memory-only with
 // 256 entries; Audit and System keep small 256 KiB files so Entware retains

@@ -152,7 +152,6 @@ func main() {
 		InitialConfig: cfg,
 		Firewall:      fw, Log: log, Journals: journals, SingBoxLog: singBoxLog(journals[journal.System], log),
 		NativeOpenWrt:    nativeOpenWrt,
-		MemoryLimitMiB:   microMemoryLimit,
 		OnStartupActive:  onStartupActive,
 		OnStartupBlocked: onStartupBlocked,
 	})
