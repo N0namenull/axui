@@ -9,7 +9,7 @@ case "$1" in
         ;;
     openwrt)
         grep -F "$KP_OPENWRT_VERSION" /etc/openwrt_release
-        mkdir -p /var/lock
+        mkdir -p /var/lock /var/run
         opkg update
         opkg install ip-full iptables-nft iptables-mod-tproxy curl
         ipt=$(command -v iptables)
