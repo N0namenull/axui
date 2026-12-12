@@ -17,17 +17,17 @@ import (
 	"github.com/sagernet/sing-box/dns/transport/local"
 	"github.com/sagernet/sing-box/protocol/block"
 	"github.com/sagernet/sing-box/protocol/direct"
-	"github.com/sagernet/sing-box/protocol/wireguard"
+	"github.com/sagernet/sing-box/protocol/vless"
 )
 
 // BuildVariant identifies the protocol registry compiled into this executable.
 const BuildVariant = "micro"
 
 // Context registers only what a 128 MiB router needs: redirect/tproxy
-// interception and a direct inbound, direct and block outbounds, the AmneziaWG
-// endpoint, and UDP/TCP/TLS/HTTPS DNS transports with hosts/local fallbacks.
-// include.*, subscription egress, FakeIP, selector/urltest groups, SOCKS,
-// VLESS, Trojan, Shadowsocks, TrustTunnel, and XHTTP are deliberately absent;
+// interception and a direct inbound, direct, VLESS, and block outbounds,
+// and UDP/TCP/TLS/HTTPS DNS transports with hosts/local
+// fallbacks. include.*, subscription egress, FakeIP, selector/urltest groups,
+// SOCKS, Trojan, Shadowsocks, TrustTunnel, and XHTTP are deliberately absent;
 // their configurations fail validation as unknown types. QUIC is not included.
 func Context(ctx context.Context) context.Context {
 	in := inbound.NewRegistry()
@@ -37,9 +37,9 @@ func Context(ctx context.Context) context.Context {
 	out := outbound.NewRegistry()
 	direct.RegisterOutbound(out)
 	block.RegisterOutbound(out)
+	vless.RegisterOutbound(out)
 
 	ep := endpoint.NewRegistry()
-	wireguard.RegisterEndpoint(ep)
 
 	dnsReg := dns.NewTransportRegistry()
 	transport.RegisterUDP(dnsReg)

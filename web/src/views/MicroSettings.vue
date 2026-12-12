@@ -2,11 +2,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NInput, NSelect } from 'naive-ui'
-import { store, selectableTargets } from '../store'
+import { store, selectableConnections, selectableTargets } from '../store'
 
 const { t } = useI18n()
 const cfg = computed(() => store.state.config!)
 const targetOptions = computed(() => selectableTargets(null, false))
+// The DNS tunnel route selects a routing connection; direct/block are not
+// eligible here (the model rejects them).
+const dnsConnectionOptions = computed(() => selectableConnections(cfg.value.dns.connection))
 
 const dnsRouteOptions = computed(() => [
   { label: t('features.dnsDirect'), value: 'direct' },
@@ -65,7 +68,7 @@ function setDnsRoute(route: '' | 'direct' | 'connection') {
       </div>
       <div v-if="cfg.dns.route === 'connection'" class="row">
         <label>{{ t('settings.dnsConnectionInvalid') }}</label>
-        <NSelect v-model:value="cfg.dns.connection" :options="targetOptions" />
+        <NSelect v-model:value="cfg.dns.connection" :options="dnsConnectionOptions" />
       </div>
     </section>
 

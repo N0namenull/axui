@@ -56,13 +56,23 @@ fetch_release() {
     done
 }
 
-if [ "$arch" = arm64 ]; then
+if [ "$arch" = arm64 ] && [ "$kp_variant" != micro ]; then
     # Pin the SHA256SUMS digests published by the GitHub release asset API.
     fetch_release v0.9.2 272fb8393c1b2c332bbf8ba719ac81d338bb79a8679666dafa39c2ac3d733506
     fetch_release v0.14.4 762699fe294bce0cf301964b7caf6c4f1fd6de775f380e3eba8f217e076f7f59 bootstrap.sh
 fi
 
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -tags "$tags" -o "$work/keenproxy" ./cmd/keenproxy
+if [ "$kp_variant" = micro ]; then
+    CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/probe" ./test/netns/microprobe
+    CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/peer" ./test/netns/sbserver
+    docker run --rm --init --privileged --platform "$platform" \
+        -e "KP_ENTWARE_FEED=$feed" -e "KP_ENTWARE_ARCH=$arch" \
+        -v "$work:/binaries:ro" -v "$PWD/test/entware:/work:ro" \
+        -v "$PWD/test/netns/micro.sh:/micro.sh:ro" \
+        debian:bookworm-slim sh /micro.sh entware
+    exit
+fi
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" test -c -tags "$tags" -o "$work/keenproxy-detour-test" ./internal/engine
 
 if [ "$arch" = amd64 ] && [ "$kp_variant" != micro ]; then

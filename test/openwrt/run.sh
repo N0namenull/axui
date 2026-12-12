@@ -52,7 +52,7 @@ cleanup() {
             "$work/$legacy/keenproxy-linux-arm64" "$work/$legacy/keenproxy.openwrt" &&
             rmdir "$work/$legacy" || rc=1
     fi
-    rm -f "$work/$rootfs" "$work/keenproxy" "$work/keenproxy-detour-test" "$work/udp-probe" &&
+    rm -f "$work/$rootfs" "$work/keenproxy" "$work/keenproxy-detour-test" "$work/udp-probe" "$work/probe" "$work/peer" &&
         rmdir "$work" || rc=1
     exit "$rc"
 }
@@ -73,6 +73,15 @@ done
     awk '$2 ~ /^(bootstrap\.sh|keenproxy\.openwrt|keenproxy-linux-arm64)$/' SHA256SUMS | shasum -a 256 -c -
 )
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -tags "$tags" -o "$work/keenproxy" ./cmd/keenproxy
+if [ "$kp_variant" = micro ]; then
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/probe" ./test/netns/microprobe
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/peer" ./test/netns/sbserver
+    docker import --platform linux/arm64 --change "LABEL keenproxy.openwrt.owner=$owner" "$work/$rootfs" "$image" >/dev/null
+    docker run --rm --init --privileged --name "$owner" --label "keenproxy.openwrt.owner=$owner" \
+        -e "KP_OPENWRT_VERSION=$version" -v "$work:/binaries:ro" \
+        -v "$PWD/test/netns/micro.sh:/micro.sh:ro" "$image" /bin/sh /micro.sh openwrt
+    exit
+fi
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" test -c -tags "$tags" -o "$work/keenproxy-detour-test" ./internal/engine
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/udp-probe" ./test/netns/udp-probe
 docker import --platform linux/arm64 --change "LABEL keenproxy.openwrt.owner=$owner" "$work/$rootfs" "$image" >/dev/null

@@ -2,9 +2,9 @@
 # See internal/engine/registry_lite.go for the curated registry.
 PROTO_TAGS := with_utls,with_wireguard,with_awg,with_gvisor,with_xhttp,with_trusttunnel
 TAGS ?= with_quic,$(PROTO_TAGS)
-# Micro build: AWG-only engine with the reduced registry and bounded runtime.
+# Micro build: VLESS over TCP with optional TLS or Reality.
 # See internal/engine/registry_micro.go and internal/model/variant_micro.go.
-MICRO_GO_TAGS := keenproxy_lite,keenproxy_micro,with_wireguard,with_awg,with_gvisor
+MICRO_GO_TAGS := keenproxy_lite,keenproxy_micro,with_utls
 MICRO_TAGS := $(MICRO_GO_TAGS),ui
 LDFLAGS := -s -w -buildid=
 ifneq ($(RELEASE_VERSION),)
@@ -145,7 +145,7 @@ build-router-lite build-router-lite-ci: web
 	CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat $(GO) build -tags $(LITE_TAGS) -trimpath -ldflags "$(LDFLAGS)" -o dist/keenproxy-lite-linux-mipsle ./cmd/keenproxy
 	CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat $(GO) build -tags $(LITE_TAGS) -trimpath -ldflags "$(LDFLAGS)" -o dist/keenproxy-lite-linux-mipsbe ./cmd/keenproxy
 
-# Micro build: AWG-only engine, hardened limits, bounded runtime, minimal UI.
+# Micro build: VLESS-only engine, hardened limits, bounded runtime, minimal UI.
 # See internal/engine/registry_micro.go and internal/model/variant_micro.go.
 build-router-micro: memory-micro
 build-router-micro build-router-micro-ci: web-micro

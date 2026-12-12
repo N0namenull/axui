@@ -57,15 +57,15 @@ func runRuntimeReport(t *testing.T, extraEnv ...string) (int64, int, int) {
 }
 
 // TestMicroRuntimeDefaults pins the production micro runtime defaults:
-// 32 MiB soft GC budget, 10 GC percent, and at most two Ps, without any
+// 48 MiB soft GC budget, 20 GC percent, and at most two Ps, without any
 // environment overrides.
 func TestMicroRuntimeDefaults(t *testing.T) {
 	limit, gc, procs := runRuntimeReport(t)
-	if limit != 32<<20 {
-		t.Errorf("memory limit = %d, want %d", limit, 32<<20)
+	if limit != 48<<20 {
+		t.Errorf("memory limit = %d, want %d", limit, 48<<20)
 	}
-	if gc != 10 {
-		t.Errorf("GC percent = %d, want 10", gc)
+	if gc != 20 {
+		t.Errorf("GC percent = %d, want 20", gc)
 	}
 	if procs > 2 {
 		t.Errorf("GOMAXPROCS = %d, want at most 2", procs)

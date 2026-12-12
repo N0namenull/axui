@@ -260,6 +260,21 @@ jobs:
             .agents-work/memory-regression/*/cleanup.log
             .agents-work/memory-regression/*/exit-code
 
+      - name: Compare AWG and VLESS on the same lite binary
+        if: github.event_name == 'workflow_dispatch'
+        run: make memory-protocols
+      - name: Preserve protocol comparison
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: protocols-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            .agents-work/memory-regression/*/results/protocols*
+            .agents-work/memory-regression/*/manifest.txt
+
   router:
     name: Router builds
     if: ${{ !inputs.skip_payload_builds }}
@@ -294,6 +309,9 @@ jobs:
           # out-of-date PHONY prerequisites, so grep the Makefile instead.
           if grep -q 'build-router-micro-ci:' Makefile; then
             make build-router-ci build-router-lite-ci build-router-micro-ci
+            for arch in amd64 386 armv5 arm64 mipsle mipsbe; do
+              test "$(stat -c %s dist/keenproxy-micro-linux-$arch)" -lt "$(stat -c %s dist/keenproxy-lite-linux-$arch)"
+            done
           else
             make build-router-ci build-router-lite-ci
           fi
@@ -388,6 +406,14 @@ jobs:
         env:
           KP_OPENWRT_VERSION: '24.10.6'
         run: make integration-openwrt
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Micro OpenWrt
+        run: |
+          if grep -q '^integration-openwrt-micro:' Makefile; then
+            make integration-openwrt-micro
+          fi
 
   entware:
     name: Entware integration (${{ matrix.arch }})
@@ -425,6 +451,16 @@ jobs:
       - env:
           KP_ENTWARE_ARCH: ${{ matrix.arch }}
         run: make integration-entware
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Micro Entware
+        env:
+          KP_ENTWARE_ARCH: ${{ matrix.arch }}
+        run: |
+          if grep -q '^integration-entware-micro:' Makefile; then
+            make integration-entware-micro
+          fi
 
   # Pull requests scan only their own commits. main scans every commit
   # reachable from main. tools/scan-secrets.sh pins the MIT gitleaks binary;

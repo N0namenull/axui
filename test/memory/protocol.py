@@ -47,6 +47,7 @@ SAMPLE_INTERVAL = 0.2
 INTERCEPT_PORT_BASE = 17901
 API = "http://127.0.0.1:8086"
 VLESS_UUID = "11111111-2222-3333-4444-555555555555"
+VLESS_HOST = "198.51.100.2"
 TAG = "cmp1"
 FEED = "protocol-comparison"
 DAEMON_ENV = {"GOMAXPROCS": "2", "GOGC": "20", "GOMEMLIMIT": "48MiB"}
@@ -175,9 +176,8 @@ def new_result(protocol, run):
             "applied_intercept_ports": []}
 
 
-def guarded(protocol, run, output, state, body):
+def guarded(result, output, state, body):
     """Publish the result and always clean up, even when teardown fails too."""
-    result = new_result(protocol, run)
     error = None
     try:
         body(result)
@@ -197,6 +197,7 @@ def guarded(protocol, run, output, state, body):
             cleanup.close()
         except Exception as exc:
             result.setdefault("cleanup_error", str(exc))
+            result["success"] = False
             error = error or exc
     try:
         scenario.save_json(output, result)
@@ -374,7 +375,7 @@ def server_configuration(protocol):
     The standalone echo server (scenario.echo_server) already owns the raw
     TCP/UDP echo on TARGETS:PORT, so this peer must not bind an echo inbound on
     the same address and port; doing so collides with the standalone listener.
-    The VLESS server listens on TARGETS[0]:VLESS_PORT on its own socket.
+    The peer is on the WAN link, not behind the unreachable echo routes.
     """
     server = {"log": {"level": "warn"},
               "outbounds": [{"type": "direct", "tag": "direct"}],
@@ -382,7 +383,7 @@ def server_configuration(protocol):
     if protocol == "vless":
         # Plain TCP VLESS without TLS keeps the comparison off the external network.
         server["inbounds"] = [{"type": "vless", "tag": "vless-server",
-                               "listen": scenario.TARGETS[0], "listen_port": scenario.VLESS_PORT,
+                               "listen": VLESS_HOST, "listen_port": scenario.VLESS_PORT,
                                "users": [{"uuid": VLESS_UUID}]}]
     elif protocol == "amneziawg":
         server["endpoints"] = [awg_endpoint()]
@@ -427,7 +428,7 @@ def awg_connection():
 
 def vless_connection(server=None, port=None):
     return {"id": TAG, "type": "singbox",
-            "outbound": {"type": "vless", "server": server or scenario.TARGETS[0],
+            "outbound": {"type": "vless", "server": server or VLESS_HOST,
                          "server_port": port or scenario.VLESS_PORT, "uuid": VLESS_UUID}}
 
 
@@ -458,17 +459,14 @@ class ProtocolFixture(scenario.Fixture):
         # server from it and writes the daemon host PID back through it.
         self.handshake = handshake
 
-    def launch(self, namespace, label, *args, **kwargs):
-        if label == "keenproxy":
-            return None
-        return super().launch(namespace, label, *args, **kwargs)
-
     def setup(self):
         # The router container nsenters into the netns this fixture creates;
         # publish its name and config path through the shared /results mount so
         # the entrypoint can find them, then wait for the daemon's host PID.
-        scenario.command(["ip", "netns", "add", self.router])
-        self.ip(self.router, "link", "set", "lo", "up")
+        for name in (self.router, self.client, self.wan):
+            scenario.command(["ip", "netns", "add", name])
+            self.cleanup.add(lambda name=name: self.remove_namespace(name))
+            self.ip(name, "link", "set", "lo", "up")
         for name, peer, address, remote in ((self.client, "lan0", "192.168.77.1/24", "192.168.77.10/24"),
                                            (self.wan, "wan0", "198.51.100.1/24", "198.51.100.2/24")):
             self.ip(self.router, "link", "add", peer, "type", "veth", "peer", "name", "eth0", "netns", name)
@@ -480,7 +478,7 @@ class ProtocolFixture(scenario.Fixture):
         self.execute(self.router, "sysctl", "-w", "net.ipv4.ip_forward=1")
         for target in scenario.TARGETS:
             self.ip(self.wan, "addr", "add", target + "/32", "dev", "lo")
-        if not Path("/dev/net/tun").exists():
+        if self.protocol == "amneziawg" and not Path("/dev/net/tun").exists():
             Path("/dev/net").mkdir(parents=True, exist_ok=True)
             os.mknod("/dev/net/tun", 0o20666, os.makedev(10, 200))
         self.launch(self.wan, "echo", sys.executable, self.script, "_echo", self.directory / "server-active.json")
@@ -488,6 +486,7 @@ class ProtocolFixture(scenario.Fixture):
         # The router container is a separate mount namespace: it reads the config
         # and server from the shared results directory, so they live there, not
         # under the container-local /tmp working directory.
+        self.handshake.mkdir(parents=True, exist_ok=True)
         config_path, server_path = self.handshake / "config.yaml", self.handshake / "server.json"
         # JSON is a YAML subset, accepted by the normal daemon loader.
         scenario.save_json(config_path, config)
@@ -508,35 +507,35 @@ class ProtocolFixture(scenario.Fixture):
                            {"namespace": self.router, "holder_pid": holder.pid})
         self.cleanup.add(lambda: (self.handshake / "request.json").unlink(missing_ok=True))
         self.daemon_pid = self.wait_daemon_pid()
+        self.cleanup.add(lambda: stop_daemon(self.daemon_pid))
         require_live(self.daemon_pid)
-        require_daemon_env(self.daemon_pid)
+        self.check_environment(self.daemon_pid)
+        scenario.wait_for(self.ready, READY_TIMEOUT, "daemon API and interception rules")
+
+    check_environment = staticmethod(require_daemon_env)
 
     def wait_daemon_pid(self, seconds=READY_TIMEOUT):
-        """Wait for the router container to write the daemon's host PID."""
-        started = time.monotonic()
-        while time.monotonic() - started < seconds:
-            try:
-                value = json.loads((self.handshake / "daemon-pid.json").read_text())
-                pid = int(value["pid"])
-            except (FileNotFoundError, ValueError, KeyError):
-                time.sleep(0.2)
-                continue
-            return pid
-        raise ProtocolError("timed out waiting for the measured daemon host PID")
+        """Docker's init PID survives both execs. Never sample the shell or holder."""
+        pid = self.args.router_pid
+        proc = Path("/proc") / str(pid)
+        if pid <= 1 or not self.args.router_id or self.args.router_id not in (proc / "cgroup").read_text():
+            raise ProtocolError("measured PID does not belong to the router cgroup")
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if (proc / "exe").samefile(self.args.binary):
+                return pid
+            time.sleep(0.1)
+        raise ProtocolError("router did not exec the measured binary")
 
     def healthy(self):
+        super().healthy()
         return require_live(self.daemon_pid)
-
-    def api(self, path, value=None):
-        # The API listens inside the holder's network namespace, reached here
-        # through the router netns exec that scenario.Fixture.api uses.
-        return super().api(path, value)
 
     def configuration(self):
         connection = awg_connection() if self.protocol == "amneziawg" \
             else vless_connection()
         config = {"schema_version": 1,
-                  "api": {"listen": "127.0.0.1:8086", "token_file": str(self.directory / "token")},
+                  "api": {"listen": "127.0.0.1:8086", "token_file": str(self.handshake / "token")},
                   "lan": {"interface": "lan0", "wan": "wan0"},
                   "dns": {"listen": "0.0.0.0:5354", "upstreams": ["udp://198.51.100.2:53"],
                           "fallback": "198.51.100.2:53"},
@@ -551,33 +550,40 @@ class ProtocolFixture(scenario.Fixture):
         return config, server_configuration(self.protocol)
 
 
-def run(args):
+def run(args, result, fixture_type=ProtocolFixture, check_sample=None, verify_routing=None):
+    """Keep the load and Apply sequence identical for comparison and certification."""
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     cleanup = scenario.Cleanup()
     directory = Path("/tmp") / ("keenproxy-protocol-" + uuid.uuid4().hex)
-    # The router container is a separate mount namespace; it reads the config,
-    # server, and token from this shared results directory and writes the daemon
-    # host PID back through it.
+    # The router reads configuration through a shared mount, not the controller's /tmp.
     handshake = Path(args.handshake).resolve()
     state = {"cleanup": cleanup, "directory": directory, "handshake": handshake}
-    fixture = ProtocolFixture(args, directory, handshake, cleanup)
-    state["fixture"] = fixture
+    fixture = fixture_type(args, directory, handshake, cleanup)
     cleanup.add(lambda: shutil.rmtree(handshake) if handshake.exists() else None)
 
     def preserve():
         if directory.exists():
             shutil.copytree(directory, output.with_suffix(".artifacts"))
+            if (handshake / "daemon.log").exists():
+                shutil.copyfile(handshake / "daemon.log", output.with_suffix(".artifacts") / "daemon.log")
     cleanup.add(lambda: shutil.rmtree(directory) if directory.exists() else None)
     cleanup.add(preserve)
 
     def body(result):
-        result["holder_pid"] = fixture.holder_pid
         directory.mkdir()
         fixture.setup()
+        result["holder_pid"] = fixture.holder_pid
         pid = fixture.daemon_pid
         result["daemon_pid"] = pid
         rows = result["samples"]
+
+        def summarize(name):
+            samples = rows[name]
+            if check_sample:
+                for row in samples:
+                    check_sample(row, name)
+            result["phases"][name] = phase_metrics(samples)
 
         def phase(name, seconds, observe):
             samples = rows.setdefault(name, [])
@@ -585,18 +591,22 @@ def run(args):
             measure_phase(samples, seconds,
                           lambda: memory_sample(pid, name), observe,
                           stop_checks=(fixture.healthy,))
-            metrics = phase_metrics(samples)
-            metrics["elapsed_seconds"] = round(time.monotonic() - started, 3)
-            result["phases"][name] = metrics
+            summarize(name)
+            result["phases"][name]["elapsed_seconds"] = round(time.monotonic() - started, 3)
 
         phase("idle", IDLE_SECONDS, lambda: fixture.stats())
         traffic = launch_traffic(fixture)
         wait_ready(fixture, traffic)
         before = read_state(traffic[1])
+        started = time.monotonic()
         phase("loaded", LOAD_SECONDS,
               lambda: validate_load(read_state(traffic[1]), time.monotonic()))
         after = read_state(traffic[1])
         result["traffic"]["loaded_verified_bytes"] = after["tcp_bytes"] - before["tcp_bytes"]
+        bps = int(result["traffic"]["loaded_verified_bytes"] * 8 / (time.monotonic() - started))
+        result["traffic"]["verified_bps"] = bps
+        if bps < result["settings"].get("minimum_bps", 0):
+            raise ProtocolError(f"verified throughput {bps} bps below required minimum")
         stop_traffic(fixture, traffic)
         wait_drained(fixture)
         phase("drained", DRAIN_SECONDS, lambda: require_server_drained(fixture))
@@ -612,15 +622,19 @@ def run(args):
             result["apply_count"] += 1
             result["applied_intercept_ports"].append([tcp, udp])
             wait_port(fixture, tcp)
+        if verify_routing:
+            result["routing"] = {}
+            verify_routing(fixture, result["routing"])
         sampler.close()
-        result["phases"]["reapplied"] = phase_metrics(rows["reapplied"])
+        rows["reapplied"].append(memory_sample(pid, "reapplied"))
+        summarize("reapplied")
         final = read_state(traffic[1])
         validate_final(final)
         result["traffic"]["tcp_bytes"] = final["tcp_bytes"]
         result["traffic"]["udp_bytes"] = final["udp_bytes"]
         require_live(pid)
 
-    return guarded(args.scenario, args.run, output, state, body)
+    return guarded(result, output, state, body)
 
 
 def launch_traffic(fixture):
@@ -685,19 +699,19 @@ def main():
         return protocol_traffic(sys.argv[2], sys.argv[3])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
+    parser.add_argument("--router-pid", type=int, required=True)
+    parser.add_argument("--router-id", required=True)
     parser.add_argument("--server", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--scenario", choices=("amneziawg", "vless"), required=True)
     parser.add_argument("--run", type=int, choices=(1, 2, 3), required=True)
-    parser.add_argument("--handshake", required=True,
-                        help="shared results directory; the router container reads the config "
-                             "from it and writes the daemon host PID back through it")
+    parser.add_argument("--handshake", required=True, help="shared router configuration directory")
     args = parser.parse_args()
     def interrupted(signum, frame):
         raise ProtocolError("protocol run interrupted by signal " + str(signum))
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
-    run(args)
+    run(args, new_result(args.scenario, args.run))
     return 0
 
 

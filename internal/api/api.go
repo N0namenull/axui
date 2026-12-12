@@ -129,13 +129,10 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/devices", s.auth(s.devices))
 	mux.Handle("GET /api/interfaces", s.auth(s.interfaces))
 	mux.Handle("GET /api/stats", s.auth(s.stats))
-	mux.Handle("POST /api/amnezia/import", s.auth(s.amneziaImport))
+	// Amnezia import is registered by the full builds; the micro build
+	// registers only the VLESS link parser (routes_micro.go).
 	s.registerExtraRoutes(mux)
 }
-
-// registerExtraRoutes is the variant hook. The default build registers the full
-// feature surface in routes_default.go; the micro build registers nothing extra
-// in routes_micro.go, so those paths fall through to the /api/ 404 handler.
 
 // lanOnly accepts private, loopback, and link-local peers based on RemoteAddr.
 func (s *Server) lanOnly(next http.Handler) http.Handler {
@@ -439,7 +436,7 @@ func (s *Server) parseLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link := strings.TrimSpace(req.Link)
-	if strings.HasPrefix(link, "tt://") {
+	if !model.Micro && strings.HasPrefix(link, "tt://") {
 		outbound, err := trusttunnel.ParseOutbound(link)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -460,6 +457,10 @@ func (s *Server) parseLink(w http.ResponseWriter, r *http.Request) {
 	o, err := links.Parse(link)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if model.Micro && (o["type"] != "vless" || o["transport"] != nil) {
+		writeError(w, http.StatusUnprocessableEntity, "micro supports only VLESS over TCP")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

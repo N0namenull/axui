@@ -2,7 +2,11 @@
 
 package model
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/ordo-systems/keen-proxy/internal/links"
+)
 
 // Micro reports whether this build is the keenproxy_micro variant.
 const Micro = true
@@ -22,7 +26,7 @@ const (
 // reaches these rules. full and lite builds keep a no-op implementation in
 // variant_default.go.
 //
-// micro permits zero or one connection and only a standalone AmneziaWG profile
+// micro permits zero or one connection and only a standalone VLESS TCP link
 // (Disabled keeps the profile without activating it). It rejects every other
 // protocol, detour, fallback, subscription, filter, preset, GeoSite, Native SRS,
 // FakeIP, country/category selector, NDMS and OpenWrt scope feature, and every
@@ -34,8 +38,12 @@ func (c *Config) ValidateVariant() error {
 	for i := range c.Connections {
 		cn := &c.Connections[i]
 		where := fmt.Sprintf("connections[%d] %q", i, cn.ID)
-		if cn.Type != ConnAmneziaWG {
-			return fmt.Errorf("%s: type %q is not supported in micro; only amneziawg is allowed", where, cn.Type)
+		if cn.Type != ConnLink {
+			return fmt.Errorf("%s: type %q is not supported in micro; only link is allowed", where, cn.Type)
+		}
+		out, err := links.Parse(cn.Link)
+		if err != nil || out["type"] != "vless" || out["transport"] != nil {
+			return fmt.Errorf("%s: link: only a VLESS TCP link is allowed in micro", where)
 		}
 		if cn.Detour != "" {
 			return fmt.Errorf("%s: detour is not supported in micro", where)

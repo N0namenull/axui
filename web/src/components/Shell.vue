@@ -37,7 +37,7 @@ const nav = computed(() =>
   micro
     ? [
         { to: '/', label: t('ui.overview'), active: route.path === '/' },
-        { to: '/network/connections', label: t('nav.connections'), active: route.path.startsWith('/network') },
+        { to: '/network/connections', label: t('nav.connections'), active: route.path === '/network/connections' },
         { to: '/network/clients', label: t('nav.clients'), active: route.path.startsWith('/network/clients') },
         { to: '/lists/groups', label: t('ui.rules'), active: route.path.startsWith('/lists') },
       ]

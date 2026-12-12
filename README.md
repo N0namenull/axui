@@ -13,7 +13,7 @@ Selective traffic routing and connection failover for Keenetic and Netcraze rout
 
 KeenProxy lets you choose which devices, domains, IP ranges, and countries use a tunnel, connect directly, or are blocked. The web panel shows router load and lets you install, schedule, or roll back releases on managed Entware and native OpenWrt installations. Router compatibility and protocol support depend on the firmware, kernel modules, and build tags. The project is experimental.
 
-KeenProxy requires **at least 256 MiB of total router RAM** on Keenetic/Netcraze and OpenWrt. The experimental **micro** profile targets routers with as little as **128 MiB** and is limited to a single AmneziaWG connection. Leave memory headroom for firmware and other services; this is not a guarantee that every workload fits. OpenWrt builds target x86-64, 32-bit x86 with SSE2, ARM32, ARM64, little-endian MIPS, and big-endian MIPS. [Router requirements](https://ordo-systems.github.io/keen-proxy/getting-started/#experimental-openwrt-support)
+KeenProxy requires **at least 256 MiB of total router RAM** on Keenetic/Netcraze and OpenWrt. The experimental **micro** profile targets routers with as little as **128 MiB** and is limited to a single VLESS connection. Leave memory headroom for firmware and other services; this is not a guarantee that every workload fits. OpenWrt builds target x86-64, 32-bit x86 with SSE2, ARM32, ARM64, little-endian MIPS, and big-endian MIPS. [Router requirements](https://ordo-systems.github.io/keen-proxy/getting-started/#experimental-openwrt-support)
 
 [![KeenProxy web panel overview with tunnel traffic, router load, and connection status (synthetic demo data)](docs/assets/screenshots/readme-overview.png)](https://ordo-systems.github.io/keen-proxy/demo/)
 
@@ -28,7 +28,7 @@ KeenProxy requires **at least 256 MiB of total router RAM** on Keenetic/Netcraze
 - Domain, IP/CIDR, UDP destination port (TPROXY), and IP database groups with configurable priority within each routing phase. Global block groups run first. Split routing also supports [binary sing-box rule sets](https://ordo-systems.github.io/keen-proxy/user-guide/#native-srs) from files or public HTTPS URLs.
 - Domain detection from TLS SNI or HTTP Host, with a bounded IPv4 DNS-answer cache as a fallback when the connection has no readable hostname.
 - WireGuard, AmneziaWG 2/3 single-peer `.conf` profiles, supported sing-box connection links, raw sing-box outbounds/endpoints, and embedded TrustTunnel.
-- Experimental **micro** profile for 128 MiB routers: an AmneziaWG-only engine, a hardened configuration limit (one connection, bounded groups/networks/clients), bounded runtime memory, and a minimal web panel. [Micro profile](docs/en/getting-started.md#micro-profile)
+- Experimental **micro** profile for 128 MiB routers: a VLESS-only engine, a hardened configuration limit (one connection, bounded groups/networks/clients), bounded runtime memory, and a minimal web panel. [Micro profile](docs/en/getting-started.md#micro-profile)
 - Connections through a configured router interface, [provider subscriptions](https://ordo-systems.github.io/keen-proxy/user-guide/#subscriptions) (including Clash/Mihomo proxy lists), and standalone VLESS profiles that connect through AmneziaWG.
 - Connection failover with recovery hysteresis and explicit direct fallback where configured.
 - A UDP/TCP DNS frontend, public resolver presets, DoH/DoT, selectable DNS routing, and DNS-only blocklists.
@@ -85,7 +85,7 @@ The development server proxies `/api` to `http://127.0.0.1:8086`. Set `KEENPROXY
 make build               # Host binary with the embedded UI
 make build-router        # Linux x86-64, x86/SSE2, ARMv5, ARM64, and both MIPS byte orders
 make build-router-lite   # Smaller protocol set for constrained routers
-make build-router-micro  # Experimental AWG-only profile for 128 MiB routers
+make build-router-micro  # Experimental VLESS-only profile for 128 MiB routers
 ```
 
 The full build enables QUIC, uTLS, WireGuard/AmneziaWG, gVisor, XHTTP and native TrustTunnel. The lite registry retains XHTTP and TrustTunnel over TCP/TLS but excludes QUIC/HTTP/3 and several other protocols; see `internal/engine/registry_lite.go`. See the [connection guide](docs/en/user-guide.md#sing-box-lx-compatibility) for supported link parameters and migration limits.

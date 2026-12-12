@@ -59,9 +59,10 @@ type Input struct {
 	RuleSetDir string
 	// NativeRuleSetDir holds durable binary input assets, not derived files.
 	NativeRuleSetDir string
-	// Micro selects the keenproxy_micro build variant: a disabled standalone
-	// profile compiles a block outbound under its own ID instead of a failover
-	// selector over a missing chain, so routing never leaks to direct.
+	// Micro selects the keenproxy_micro build variant: exactly one standalone
+	// VLESS TCP link may exist, and a disabled standalone profile compiles a
+	// block outbound under its own ID instead of a failover selector over a
+	// missing chain, so routing never leaks to direct.
 	Micro bool
 }
 
@@ -524,9 +525,9 @@ func failover(c *model.Config, micro bool) ([]FailoverChain, map[string]string) 
 		if cn.Fallback == "" && !cn.Disabled && !c.FeedDisabled(cn.Subscription) {
 			continue
 		}
-		// micro has a single standalone AmneziaWG profile and no fallback: a
-		// disabled profile must not create a failover selector over a missing
-		// chain. connectionOutbounds blocks it by connection ID instead.
+		// micro has a single standalone VLESS link and no fallback: a disabled
+		// profile must not create a failover selector over a missing chain.
+		// connectionOutbounds blocks it by connection ID instead.
 		if micro && cn.Disabled {
 			continue
 		}

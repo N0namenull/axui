@@ -41,10 +41,10 @@ EVIDENCE_QUIESCENT=1
 ROUTER_CONTAINER=${CONTAINER}-router
 ROUTER_OWNED=0
 ROUTER_PID=
-PROTOCOL_TAGS=keenproxy_lite,with_wireguard,with_awg,with_gvisor,with_xhttp,with_trusttunnel
+PROTOCOL_TAGS=keenproxy_lite,with_utls,with_wireguard,with_awg,with_gvisor,with_xhttp,with_trusttunnel
 ROUTER_MEMORY=134217728
 # Micro gate: the real production micro binary with the embedded micro UI.
-MICRO_TAGS=keenproxy_lite,keenproxy_micro,with_wireguard,with_awg,with_gvisor,ui
+MICRO_TAGS=keenproxy_lite,keenproxy_micro,with_utls,ui
 MICRO_MEMORY=134217728
 
 fail() {
@@ -412,13 +412,18 @@ PY
 # so the controller can sample it directly.
 start_router() {
     router=$1
+    shift
+    case "$MODE" in
+        micro) daemon=micro ;;
+        protocols) daemon=lite ;;
+    esac
     docker create --name "$router" --label "keenproxy.memory.owner=$OWNER" \
         --network none --privileged --pid=host \
         --memory "$ROUTER_MEMORY" --memory-swap "$ROUTER_MEMORY" \
         --cpus 2 --cpuset-cpus 0-1 \
-        -e GOMAXPROCS=2 -e GOGC=20 -e GOMEMLIMIT=48MiB \
+        "$@" \
         -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
-        -v "$OUT/results/protocols:/results" \
+        -v "$OUT/results/$MODE:/results" \
         --entrypoint sh "$IMAGE" -c '
             set -eu
             handshake=/results/handshake
@@ -437,18 +442,17 @@ start_router() {
             config=$handshake/config.yaml
             [ -f "$config" ] || { echo "router entrypoint: missing config $config" >&2; exit 1; }
             mkdir -p "$handshake/rulesets"
-            # The daemon runs inside the holder network namespace; --pid=host
-            # makes its host PID visible so the controller can sample it directly.
-            nsenter --net=/proc/"$holder_pid"/ns/net \
-                /binaries/lite -config "$config" \
+            exec nsenter --net=/proc/"$holder_pid"/ns/net \
+                "/binaries/$1" -config "$config" \
                 -rule-sets "$handshake/rulesets" -watch 1s \
                 -iptables /usr/sbin/iptables -iptables-restore /usr/sbin/iptables-restore \
-                >"$handshake/daemon.log" 2>&1 &
-            daemon_pid=$!
-            echo "{\"pid\": $daemon_pid}" >"$handshake/daemon-pid.json"
-            wait "$daemon_pid"
-        ' >"$OUT/router-create.log" 2>&1
+                >"$handshake/daemon.log" 2>&1
+        ' sh "$daemon" >"$OUT/router-create.log" 2>&1
     docker start "$router" >>"$OUT/router-start.log" 2>&1
+    ROUTER_PID=$(docker inspect --format '{{.State.Pid}}' "$router")
+    ROUTER_ID=$(docker inspect --format '{{.Id}}' "$router")
+    limits=$(docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.CpusetCpus}}' "$router")
+    [ "$limits" = "$ROUTER_MEMORY $ROUTER_MEMORY 2000000000 0-1" ] || fail "unexpected router limits: $limits"
 }
 
 run_protocols() {
@@ -461,19 +465,17 @@ run_protocols() {
         for run in 1 2 3; do
             router=${ROUTER_CONTAINER}-$protocol-$run
             ROUTER_OWNED=1
-            start_router "$router"
-            # The controller creates the fixture netns and holder, publishes the
-            # handshake, then waits for the router to report the daemon PID.
+            start_router "$router" -e GOMAXPROCS=2 -e GOGC=20 -e GOMEMLIMIT=48MiB
             docker run --rm --label "keenproxy.memory.owner=$OWNER" \
                 --network none --privileged \
                 --cpus 2 --cpuset-cpus 0-1 \
-                --pid=host \
-                -e GOMAXPROCS=2 -e GOGC=20 -e GOMEMLIMIT=48MiB \
+                --pid=host --cgroupns=host \
                 -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
                 -v "$OUT/results/protocols:/results" \
                 --entrypoint python3 "$IMAGE" \
                 -B /fixture/protocol.py \
                 --binary /binaries/lite --server /binaries/sbserver \
+                --router-pid "$ROUTER_PID" --router-id "$ROUTER_ID" \
                 --scenario "$protocol" --run "$run" \
                 --output "/results/$protocol-$run.json" \
                 --handshake /results/handshake \
@@ -513,64 +515,25 @@ PY
     printf 'Protocol comparison evidence: %s\n' "$OUT"
 }
 
-# Micro router: the production micro binary with NO GOMEMLIMIT/GOGC/GOMAXPROCS
-# in the environment, so the gate certifies the runtime_micro.go production
-# defaults. Same two-container topology and 128/128 MiB + 2 CPU router cgroup.
-start_router_micro() {
-    router=$1
-    docker create --name "$router" --label "keenproxy.memory.owner=$OWNER" \
-        --network none --privileged --pid=host \
-        --memory "$MICRO_MEMORY" --memory-swap "$MICRO_MEMORY" \
-        --cpus 2 --cpuset-cpus 0-1 \
-        -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
-        -v "$OUT/results/micro:/results" \
-        --entrypoint sh "$IMAGE" -c '
-            set -eu
-            handshake=/results/handshake
-            request=$handshake/request.json
-            i=0
-            while [ ! -f "$request" ]; do
-                i=$((i + 1))
-                if [ "$i" -gt 150 ]; then
-                    echo "router entrypoint: no handshake request after 30 s" >&2
-                    exit 1
-                fi
-                sleep 0.2
-            done
-            holder_pid=$(python3 -c "import json,sys; from pathlib import Path; print(json.loads(Path(sys.argv[1]).read_text())[\"holder_pid\"])" "$request")
-            config=$handshake/config.yaml
-            [ -f "$config" ] || { echo "router entrypoint: missing config $config" >&2; exit 1; }
-            mkdir -p "$handshake/rulesets"
-            nsenter --net=/proc/"$holder_pid"/ns/net \
-                /binaries/micro -config "$config" \
-                -rule-sets "$handshake/rulesets" -watch 1s \
-                -iptables /usr/sbin/iptables -iptables-restore /usr/sbin/iptables-restore \
-                >"$handshake/daemon.log" 2>&1 &
-            daemon_pid=$!
-            echo "{\"pid\": $daemon_pid}" >"$handshake/daemon-pid.json"
-            wait "$daemon_pid"
-        ' >"$OUT/router-create.log" 2>&1
-    docker start "$router" >>"$OUT/router-start.log" 2>&1
-}
-
 run_micro() {
     EVIDENCE_DIRTY=1
     mkdir -p "$OUT/container-tmp" "$OUT/results/micro"
     status=0
     router=${ROUTER_CONTAINER}-micro
     ROUTER_OWNED=1
-    start_router_micro "$router"
+    start_router "$router"
     # The controller runs the full micro gate: 8 TCP + UDP streams, 10 Apply
     # cycles, drain, and per-sample RSS/VmHWM against the 64 MiB daemon limit.
     docker run --rm --label "keenproxy.memory.owner=$OWNER" \
         --network none --privileged \
         --cpus 2 --cpuset-cpus 0-1 \
-        --pid=host \
+        --pid=host --cgroupns=host \
         -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
         -v "$OUT/results/micro:/results" \
         --entrypoint python3 "$IMAGE" \
         -B /fixture/micro.py \
         --binary /binaries/micro --server /binaries/sbserver \
+        --router-pid "$ROUTER_PID" --router-id "$ROUTER_ID" \
         --output /results/micro.json \
         --handshake /results/handshake \
         >"$OUT/results/micro/micro.log" 2>&1 || status=$?
@@ -755,6 +718,7 @@ with (root / 'manifest.txt').open('a') as manifest:
     for binary in sys.argv[2:]:
         digest = hashlib.sha256((root / 'bin' / binary).read_bytes()).hexdigest()
         manifest.write(f'{binary}_sha256={digest}\n')
+        manifest.write(f'{binary}_bytes={(root / "bin" / binary).stat().st_size}\n')
     for path in sorted((root / 'fixture').iterdir()):
         if path.is_file():
             manifest.write(f'fixture_{path.name}_sha256={hashlib.sha256(path.read_bytes()).hexdigest()}\n')

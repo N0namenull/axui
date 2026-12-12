@@ -9,7 +9,6 @@ import (
 )
 
 // registerExtraRoutes registers the full feature surface for the default build.
-// The micro build provides its own empty registerExtraRoutes in routes_micro.go.
 func (s *Server) registerExtraRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/diagnostics/check", s.auth(s.diagnosticCheck))
 	mux.Handle("GET /api/diagnostics/bundle", s.auth(s.supportBundle))
@@ -39,6 +38,7 @@ func (s *Server) registerExtraRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/config/import", s.auth(s.yamlImport))
 	mux.Handle("GET /api/config/previous", s.auth(s.previousConfig))
 	mux.Handle("GET /api/ndms-policy", s.auth(s.ndmsPolicy))
+	mux.Handle("POST /api/amnezia/import", s.auth(s.amneziaImport))
 	mux.Handle("POST /api/links/parse", s.auth(s.parseLink))
 	mux.Handle("POST /api/subscriptions/preview", s.auth(s.subscriptionPreview))
 	mux.Handle("POST /api/subscriptions/refresh", s.auth(s.subscriptionRefresh))
