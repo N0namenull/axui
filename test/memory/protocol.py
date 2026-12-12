@@ -229,7 +229,7 @@ def tcp_stream(index, stop, stop_path, target, publish_stream):
     try:
         with socket.create_connection((target, scenario.PORT), timeout=8) as sock:
             sock.setblocking(False)
-            sock.setsockopt(socket.TCP_NODELAY, 1)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             pending = page
             while not stop.is_set() and not Path(stop_path).exists() \
                     and not Path(stop_path).with_suffix(".tcp-stop").exists():
