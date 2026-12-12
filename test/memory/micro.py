@@ -180,6 +180,7 @@ class MicroFixture(scenario.Fixture):
         self.daemon_pid = self.wait_daemon_pid()
         protocol.require_live(self.daemon_pid)
         require_no_env_overrides(self.daemon_pid)
+        self.cleanup.add(lambda: protocol.stop_daemon(self.daemon_pid))
 
     def wait_daemon_pid(self, seconds=READY_TIMEOUT):
         started = time.monotonic()

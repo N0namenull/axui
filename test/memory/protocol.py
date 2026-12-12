@@ -112,6 +112,29 @@ def require_live(pid):
     return True
 
 
+def stop_daemon(pid, timeout=10):
+    """Terminate the measured daemon and wait for it to exit.
+
+    The daemon is a foreign process owned by the router container, so the
+    controller cannot wait() on it; liveness is probed with signal 0. This is
+    best-effort: a daemon that already exited or cannot be signalled is not an
+    error, because the router container teardown reaps it anyway.
+    """
+    view = DaemonView(pid)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and view.poll() is None:
+        time.sleep(0.1)
+    if view.poll() is None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def memory_sample(pid, stage):
     text = Path(f"/proc/{pid}/status").read_text()
     row = stress.read_memory(text)
