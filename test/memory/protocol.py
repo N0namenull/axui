@@ -345,23 +345,22 @@ def awg_profile(private, server_public, index=1, mtu=MTU):
 
 
 def server_configuration(protocol):
-    """sing-box peer for the WAN namespace: raw TCP/UDP echo, the VLESS server,
-    or the AWG endpoint the measured daemon dials.
+    """sing-box peer for the WAN namespace: the VLESS server or the AWG
+    endpoint the measured daemon dials.
 
-    The echo listener owns TARGETS[0]:ECHO_PORT. The VLESS server listens on
-    TARGETS[0]:VLESS_PORT instead of the echo socket so the two inbounds never
-    collide on the same address and port.
+    The standalone echo server (scenario.echo_server) already owns the raw
+    TCP/UDP echo on TARGETS:PORT, so this peer must not bind an echo inbound on
+    the same address and port; doing so collides with the standalone listener.
+    The VLESS server listens on TARGETS[0]:VLESS_PORT on its own socket.
     """
     server = {"log": {"level": "warn"},
               "outbounds": [{"type": "direct", "tag": "direct"}],
-              "route": {"final": "direct"},
-              "inbounds": [{"type": "direct", "tag": "echo",
-                            "listen": scenario.TARGETS[0], "listen_port": scenario.ECHO_PORT}]}
+              "route": {"final": "direct"}}
     if protocol == "vless":
         # Plain TCP VLESS without TLS keeps the comparison off the external network.
-        server["inbounds"].append({"type": "vless", "tag": "vless-server",
-                                   "listen": scenario.TARGETS[0], "listen_port": scenario.VLESS_PORT,
-                                   "users": [{"uuid": VLESS_UUID}]})
+        server["inbounds"] = [{"type": "vless", "tag": "vless-server",
+                               "listen": scenario.TARGETS[0], "listen_port": scenario.VLESS_PORT,
+                               "users": [{"uuid": VLESS_UUID}]}]
     elif protocol == "amneziawg":
         server["endpoints"] = [awg_endpoint()]
     return server
