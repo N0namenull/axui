@@ -10,8 +10,8 @@ unset KEENPROXY_BOOTSTRAP_RETRY
 
 fail() { printf 'KeenProxy: %s\n' "$*" >&2; exit 1; }
 usage() {
-    printf '%s\n' 'Usage: sh -s -- [--version vX.Y.Z] [--lite|--micro] [--require-guard]' \
-        '       sh -s -- --version vX.Y.Z --expect-current vX.Y.Z [--expect-variant full|lite|micro] [--lite|--micro] [--require-guard]' \
+    printf '%s\n' 'Usage: sh -s -- [--version vX.Y.Z] [--require-guard]' \
+        '       sh -s -- --version vX.Y.Z --expect-current vX.Y.Z [--expect-variant micro] [--require-guard]' \
         '       sh -s -- --uninstall'
 }
 
@@ -62,7 +62,6 @@ releases="$release_page/download"
 version=
 expected_current=
 expected_variant=
-variant=full
 uninstall=0
 require_guard=0
 legacy_optout=0
@@ -70,11 +69,10 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --version) [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'missing --version value'; version=$2; shift ;;
         --expect-current) [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'missing --expect-current value'; expected_current=$2; shift ;;
+        # Micro is the only supported variant; full/lite and unknown values fail closed.
         --expect-variant) [ "$#" -ge 2 ] || fail 'missing --expect-variant value'
-            case "$2" in full|lite|micro) expected_variant=$2 ;; *) fail 'invalid expected variant' ;; esac
+            case "$2" in micro) expected_variant=$2 ;; *) fail 'invalid expected variant' ;; esac
             shift ;;
-        --lite) [ "$variant" = full ] || fail '--lite and --micro cannot be combined'; variant=lite ;;
-        --micro) [ "$variant" = full ] || fail '--lite and --micro cannot be combined'; variant=micro ;;
         --require-guard) require_guard=1 ;;
         # Preserve the old updater/CLI input without installing a separate client.
         --without-trusttunnel) legacy_optout=1 ;;
@@ -84,8 +82,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-if [ "$uninstall" = 1 ] && { [ -n "$version$expected_current$expected_variant" ] || [ "$variant" = lite ] || [ "$variant" = micro ] ||
-    [ "$legacy_optout" = 1 ] || [ "$require_guard" = 1 ]; }; then
+if [ "$uninstall" = 1 ] && { [ -n "$version$expected_current$expected_variant" ] || [ "$legacy_optout" = 1 ] || [ "$require_guard" = 1 ]; }; then
     fail '--uninstall cannot be combined with installation options'
 fi
 if [ -n "$expected_current" ] && [ -z "$version" ]; then
@@ -264,16 +261,11 @@ retry_release_bootstrap() {
     set -- --version "$tag"
     if [ -n "$expected_current" ]; then set -- "$@" --expect-current "$expected_current"; fi
     if [ -n "$expected_variant" ]; then set -- "$@" --expect-variant "$expected_variant"; fi
-    if [ "$variant" = lite ]; then set -- "$@" --lite; fi
-    if [ "$variant" = micro ]; then set -- "$@" --micro; fi
     if [ "$require_guard" = 1 ]; then set -- "$@" --require-guard; fi
     if [ "$legacy_optout" = 1 ]; then set -- "$@" --without-trusttunnel; fi
     # The fallback takes its own installer lock and revalidates installed state.
     unlock_installer || fail 'could not release installer lock for fallback'
     if KEENPROXY_BOOTSTRAP_RETRY=1 sh -s -- "$@" < "$work/bootstrap.sh"; then exit 0; fi
-    if [ -n "$expected_variant" ]; then
-        echo 'KeenProxy: panel fallback requires a bootstrap with --expect-variant support; retry from the LAN if the release bootstrap does not recognize it' >&2
-    fi
     exit 1
 }
 
@@ -674,14 +666,9 @@ stage_release_record() {
         previous_variant=$(release_field previous_variant)
         previous_variant=${previous_variant:-$installed_variant}
     fi
-    if ! valid_release_tag "$previous_tag"; then previous_tag=; fi
+    if ! valid_release_tag "$previous_tag" || [ "$previous_variant" != micro ]; then previous_tag=; fi
     mkdir -p "$work/payload/${release_record%/*}"
-    printf 'current %s\nprevious %s\nvariant %s\n' "$tag" "$previous_tag" "$variant" > "$work/payload/$release_record"
-    if [ -n "$previous_tag" ] && [ "$previous_variant" != "$variant" ]; then
-        case "$previous_variant" in
-            full|lite|micro) printf 'previous_variant %s\n' "$previous_variant" >> "$work/payload/$release_record" ;;
-        esac
-    fi
+    printf 'current %s\nprevious %s\nvariant micro\n' "$tag" "$previous_tag" > "$work/payload/$release_record"
 }
 
 backup_file() {
@@ -891,6 +878,10 @@ if [ "$uninstall" = 1 ]; then
     uninstall_release
     exit 0
 fi
+if [ -e "$prefix/$release_record" ] || [ -L "$prefix/$release_record" ]; then
+    valid_release_tag "$(release_field current)" && [ "$(release_field variant)" = micro ] ||
+        fail 'installed release record is not a supported Micro installation; no files replaced'
+fi
 if [ -n "$expected_current" ]; then
     valid_release_tag "$expected_current" || fail 'invalid expected release version'
     [ "$(release_field current)" = "$expected_current" ] || fail 'installed release changed or is not recorded'
@@ -922,9 +913,7 @@ base="$releases/$tag"
 fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
 asset=
 arch=$(architecture) || retry_release_bootstrap 'could not select the release architecture'
-asset="keenproxy-linux-$arch"
-if [ "$variant" = lite ]; then asset="keenproxy-lite-linux-$arch"; fi
-if [ "$variant" = micro ]; then asset="keenproxy-micro-linux-$arch"; fi
+asset="keenproxy-micro-linux-$arch"
 names="$asset $controller"
 if [ "$platform" = entware ]; then names="$names install.sh"; fi
 for name in $names; do
@@ -945,11 +934,8 @@ if [ ! -f "$config" ]; then
     else
         printf 'schema_version: 1\n' > "$work/config.yaml"
     fi
-    if [ "$variant" = micro ]; then
-        # Micro rejects enabled GeoIP databases, but a fresh configuration
-        # defaults the built-in dbip database to enabled; disable it explicitly.
-        printf 'geoip:\n  databases:\n    - {id: dbip, enabled: false}\n' >> "$work/config.yaml"
-    fi
+    # Keep fresh configurations compatible with earlier Micro releases.
+    printf 'geoip:\n  databases:\n    - {id: dbip, enabled: false}\n' >> "$work/config.yaml"
     config_source="$work/config.yaml"
 fi
 chmod 755 "$work/$asset"

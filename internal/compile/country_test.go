@@ -21,7 +21,7 @@ const countryYAML = `
 lan: {interface: br0}
 dns: {upstreams: ["https://1.1.1.1/dns-query"]}
 connections:
-  - {id: fi, type: link, link: "socks5://203.0.113.9:1080"}
+  - {id: fi, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.9:1080?security=none"}
 groups:
   - {name: Direct banks, target: direct, entries: ["sberbank.ru"]}
   - {name: Except Russia and Belarus, target: fi, countries: [ru, BY], except: true}
@@ -98,7 +98,7 @@ func TestCountryGroupsLast(t *testing.T) {
 lan: {interface: br0}
 dns: {upstreams: ["https://1.1.1.1/dns-query"]}
 connections:
-  - {id: fi, type: link, link: "socks5://203.0.113.9:1080"}
+  - {id: fi, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.9:1080?security=none"}
 groups:
   - {name: Except Russia, target: fi, countries: [RU], except: true}
   - {name: Steam, target: direct, entries: [steampowered.com, steamcommunity.com, steamcontent.com]}
@@ -149,7 +149,7 @@ clients:
 func TestReorderOverlappingSplitGroups(t *testing.T) {
 	cfg, err := model.Parse([]byte(`
 connections:
-  - {id: work, type: link, link: "socks5://203.0.113.9:1080"}
+  - {id: work, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.9:1080?security=none"}
 groups:
   - {name: Russian domains, target: direct, entries: ["*.ru"]}
   - {name: Country, target: direct, countries: [RU]}
@@ -209,7 +209,7 @@ lan: {interface: br0}
 dns: {upstreams: ["https://1.1.1.1/dns-query"]}
 geoip: {databases: [{id: runetfreedom-ru, enabled: true}]}
 connections:
-  - {id: fi, type: link, link: "socks5://203.0.113.9:1080"}
+  - {id: fi, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.9:1080?security=none"}
 groups:
   - {name: Blocked, target: fi, categories: [ru-blocked, RE-FILTER]}
   - {name: All except Russia, target: fi, countries: [RU], categories: [RU-WHITELIST], except: true}

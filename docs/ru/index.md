@@ -14,16 +14,15 @@ hide:
 
 # Ваша сеть — ваши маршруты
 
-Выборочная маршрутизация трафика для роутеров Keenetic и Netcraze с Entware. Выбирайте, какие устройства, домены, адреса и страны идут через туннель, напрямую или блокируются, — в одной веб-панели.
+Выборочная маршрутизация для роутеров с памятью от 128 МиБ. Выбирайте, какие устройства, домены, адреса и UDP-порты идут через один туннель VLESS, напрямую или блокируются.
 
 <div class="kp-actions" markdown>
-[:material-play: Открыть демо](../demo/){ .md-button .md-button--primary }
-[Начать работу](getting-started.md){ .md-button }
+[Начать работу](getting-started.md){ .md-button .md-button--primary }
 </div>
 
 </div>
 
-[![Обзор веб-панели KeenProxy с синтетическим трафиком](../assets/screenshots/ru-landing-overview.png){ .kp-hero__shot }](../demo/)
+[![Обзор веб-панели KeenProxy с синтетическим трафиком](../assets/screenshots/ru-landing-overview.png){ .kp-hero__shot }](overview.md)
 
 </section>
 
@@ -44,25 +43,25 @@ hide:
 <div class="kp-card" markdown>
 :material-earth:{ .kp-card__icon }
 
-### Группы доменов, IP и стран
+### Группы доменов, IP и UDP-портов
 
-Маршрутизация по домену, CIDR или стране — в том числе с исключениями вроде «всё, кроме России».
+Направляйте вручную заданные домены, CIDR и UDP-порты через VLESS, Direct или Block.
 </div>
 
 <div class="kp-card" markdown>
 :material-vpn:{ .kp-card__icon }
 
-### Разные типы соединений
+### Одно лёгкое соединение
 
-WireGuard, AmneziaWG, встроенный TrustTunnel, профили sing-box, подписки поставщиков и подключения через готовый интерфейс роутера. Для TrustTunnel отдельный клиент не нужен.
+Одно встроенное соединение VLESS TCP без защиты транспорта, с TLS или Reality. Внешний клиент не нужен.
 </div>
 
 <div class="kp-card" markdown>
 :material-shield-sync:{ .kp-card__icon }
 
-### Резервирование
+### Ограничения по архитектуре
 
-Переход на другое соединение при отказе и возврат после восстановления.
+Лимиты конфигурации и производственные настройки рантайма рассчитаны на проверку демона с пределом 64 МиБ.
 </div>
 
 <div class="kp-card" markdown>
@@ -70,7 +69,7 @@ WireGuard, AmneziaWG, встроенный TrustTunnel, профили sing-box,
 
 ### DNS и блок-листы
 
-Локальный DNS-фронтенд с резолверами DoH/DoT, выбором маршрута для DNS и блок-листами на уровне DNS.
+Локальный DNS UDP/TCP с резолверами DoH/DoT, выбором маршрута DNS и группами блокировки.
 </div>
 
 <div class="kp-card" markdown>
@@ -78,7 +77,7 @@ WireGuard, AmneziaWG, встроенный TrustTunnel, профили sing-box,
 
 ### Проверка перед применением
 
-Все изменения попадают в общий черновик. Примените его, когда готовы, или отмените; журналы объясняют результат.
+Все изменения попадают в общий черновик. Примените его или отмените; проверка указывает неверные поля.
 </div>
 
 </div>
@@ -94,13 +93,13 @@ WireGuard, AmneziaWG, встроенный TrustTunnel, профили sing-box,
 <div class="kp-step" markdown>
 ### Добавьте соединение
 
-Импортируйте файл WireGuard или ссылку подключения либо воспользуйтесь мастером.
+Вставьте одну ссылку VLESS и проверьте разобранные параметры.
 </div>
 
 <div class="kp-step" markdown>
 ### Создайте группы
 
-Соберите домены, адреса или страны и выберите, куда их направить.
+Соберите домены, адреса или UDP-порты и выберите, куда их направить.
 </div>
 
 <div class="kp-step" markdown>
@@ -128,12 +127,7 @@ KeenProxy также следит за своими правилами пере�
 
 <figure markdown>
 [![Профили соединений и маршруты](../assets/screenshots/ru-connections.png)](user-guide.md)
-<figcaption>Соединения</figcaption>
-</figure>
-
-<figure markdown>
-[![Диагностика выбранного соединения](../assets/screenshots/ru-diagnostics.png)](user-guide.md)
-<figcaption markdown>Диагностика. [Как скачать ZIP на роутере](troubleshooting.md#download-the-diagnostic-zip).</figcaption>
+<figcaption>Соединение</figcaption>
 </figure>
 
 </div>
@@ -142,13 +136,12 @@ KeenProxy также следит за своими правилами пере�
 
 <section class="kp-cta" markdown>
 
-## Попробуйте в браузере
+## Обзор панели
 
-Демо запускает настоящую веб-панель с синтетическими данными. Роутер и учётные данные не нужны.
+В обзоре описаны рабочий процесс Micro и политики маршрутизации.
 
 <div class="kp-actions" markdown>
-[:material-play: Открыть демо](../demo/){ .md-button .md-button--primary }
-[Читать обзор](overview.md){ .md-button }
+[Читать обзор](overview.md){ .md-button .md-button--primary }
 </div>
 
 <p class="kp-note">KeenProxy — экспериментальный проект. Совместимость зависит от архитектуры роутера, прошивки, возможностей ядра и состава сборки.</p>

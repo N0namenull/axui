@@ -5,7 +5,7 @@ api: {listen: "127.0.0.1:8086", token_file: "bin/demo/token"}
 lan: {interface: br0, wan: eth3}
 dns:
   upstreams: ["https://1.1.1.1/dns-query"]
-# Micro rejects enabled GeoIP databases; disable the built-in default.
+# Keep the fixture compatible with earlier Micro binaries.
 geoip:
   databases:
     - {id: dbip, enabled: false}

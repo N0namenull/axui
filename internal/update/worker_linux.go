@@ -234,13 +234,10 @@ func (m *Manager) startWorker(current installState, target releaseIdentity, inst
 		return err
 	}
 	defer log.Close()
+	// The installer rejects a record whose installed release is no longer the
+	// single supported build, so a stale record aborts before any replacement.
 	args := []string{"-c", worker, "keenproxy-update", m.shell, filepath.Join(m.dir, "job"), target.tag,
-		"--version", target.tag, "--expect-current", current.Current, "--expect-variant", current.Variant}
-	if target.variant == "lite" {
-		args = append(args, "--lite")
-	} else if target.variant == "micro" {
-		args = append(args, "--micro")
-	}
+		"--version", target.tag, "--expect-current", current.Current, "--expect-variant", "micro"}
 	cmd := exec.Command(m.shell, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, log, log

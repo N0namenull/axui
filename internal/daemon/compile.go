@@ -35,7 +35,6 @@ func (d *Daemon) compileRuntimeConfigLocked(cfg *model.Config, topology netfilte
 func (d *Daemon) compileWithTopologyLocked(cfg *model.Config, topology netfilter.Topology, routing ndmsRouting, acceptedScope *netfilter.OpenWrtScopePlan, guard compile.ScopeGuard) (compile.Output, error) {
 	return compile.Compile(compile.Input{
 		Config: cfg, Neighbors: d.neighbors, RuleSetDir: d.opt.RuleSetDir,
-		NativeRuleSetDir:  d.nativeSRSDir,
 		NDMSMembers:       routing.members,
 		ProtectedPrefixes: topology.ProtectedPrefixes, IngressInterfaces: topology.Ingress.Interfaces,
 		AcceptedScope: acceptedScope, ScopeGuard: guard, Micro: model.Micro,
@@ -54,19 +53,11 @@ func (d *Daemon) publishCompiledLocked(out compile.Output) error {
 			return err
 		}
 	}
-	if err := d.writeCountrySetsLocked(out.Countries); err != nil {
-		return err
-	}
-	if err := d.writeCategorySetsLocked(out.Categories); err != nil {
-		return err
-	}
 	d.writeDNSLocked()
 	if d.domainError != "" {
 		return fmt.Errorf("DNS rule-sets: %s", d.domainError)
 	}
 	d.serverHosts = out.ServerHosts
-	d.chains = out.Failover
-	d.subChains = out.Subscriptions
 	d.pruneClientClassFiles(out.RuleSets)
 	return nil
 }

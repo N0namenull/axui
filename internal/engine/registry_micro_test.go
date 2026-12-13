@@ -1,5 +1,3 @@
-//go:build keenproxy_micro
-
 package engine
 
 import (
@@ -7,15 +5,10 @@ import (
 	"testing"
 )
 
-// TestMicroRegistryVLESS pins the keenproxy_micro contract: the VLESS outbound
-// validates, while WireGuard, other server protocols, selector groups,
-// and FakeIP are rejected and QUIC is absent.
+// TestMicroRegistryVLESS checks that the registry accepts VLESS TCP only.
 func TestMicroRegistryVLESS(t *testing.T) {
 	if BuildVariant != "micro" {
 		t.Fatalf("BuildVariant = %q, want %q", BuildVariant, "micro")
-	}
-	if quicIncluded {
-		t.Error("quicIncluded = true, want false")
 	}
 
 	valid := []byte(`{"log":{"disabled":true},` +
@@ -30,6 +23,7 @@ func TestMicroRegistryVLESS(t *testing.T) {
 		"shadowsocks outbound": []byte(`{"log":{"disabled":true},"outbounds":[{"type":"shadowsocks","tag":"ss","server":"203.0.113.3","server_port":8388,"method":"aes-256-gcm","password":"pw"}]}`),
 		"selector outbound":    []byte(`{"log":{"disabled":true},"outbounds":[{"type":"selector","tag":"proxy","outbounds":["direct"]}]}`),
 		"fakeip dns transport": []byte(`{"log":{"disabled":true},"dns":{"servers":[{"type":"keenproxy-fakeip","tag":"mapping","names":["selected.test"]}]}}`),
+		"xhttp transport":      []byte(`{"log":{"disabled":true},"outbounds":[{"type":"vless","tag":"v","server":"203.0.113.1","server_port":443,"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811","transport":{"type":"xhttp","mode":"packet-up"}}]}`),
 	}
 	for name, config := range rejected {
 		if err := Validate(context.Background(), config); err == nil {

@@ -4,5 +4,3 @@ FROM debian:bookworm-slim
 RUN apt-get -qq update && apt-get -qq install -y --no-install-recommends \
     iproute2 iptables procps curl python3 dnsmasq-base wireguard-tools tcpdump util-linux \
     && rm -rf /var/lib/apt/lists/*
-
-ENTRYPOINT ["python3", "-B", "/fixture/scenario.py"]

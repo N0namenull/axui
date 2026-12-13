@@ -80,7 +80,7 @@ native_action() {
     def assert_installed(self, binary, current='v1.2.3', previous=''):
         self.assertEqual(self.binary.read_bytes(), binary.read_bytes())
         self.assertEqual(self.release_record.read_text(),
-                         f'current {current}\nprevious {previous}\nvariant full\n')
+                         f'current {current}\nprevious {previous}\nvariant micro\n')
         self.assertTrue((self.prefix / 'running').exists())
         self.assert_clean()
 
@@ -446,7 +446,7 @@ class NativeSafetyTest(NativeFixture):
 
 
 class ArchitectureTest(NativeFixture):
-    def test_all_native_and_entware_assets_full_and_lite(self):
+    def test_all_native_and_entware_assets_use_the_single_payload(self):
         cases = [('x86_64', 'amd64', '7f454c460201'),
                  ('x86_64', '386', '7f454c460101'),
                  ('i686', '386', '7f454c460101'),
@@ -459,18 +459,15 @@ class ArchitectureTest(NativeFixture):
             self.env['KEENPROXY_PLATFORM'] = platform
             self.executable(self.prefix / 'etc/init.d/rc.unslung', 'exit 0')
             for index, (cpu, suffix, header) in enumerate(cases):
-                for lite in (False, True):
-                    with self.subTest(platform=platform, cpu=cpu, suffix=suffix, lite=lite):
-                        tag = f'v2.{index}.{int(lite)}'
-                        folder = self.mirror / tag
-                        if not folder.exists():
-                            self.release(tag, arch=suffix, lite=lite)
-                        self.env.update(CPU=cpu, ELF_HEADER=header)
-                        args = ['--version', tag] + (['--lite'] if lite else [])
-                        result = self.install(*args)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        asset = f'keenproxy-{"lite-" if lite else ""}linux-{suffix}'
-                        self.assertIn('/' + asset, self.requests.read_text())
+                with self.subTest(platform=platform, cpu=cpu, suffix=suffix):
+                    tag = f'v2.0.{index}'
+                    folder = self.mirror / tag
+                    if not folder.exists():
+                        self.release(tag, arch=suffix)
+                    self.env.update(CPU=cpu, ELF_HEADER=header)
+                    result = self.install('--version', tag)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f'/keenproxy-micro-linux-{suffix}', self.requests.read_text())
 
     def test_unknown_cpu_and_386_without_sse2_fail_closed(self):
         for cpu, header, sse2 in [('riscv64', '7f454c460201', '1'),
@@ -818,7 +815,7 @@ esac'''
         candidate = self.release('v1.2.4')
         manager = self.package_manager('apk', {'flock': 'ln -s "$FIXTURE_FLOCK" "$PACKAGED_FLOCK"'})
         result = self.install_without_system_flock(
-            '--version', 'v1.2.4', '--expect-current', 'v1.2.3', '--expect-variant', 'full',
+            '--version', 'v1.2.4', '--expect-current', 'v1.2.3',
             packaged='usr/bin/flock')
         self.assert_panel_access(result)
         self.assert_installed(candidate, current='v1.2.4', previous='v1.2.3')

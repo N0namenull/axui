@@ -1,11 +1,9 @@
-import { computed, reactive, ref, shallowRef, toRaw, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { api } from './api'
 import { ApiError } from './apiError'
 import { dnsUpstreamsIncomplete } from './dnsSettings'
-import { isLANClientIP, isLANNetworkCIDR } from './lanDiscovery'
-import { openWrtScopeIssues } from './openwrtScope'
 import { t } from './i18n'
-import type { Client, Config, Device, Group, Status } from './types'
+import type { Config, Device, Status } from './types'
 
 // All screens edit this shared draft; Apply sends it in one daemon reload.
 const state = reactive({
@@ -26,51 +24,17 @@ let devicesRequest = 0
 let pendingConfig: Promise<void> | undefined
 let configGeneration = 0
 let pendingApply: Promise<void> | undefined
-const pendingScopeGroup = shallowRef<string>()
-
-// Keep the removed scope outside the payload, but with the same draft across routes.
-const removedOpenWrtScope = shallowRef<Config['openwrt_scope']>()
-// A draft rename must not enable ordinary DNS for the still-applied scope group.
-const renamedAppliedScopeGroup = shallowRef<{ applied: string; draft: string }>()
 let draftSession = 0
-
-// A client row created only by the routing editor for a discovered MAC is
-// removable until it is saved or edited as a device. This provenance never
-// enters the configuration payload.
-const editorOnlyClients = new WeakSet<Client>()
-
-export function markEditorOnlyClient(client: Client) {
-  editorOnlyClients.add(toRaw(client))
-}
-
-export function markConfiguredClient(client: Client) {
-  editorOnlyClients.delete(toRaw(client))
-}
-
-export function isEditorOnlyClient(client: Client) {
-  return editorOnlyClients.has(toRaw(client))
-}
-
-function sameIngress(a: Config['lan'], b: Config['lan']) {
-  // WAN is excluded from eligible ingress, so changing it can change the
-  // active interface set even when the configured LAN names stay the same.
-  if (a.interface !== b.interface || a.wan !== b.wan) return false
-  const left = new Set(a.additional_interfaces ?? [])
-  const right = new Set(b.additional_interfaces ?? [])
-  return left.size === right.size && [...left].every(name => right.has(name))
-}
 
 const invalidDNSUpstreams = computed(() => state.config !== null && dnsUpstreamsIncomplete(
   state.config.dns.upstreams,
   state.saved ? (JSON.parse(state.saved) as Config).dns.upstreams : [],
 ))
-const invalidOpenWrtScope = computed(() => state.config !== null && openWrtScopeIssues(state.config).length !== 0)
-const groupRenameLocked = computed(() => state.applying || state.tokenRequired)
 
 export const authed = ref<boolean | null>(null)
 
 // The serialized draft and the local identities it held when it was sent.
-type DraftRequest = { sent: string; clients: Client[]; scopeGroup?: string }
+type DraftRequest = { sent: string }
 
 // The Apply refused for lack of the panel token, kept so a token confirmation
 // commits exactly what the user applied. Set together with state.tokenRequired.
@@ -96,10 +60,8 @@ function withoutToken(e: unknown, token: string | undefined): unknown {
 // Send one draft snapshot and reconcile the reply with edits made meanwhile.
 // oneShotToken authorizes only this write after a panel access refusal.
 function sendDraft(request: DraftRequest, oneShotToken?: string): Promise<void> {
-  const { sent, clients: sentClients, scopeGroup } = request
+  const { sent } = request
   const snapshot = JSON.parse(sent) as Config
-  // Compare ingress with the pre-Apply baseline, not with newer draft edits.
-  const previousLAN = state.saved ? (JSON.parse(state.saved) as Config).lan : undefined
   const sessionAtApply = draftSession
   const cleanAtSend = cleanGeneration
   const applyingSaved = sent === state.saved
@@ -107,25 +69,18 @@ function sendDraft(request: DraftRequest, oneShotToken?: string): Promise<void> 
   configGeneration++
   pendingConfig = undefined
   state.applying = true
-  pendingScopeGroup.value = scopeGroup
   state.error = ''
   // Send the same snapshot we use to check for edits when the response arrives.
   pendingApply = api.saveConfig(snapshot, oneShotToken).then((result) => {
     if (sessionAtApply !== draftSession) return
     setRefused(undefined)
     const cfg = normalize(result)
-    removedOpenWrtScope.value = undefined
     const unchanged = JSON.stringify(state.config) === sent
     state.saved = JSON.stringify(cfg)
     if (unchanged) {
       state.config = cfg
     } else if (state.config) {
       rebaseDraft(state.config, snapshot, cfg)
-    }
-    // Rows included in this successful save are configured devices now.
-    for (const client of sentClients) markConfiguredClient(client)
-    if (!previousLAN || !sameIngress(previousLAN, cfg.lan)) {
-      void store.refreshDevices().catch(() => {}) // A failed refresh is not a failed save.
     }
     void store.refreshStatus().catch(() => {}) // A failed refresh is not a failed save.
   }).catch((raw) => {
@@ -142,7 +97,6 @@ function sendDraft(request: DraftRequest, oneShotToken?: string): Promise<void> 
   }).finally(() => {
     if (sessionAtApply !== draftSession) return
     pendingApply = undefined
-    pendingScopeGroup.value = undefined
     state.applying = false
   })
   return pendingApply
@@ -162,19 +116,16 @@ export const session = reactive({ trusted: false, network: '', ip: '' })
 // would make an untouched older config differ from the saved baseline.
 export function normalize(c: Config): Config {
   c.connections ??= []
-  c.subscriptions ??= []
   c.groups ??= []
   c.networks ??= []
   c.clients ??= []
   c.dns.upstreams ??= []
-  if (c.lan.additional_interfaces?.length === 0) delete c.lan.additional_interfaces
   for (const g of c.groups) g.entries ??= []
-  for (const preset of c.local_presets ?? []) preset.entries ??= []
-  c.filters ??= { sources:[],exceptions:[] }
- c.filters.sources ??= []
- c.filters.exceptions ??= []
- c.geoip ??= { databases: [] }
- c.geoip.databases ??= []
+  c.filters ??= { sources: [], exceptions: [] }
+  c.filters.sources ??= []
+  c.filters.exceptions ??= []
+  c.geoip ??= { databases: [] }
+  c.geoip.databases ??= []
   if (c.system == null || c.system.memory_limit_mib == null) {
     if (c.system) delete c.system.memory_limit_mib
     if (!c.system || Object.keys(c.system).length === 0) delete c.system
@@ -204,9 +155,6 @@ function readConfig(load: boolean): Promise<void> {
     const cfg = normalize(result)
     const saved = JSON.stringify(cfg)
     if (!load && saved === state.saved) return
-    // A background revision of an ordinary config does not replace a draft-only
-    // Undo. A scope applied elsewhere supersedes any such pending draft.
-    if (cfg.openwrt_scope && !applied?.openwrt_scope) removedOpenWrtScope.value = undefined
     // A dirty draft keeps its own base: only a successful Apply can rebase it.
     if (!store.dirty.value) state.config = cfg
     state.saved = saved
@@ -254,93 +202,19 @@ export const store = {
   dirty: computed(() => state.config !== null && JSON.stringify(state.config) !== state.saved),
   applied: appliedConfig,
   invalidDNSUpstreams,
-  invalidOpenWrtScope,
-  groupRenameLocked,
-  canUndoOpenWrtScopeRemoval: computed(() => !!removedOpenWrtScope.value && !state.config?.openwrt_scope),
-
-  scopeGroupState(name: string): 'applied' | 'appliedOnly' | 'draft' | undefined {
-    if (!name) return
-    const draft = state.config?.openwrt_scope?.group === name
-    const saved = appliedConfig.value?.openwrt_scope?.group
-    const rename = renamedAppliedScopeGroup.value
-    const applied = saved === name || (rename && rename.applied === saved && rename.draft === name)
-    if (applied) return draft ? 'applied' : 'appliedOnly'
-    // The sent scope can become active even if the group selection has since changed.
-    if (draft || pendingScopeGroup.value === name || refused.value?.scopeGroup === name) return 'draft'
-  },
-
-  renameGroup(group: Group, name: string) {
-    // A rename must not separate the protected group from the snapshot being saved.
-    if (groupRenameLocked.value) return false
-    const config = state.config
-    if (!config?.groups?.includes(group) || group.name === name) return
-    const previous = group.name
-    const scope = config.openwrt_scope
-    const undo = removedOpenWrtScope.value
-    const saved = appliedConfig.value?.openwrt_scope?.group
-    const scopeState = store.scopeGroupState(previous)
-    if (saved && (scopeState === 'applied' || scopeState === 'appliedOnly')) {
-      renamedAppliedScopeGroup.value = name === saved ? undefined : { applied: saved, draft: name }
-    }
-    if (scope?.group === previous) scope.group = name
-    if (undo?.group === previous) removedOpenWrtScope.value = { ...undo, group: name }
-    group.name = name
-  },
 
   validateDraftEdit(candidate: Config) {
-    // An unfinished scope must not block staging its tunnel or group rules.
-    // The server validates the candidate, and Apply always sends the full draft.
-    const unfinished = invalidOpenWrtScope.value && openWrtScopeIssues(candidate).length !== 0
-    return api.validateConfig(unfinished ? { ...candidate, openwrt_scope: undefined } : candidate)
-  },
-
-  configureOpenWrtScope() {
-    const config = state.config
-    if (!config || config.openwrt_scope || appliedConfig.value?.openwrt_scope || state.applying || state.tokenRequired) return
-    removedOpenWrtScope.value = undefined
-    config.openwrt_scope = {
-      ingress: '', group: '', dns_listen: '', dns_upstream: '', tcp_port: 0, reply_mark: 0,
-    }
-  },
-
-  removeOpenWrtScope() {
-    const config = state.config
-    if (!config?.openwrt_scope || state.applying || state.tokenRequired) return
-    removedOpenWrtScope.value = { ...config.openwrt_scope }
-    // Omit the field from JSON without changing its position if undone.
-    config.openwrt_scope = undefined
-  },
-
-  undoOpenWrtScopeRemoval() {
-    const config = state.config
-    if (!config || config.openwrt_scope || !removedOpenWrtScope.value || state.applying || state.tokenRequired) return
-    config.openwrt_scope = removedOpenWrtScope.value
-    removedOpenWrtScope.value = undefined
+    return api.validateConfig(candidate)
   },
 
   // Replace only the draft; the saved snapshot remains the dirty-state baseline.
-  setDraft(c: Config, { preserveUndo = false } = {}) {
+  setDraft(c: Config) {
     if (state.applying) return
     // Backup previews may omit the runtime token; staging one is still an edit
     // to the current draft, not permission to overwrite a newer saved config.
     const revision = state.config?.revision
     if (revision !== undefined) c.revision = revision
-    // Preset previews continue the same draft; imported backups replace it.
-    if (!preserveUndo) renamedAppliedScopeGroup.value = undefined
-    const undo = preserveUndo && !c.openwrt_scope ? removedOpenWrtScope.value : undefined
-    const next = normalize(c)
-    if (undo) {
-      // The preview omits the removed field. Keep its draft position so Undo
-      // can return to the exact saved serialization, even after staging a preset.
-      const withSlot = { ...state.config, ...next }
-      for (const key of Object.keys(withSlot)) {
-        if (key !== 'openwrt_scope' && !Object.hasOwn(next, key)) Reflect.deleteProperty(withSlot, key)
-      }
-      state.config = withSlot
-    } else {
-      state.config = next
-    }
-    removedOpenWrtScope.value = undo
+    state.config = normalize(c)
     state.error = ''
   },
 
@@ -349,12 +223,9 @@ export const store = {
     draftSession++
     pendingConfig = undefined
     pendingApply = undefined
-    pendingScopeGroup.value = undefined
     devicesRequest++
     statusSettled = ++statusRequest
     state.applying = false
-    removedOpenWrtScope.value = undefined
-    renamedAppliedScopeGroup.value = undefined
     state.config = null
     state.saved = ''
     state.error = ''
@@ -403,19 +274,9 @@ export const store = {
     state.devices = devices
   },
 
-  // Pull background commits (for example feed materialization) into the panel.
+  // Pull background commits into the panel.
   syncConfig() {
     return readConfig(false)
-  },
-
-  // A URL refresh may commit a new revision. Never start one on top of unsaved edits.
-  async refreshNativeRuleSet(id: string, token?: string): Promise<boolean> {
-    if (store.dirty.value || state.applying || state.tokenRequired) return false
-    await api.refreshNativeRuleSet(id, token)
-    // Let any pre-commit read finish before pulling the new baseline.
-    await pendingConfig?.catch(() => {})
-    await readConfig(false).catch(() => {})
-    return true
   },
 
   // Advance the saved baseline on success, without overwriting edits made after send.
@@ -423,16 +284,7 @@ export const store = {
     if (pendingApply) return pendingApply
     if (!state.config || state.applying) return Promise.resolve()
     if (invalidDNSUpstreams.value) return Promise.reject(new Error(t('settings.dnsUpstreamsRequired')))
-    if (invalidOpenWrtScope.value) return Promise.reject(new Error(t('openwrtScope.invalidDraft')))
-    const invalidNetwork = state.config.networks?.findIndex(network => !isLANNetworkCIDR(network.cidr)) ?? -1
-    if (invalidNetwork !== -1) return Promise.reject(new Error(`networks[${invalidNetwork}].cidr: ${t('clients.invalidNetworkCIDR')}`))
-    const invalidClient = state.config.clients?.findIndex(client => !isLANClientIP(client.ip)) ?? -1
-    if (invalidClient !== -1) return Promise.reject(new Error(`clients[${invalidClient}].ip: ${t('clients.invalidStaticIPv4')}`))
-    return sendDraft({
-      sent: JSON.stringify(state.config),
-      clients: state.config.clients ? [...state.config.clients] : [],
-      scopeGroup: state.config.openwrt_scope?.group,
-    })
+    return sendDraft({ sent: JSON.stringify(state.config) })
   },
 
   // Send the refused snapshot again with a one-shot token. Edits made after
@@ -452,17 +304,11 @@ export const store = {
   // Restore a fresh copy of the last saved configuration.
   discard() {
     if (state.applying) return
-    removedOpenWrtScope.value = undefined
-    renamedAppliedScopeGroup.value = undefined
     if (state.saved) state.config = JSON.parse(state.saved)
     state.error = ''
     setRefused(undefined)
   },
 }
-
-watch(() => appliedConfig.value?.openwrt_scope?.group, () => {
-  renamedAppliedScopeGroup.value = undefined
-}, { flush: 'sync' })
 
 // A confirmation belongs to unsaved edits: once the draft matches the saved
 // configuration again, drop it so a later edit cannot revive it.
@@ -472,57 +318,28 @@ watch(store.dirty, (dirty) => {
   setRefused(undefined)
 }, { flush: 'sync' })
 
-// Route choices include configured connections, subscriptions, and built-in actions.
-export const targets = computed(() => {
-  const conns = (state.config?.connections ?? []).filter((c) => !c.subscription).map((c) => ({ label: c.name || c.id, value: c.id }))
-  const subs = (state.config?.subscriptions ?? []).map((s) => ({ label: s.name || s.id, value: s.id }))
-  return [...conns, ...subs, { label: t('target.direct'), value: 'direct' }, { label: t('target.block'), value: 'block' }]
-})
-
 // Resolve built-in and configured targets, preserving unknown IDs for display.
 export function targetLabel(id: string | undefined): string {
   if (!id) return '—'
   if (id === 'direct') return t('target.direct')
   if (id === 'block') return t('target.block')
   const c = state.config?.connections?.find((x) => x.id === id)
-  if (c) return c.name || c.id
-  const s = state.config?.subscriptions?.find((x) => x.id === id)
-  return s ? s.name || s.id : id
+  return c ? c.name || c.id : id
 }
 
-function connectionChoice(id: string, name: string, disabled: boolean) {
-  return { value: id, label: disabled ? t('groups.disabledChoice', { name }) : name }
-}
-
-// New choices exclude disabled profiles and subscription members, which are
-// managed on the Subscriptions screen. The current reference stays visible.
+// New choices exclude disabled profiles. The current reference stays visible.
 export function selectableConnections(current?: string | null) {
   return (state.config?.connections ?? [])
-    .filter((connection) => !connection.subscription || connection.id === current)
     .filter((connection) => !connection.disabled || connection.id === current)
-    .map((connection) => connectionChoice(connection.id, connection.name || connection.id, !!connection.disabled))
+    .map((connection) => ({
+      value: connection.id,
+      label: connection.disabled ? t('groups.disabledChoice', { name: connection.name || connection.id }) : connection.name || connection.id,
+    }))
 }
 
-// Subscription choices for routing targets; disabled feeds stay visible when referenced.
-export function selectableSubscriptions(current?: string | null) {
-  return (state.config?.subscriptions ?? [])
-    .filter((sub) => !sub.disabled || sub.id === current)
-    .map((sub) => connectionChoice(sub.id, sub.name || sub.id, !!sub.disabled))
+export function selectableTargets(current?: string | null, allowBlock = true) {
+  const options = selectableConnections(current)
+  options.push({ label: t('target.direct'), value: 'direct' })
+  if (allowBlock) options.push({ label: t('target.block'), value: 'block' })
+  return options
 }
-
-export function selectableTargets(current?: string | null, allowBlock = true): { label: string; value: string; disabled?: boolean }[] {
-  return [
-    ...selectableConnections(current),
-    ...selectableSubscriptions(current),
-    { label: t('target.direct'), value: 'direct' },
-    allowBlock
-      ? { label: t('target.block'), value: 'block' }
-      : { label: t('nativeSRS.blockUnavailable'), value: 'block', disabled: true },
-  ]
-}
-
-export const modeOptions = computed(() => [
-  { label: t('mode.split'), value: 'split' },
-  { label: t('mode.full'), value: 'full' },
-  { label: t('mode.off'), value: 'off' },
-])

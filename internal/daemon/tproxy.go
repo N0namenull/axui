@@ -69,6 +69,9 @@ func (d *Daemon) RetrySavedTProxy(ctx context.Context) error {
 	if d.recoveryConfigStale {
 		return errRecoveryConfigStale
 	}
+	if err := d.cfg.ValidateVariant(); err != nil {
+		return err
+	}
 	return d.applyConfigLocked(ctx, d.cfg, false)
 }
 

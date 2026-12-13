@@ -35,24 +35,11 @@ func (d *Daemon) installFirewall(ctx context.Context) error {
 	if err := d.installFirewallPlan(ctx); err != nil {
 		return err
 	}
-	if d.plan.FakeIP {
-		if failed := d.opt.Firewall.Check(ctx, d.plan); failed != nil {
-			d.planPending = true
-			return fmt.Errorf("verify FakeIP interception: %s %s → %s (%s)", failed.Table, failed.Chain, failed.Target, failed.Reason)
-		}
-		if d.startupBlocked == nil {
-			if err := d.activateFakeIP(); err != nil {
-				d.planPending = true
-				return err
-			}
-		}
-	}
 	return nil
 }
 
 // A repair must verify the installed plan before publishing it to DNS.
 func (d *Daemon) installFirewallPlan(ctx context.Context) error {
-	d.invalidateFakeIP()
 	// Both Apply and watchdog recompilations leave an ephemeral DNS port unset.
 	if d.plan.DNSPort == 0 && d.dns != nil {
 		addr, err := netip.ParseAddrPort(d.dns.Addr())
@@ -104,7 +91,6 @@ func (d *Daemon) installFirewallPlan(ctx context.Context) error {
 }
 
 func (d *Daemon) detachFirewallLocked(ctx context.Context, budget time.Duration) error {
-	d.invalidateFakeIP()
 	d.planDetachPending = true
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -117,11 +103,7 @@ func (d *Daemon) detachFirewallLocked(ctx context.Context, budget time.Duration)
 	// The superset of jumps also covers residual TPROXY rules from a crash
 	// or a partially applied mode change.
 	plan := netfilter.Plan{Mode: model.InterceptTProxy}
-	detach := d.opt.Firewall.Detach
-	if d.recoveringFakeIPDNS() {
-		detach = d.opt.Firewall.DetachKeepingFakeIPGuard
-	}
-	if err := detach(ctx, plan); err != nil {
+	if err := d.opt.Firewall.Detach(ctx, plan); err != nil {
 		return err
 	}
 	d.planOn, d.planDetachPending = false, false
@@ -163,7 +145,6 @@ func (d *Daemon) checkFirewall(ctx context.Context, trigger string) {
 		return
 	}
 
-	d.fenceFakeIPRecoveryLocked()
 	event := &journal.FirewallEvent{Trigger: trigger, Before: journalFirewallCheck(before)}
 	d.repairFirewall(ctx, event)
 	if ctx.Err() != nil {
@@ -207,18 +188,6 @@ func (d *Daemon) repairFirewall(ctx context.Context, event *journal.FirewallEven
 func (d *Daemon) applyAndVerifyFirewall(ctx context.Context, event *journal.FirewallEvent) {
 	// Evidence describes the final attempt, which may fail before verification.
 	event.After, event.Restore, event.Insert, event.ApplyError = nil, nil, nil, ""
-	if d.recoveringFakeIPDNS() {
-		if err := d.opt.Firewall.EnsureFakeIPPoolGuard(ctx); err != nil {
-			d.planPending = true
-			event.Outcome, event.ApplyError = "apply_failed", err.Error()
-			return
-		}
-		defer func() {
-			if event.Outcome != "restored" {
-				d.keepFakeIPPoolGuard(ctx)
-			}
-		}()
-	}
 	if err := d.installFirewallPlan(ctx); err != nil {
 		event.Outcome, event.ApplyError = "apply_failed", err.Error()
 		event.Restore = journalRestoreFailure(err)
@@ -234,13 +203,8 @@ func (d *Daemon) applyAndVerifyFirewall(ctx context.Context, event *journal.Fire
 	event.After = journalFirewallCheck(d.opt.Firewall.Check(ctx, d.plan))
 	if event.After != nil {
 		// Retry even if the jumps reappear before the next check.
-		d.planPending = d.plan.FakeIP
+		d.planPending = false
 		event.Outcome = "verify_failed"
-		return
-	}
-	if err := d.activateFakeIP(); err != nil {
-		d.planPending = true
-		event.Outcome, event.ApplyError = "apply_failed", configFailureReason(err)
 		return
 	}
 	event.Outcome = "restored"
@@ -290,7 +254,6 @@ func (d *Daemon) recordFirewallRecovery(event *journal.FirewallEvent) {
 
 // removeFirewall removes active interception rules using a fresh bounded context.
 func (d *Daemon) removeFirewall() error {
-	d.invalidateFakeIP()
 	var legacyErr error
 	if d.planOn || d.planPending || d.planDetachPending || d.rollbackPending != nil {
 		legacyErr = d.removeLegacyFirewall()

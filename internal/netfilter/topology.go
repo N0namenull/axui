@@ -23,9 +23,6 @@ func ReadConfigTopology(cfg *model.Config) (Topology, error) {
 	if cfg.OpenWrtScope != nil {
 		return ReadScopedTopology(cfg.LAN, cfg.OpenWrtScope)
 	}
-	if len(cfg.FakeIPNames()) != 0 {
-		return readFakeIPTopology(cfg.LAN)
-	}
 	return ReadTopology(cfg.LAN)
 }
 

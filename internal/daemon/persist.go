@@ -16,6 +16,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// retryPersistLocked retries only the deferred disk write; runtime state is
+// already applied and must not be restarted. d.mu serializes the attempt.
+func (d *Daemon) retryPersistLocked() {
+	if d.unsaved == nil {
+		return
+	}
+	if d.unsaved != d.cfg {
+		// A rollback or a newer Apply superseded the deferred write.
+		d.unsaved = nil
+		return
+	}
+	if err := d.persistConfig(d.unsaved, false); err != nil {
+		d.log.Debug("configuration still not saved", "reason", configstore.DiagnosticReason(err))
+		return
+	}
+	d.unsaved = nil
+	d.audit("system", "Configuration saved", "config", "ok", "deferred persistence succeeded")
+}
+
 func (d *Daemon) persistConfig(cfg *model.Config, recovery bool) error {
 	path := d.opt.ConfigPath
 	if recovery {

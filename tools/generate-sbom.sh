@@ -23,8 +23,8 @@ mkdir -p "$stage/bin" "$stage/web" "$work/tools"
 
 shopt -s nullglob
 binaries=0
-for path in "$dist"/keenproxy-linux-* "$dist"/keenproxy-lite-linux-*; do
-    case "${path##*/}" in keenproxy-linux-test) continue ;; esac
+for path in "$dist"/keenproxy-micro-linux-*; do
+    case "${path##*/}" in keenproxy-micro-linux-test) continue ;; esac
     cp "$path" "$stage/bin/"
     binaries=$((binaries + 1))
 done

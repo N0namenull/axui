@@ -156,8 +156,8 @@ func TestNDMSScopedProfilesRouteOnlyAssignedGroups(t *testing.T) {
 	cfg, err := model.Parse([]byte(`
 intercept: {mode: tproxy}
 connections:
-  - {id: first, type: link, link: "socks5://203.0.113.1:1080"}
-  - {id: second, type: link, link: "socks5://203.0.113.2:1080"}
+  - {id: first, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.1:1080"}
+  - {id: second, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.2:1080"}
 ndms_profiles:
   - {id: "../web"}
   - {id: whole-lan, all_groups: true}

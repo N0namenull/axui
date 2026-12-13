@@ -6,7 +6,6 @@ import { Plus, Trash2 } from '@lucide/vue'
 import { store, targetLabel } from '../store'
 import { api } from '../api'
 import { removeConnection } from '../connectionDraft'
-import { protocolOf } from '../conn'
 import type { Connection } from '../types'
 
 const { t } = useI18n()
@@ -45,10 +44,7 @@ function toggle(c: Connection) {
 }
 
 function remove(c: Connection) {
-  if (!removeConnection(cfg.value.connections ?? [], c.id)) {
-    message.warning(t('conn.inUseDetour'))
-    return
-  }
+  if (!removeConnection(cfg.value, c.id)) message.warning(t('conn.microInUse'))
 }
 </script>
 
@@ -70,14 +66,14 @@ function remove(c: Connection) {
       <div v-for="c in connections" :key="c.id" class="row">
         <div class="meta">
           <strong>{{ c.name || c.id }}</strong>
-          <span class="proto">{{ protocolOf(c) }}</span>
+          <span class="proto">VLESS</span>
           <span class="target">{{ targetLabel(c.id) }}</span>
         </div>
         <NSwitch :value="!c.disabled" @update:value="toggle(c)">
           <template #checked>{{ t('conn.on') }}</template>
           <template #unchecked>{{ t('conn.off') }}</template>
         </NSwitch>
-        <NButton quaternary @click="remove(c)">
+        <NButton quaternary :aria-label="t('common.delete')" @click="remove(c)">
           <Trash2 :size="16" />
         </NButton>
       </div>

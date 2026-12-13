@@ -22,7 +22,7 @@ func fixtureManager(t *testing.T) *Manager {
 	t.Helper()
 	dir := t.TempDir()
 	metadata := filepath.Join(dir, "release")
-	if err := os.WriteFile(metadata, []byte("current v0.4.0\nprevious v0.3.0\nvariant full\n"), 0600); err != nil {
+	if err := os.WriteFile(metadata, []byte("current v0.4.0\nprevious v0.3.0\nvariant micro\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return &Manager{metadata: metadata, dir: dir, log: slog.Default(), arch: "arm64"}
@@ -38,12 +38,12 @@ func TestScheduledInstallRefreshesReleaseAndPersistsAttempt(t *testing.T) {
 			t.Fatalf("unexpected release source: %s", r.URL)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
-			`{"tag_name":"v0.5.0","assets":[{"name":"keenproxy-linux-arm64","state":"uploaded"},` +
+			`{"tag_name":"v0.5.0","assets":[{"name":"keenproxy-micro-linux-arm64","state":"uploaded"},` +
 				`{"name":"S99keenproxy","state":"uploaded"},{"name":"install.sh","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"}]}`))}, nil
 	})}
 	m.start = func(current installState, target releaseIdentity) error {
 		starts++
-		if current.Current != "v0.4.0" || target != (releaseIdentity{tag: "v0.5.0", variant: "full"}) {
+		if current.Current != "v0.4.0" || target != (releaseIdentity{tag: "v0.5.0"}) {
 			t.Fatalf("unexpected scheduled transition: %+v to %+v", current, target)
 		}
 		return nil
@@ -111,7 +111,7 @@ func TestRollbackDisablesAutoInstallOnlyWhenAccepted(t *testing.T) {
 		t.Fatal("failed launch changed preferences")
 	}
 	m.start = func(current installState, target releaseIdentity) error {
-		if current.Current != "v0.4.0" || target != (releaseIdentity{tag: "v0.3.0", variant: "full"}) {
+		if current.Current != "v0.4.0" || target != (releaseIdentity{tag: "v0.3.0"}) {
 			t.Fatalf("unexpected rollback: %+v to %+v", current, target)
 		}
 		return nil
@@ -150,7 +150,7 @@ func TestSchedulerRetriesBusyAfterStartupCheckCrossesMinute(t *testing.T) {
 		}
 		m.client = &http.Client{Transport: releaseTransport(func(_ *http.Request) (*http.Response, error) {
 			time.Sleep(10 * time.Second)
-			body := releaseAssetBody("v0.5.0", "keenproxy-linux-arm64", "SHA256SUMS", "S99keenproxy", "install.sh")
+			body := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-arm64", "SHA256SUMS", "S99keenproxy", "install.sh")
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -179,22 +179,21 @@ func TestSchedulerRetriesBusyAfterStartupCheckCrossesMinute(t *testing.T) {
 
 func TestReleaseCheckRejectsMalformedAndIncompleteResponses(t *testing.T) {
 	for _, body := range []string{"{", `{"tag_name":"v0.5.0","assets":[]}`, `{"tag_name":"v0.5.0","draft":true}`} {
-		if _, err := decodeRelease(strings.NewReader(body), "full", "arm64", "entware"); err == nil {
+		if _, err := decodeRelease(strings.NewReader(body), "arm64", "entware"); err == nil {
 			t.Errorf("accepted unavailable release response %q", body)
 		}
 	}
 }
 
 func TestReleaseMustBeStableAndComplete(t *testing.T) {
-	assets := []string{"keenproxy-linux-arm64", "install.sh", "S99keenproxy", "SHA256SUMS"}
-	if !releaseReady("v0.4.0", assets, "full", "arm64", "entware") {
+	assets := []string{"keenproxy-micro-linux-arm64", "install.sh", "S99keenproxy", "SHA256SUMS"}
+	if !releaseReady("v0.4.0", assets, "arm64", "entware") {
 		t.Fatal("complete stable release was rejected")
 	}
-	if releaseReady("v0.4.0-rc.1", assets, "full", "arm64", "entware") ||
-		releaseReady("v0.4.0", assets[:3], "full", "arm64", "entware") ||
-		releaseReady("v0.4.0", assets, "lite", "arm64", "entware") ||
-		releaseReady("v0.4.0", assets, "full", "arm64", "openwrt") {
-		t.Fatal("pre-release, incomplete release, wrong variant, or native-incomplete release accepted")
+	if releaseReady("v0.4.0-rc.1", assets, "arm64", "entware") ||
+		releaseReady("v0.4.0", assets[:3], "arm64", "entware") ||
+		releaseReady("v0.4.0", assets, "arm64", "openwrt") {
+		t.Fatal("pre-release, incomplete release, or native-incomplete release accepted")
 	}
 	if !newer("v0.10.0", "v0.9.9") || newer("v0.3.0", "v0.3.0") || newer("v0.3.0", "v0.4.0") {
 		t.Fatal("release ordering is incorrect")
@@ -214,97 +213,92 @@ func TestScheduleUsesLocalMinuteAndOnlyOneAttempt(t *testing.T) {
 }
 
 func TestParseInstallMetadata(t *testing.T) {
-	state := readInstall(strings.NewReader("current v0.4.0\nprevious v0.3.0\nvariant lite\n"))
-	if state.Current != "v0.4.0" || state.Previous != (releaseIdentity{tag: "v0.3.0", variant: "lite"}) || state.Variant != "lite" {
+	state := readInstall(strings.NewReader("current v0.4.0\nprevious v0.3.0\nvariant micro\n"))
+	if state.Current != "v0.4.0" || state.Previous != "v0.3.0" {
 		t.Fatalf("unexpected install state: %+v", state)
 	}
-	if state := readInstall(strings.NewReader("current ../../unsafe\nvariant full\n")); state.Current != "" {
+	if state := readInstall(strings.NewReader("current ../../unsafe\nvariant micro\n")); state.Current != "" {
 		t.Fatal("accepted invalid installed tag")
 	}
 	for _, history := range []string{
-		"previous v0.3.0\nprevious_variant \n",
-		"previous v0.3.0\nprevious_variant unknown\n",
+		"previous \n",
+		"previous ../../unsafe\n",
 		"previous v0.4.0\n",
-		"previous v0.4.0\nprevious_variant full\n",
+		"previous v0.4.0\nvariant full\n",
 	} {
-		state := readInstall(strings.NewReader("current v0.4.0\nvariant lite\n" + history))
-		if state.Current != "v0.4.0" || state.Previous.tag != "" {
+		state := readInstall(strings.NewReader("current v0.4.0\nvariant micro\n" + history))
+		if state.Current != "v0.4.0" || state.Previous != "" {
 			t.Fatalf("invalid or same-tag rollback identity: %+v", state)
 		}
 	}
 }
 
-func TestParseInstallMetadataAcceptsMicro(t *testing.T) {
-	state := readInstall(strings.NewReader("current v0.4.0\nprevious v0.3.0\nvariant micro\n"))
-	if state.Current != "v0.4.0" || state.Variant != "micro" || state.Previous != (releaseIdentity{tag: "v0.3.0", variant: "micro"}) {
-		t.Fatalf("unexpected micro install state: %+v", state)
-	}
-	// A micro install may roll back to a full or lite previous variant.
-	state = readInstall(strings.NewReader("current v0.4.0\nprevious v0.3.0\nvariant micro\nprevious_variant full\n"))
-	if state.Previous != (releaseIdentity{tag: "v0.3.0", variant: "full"}) {
-		t.Fatalf("unexpected micro rollback identity: %+v", state)
-	}
-	// An unknown variant is still rejected.
-	if state := readInstall(strings.NewReader("current v0.4.0\nvariant micro\nprevious_variant unknown\n")); state.Previous.tag != "" {
-		t.Fatal("accepted unknown previous variant")
+// Legacy records still carry a variant field. The updater tolerates them for
+// loading but never interprets them: full/lite/micro all describe the single
+// supported build, so the previous tag remains a valid same-lineage rollback.
+func TestParseInstallMetadataToleratesLegacyVariantFields(t *testing.T) {
+	for _, variant := range []string{"full", "lite", "micro", "unknown", ""} {
+		state := readInstall(strings.NewReader("current v0.4.0\nprevious v0.3.0\nvariant " + variant + "\nprevious_variant full\n"))
+		if state.Current != "v0.4.0" || state.Previous != "v0.3.0" {
+			t.Fatalf("legacy variant %q changed install state: %+v", variant, state)
+		}
 	}
 }
 
-func TestReleaseReadySelectsMicroBinary(t *testing.T) {
+// Retired variant payloads must never be offered: only the single asset name
+// counts as the supported build.
+func TestReleaseReadyRejectsRetiredVariantAssets(t *testing.T) {
 	for _, arch := range []string{"amd64", "386", "armv5", "arm64", "mipsle", "mipsbe"} {
-		micro := []string{"keenproxy-micro-linux-" + arch, "SHA256SUMS", "keenproxy.openwrt"}
-		if !releaseReady("v0.4.0", micro, "micro", arch, "openwrt") {
-			t.Fatalf("micro asset selection failed for %s", arch)
+		if !releaseReady("v0.4.0", []string{"keenproxy-micro-linux-" + arch, "SHA256SUMS", "keenproxy.openwrt"}, arch, "openwrt") {
+			t.Fatalf("supported asset selection failed for %s", arch)
 		}
-		if releaseReady("v0.4.0", micro, "lite", arch, "openwrt") || releaseReady("v0.4.0", micro, "full", arch, "openwrt") {
-			t.Fatalf("micro asset accepted under another variant for %s", arch)
+		for _, name := range []string{"keenproxy-linux-" + arch, "keenproxy-lite-linux-" + arch} {
+			if releaseReady("v0.4.0", []string{name, "SHA256SUMS", "keenproxy.openwrt"}, arch, "openwrt") {
+				t.Fatalf("retired variant asset %s was accepted for %s", name, arch)
+			}
 		}
 	}
 }
 
 func TestNativeReleaseDecodeRequiresOpenWrtAsset(t *testing.T) {
 	for _, arch := range []string{"amd64", "386", "armv5", "arm64", "mipsle", "mipsbe"} {
-		entware := []string{"keenproxy-linux-" + arch, "install.sh", "S99keenproxy", "SHA256SUMS"}
-		if !releaseReady("v0.4.0", entware, "full", arch, "entware") {
+		entware := []string{"keenproxy-micro-linux-" + arch, "install.sh", "S99keenproxy", "SHA256SUMS"}
+		if !releaseReady("v0.4.0", entware, arch, "entware") {
 			t.Fatalf("complete Entware %s release was rejected", arch)
 		}
-		if releaseReady("v0.4.0", entware, "full", arch, "openwrt") {
+		if releaseReady("v0.4.0", entware, arch, "openwrt") {
 			t.Fatalf("native %s release without keenproxy.openwrt was accepted", arch)
 		}
-		native := []string{"keenproxy-linux-" + arch, "SHA256SUMS", "keenproxy.openwrt"}
-		if !releaseReady("v0.4.0", native, "full", arch, "openwrt") {
+		native := []string{"keenproxy-micro-linux-" + arch, "SHA256SUMS", "keenproxy.openwrt"}
+		if !releaseReady("v0.4.0", native, arch, "openwrt") {
 			t.Fatalf("complete native %s release was rejected", arch)
 		}
-		if releaseReady("v0.4.0", native, "full", arch, "entware") {
+		if releaseReady("v0.4.0", native, arch, "entware") {
 			t.Fatalf("Entware accepted a %s release without S99keenproxy and install.sh", arch)
 		}
-		lite := []string{"keenproxy-lite-linux-" + arch, "SHA256SUMS", "keenproxy.openwrt"}
-		if !releaseReady("v0.4.0", lite, "lite", arch, "openwrt") || releaseReady("v0.4.0", lite, "full", arch, "openwrt") {
-			t.Fatalf("native lite asset selection failed for %s", arch)
-		}
 	}
-	if releaseReady("v0.4.0", []string{"keenproxy-linux-arm", "SHA256SUMS", "keenproxy.openwrt"}, "full", "armv5", "openwrt") ||
-		releaseReady("v0.4.0", []string{"keenproxy-linux-mips", "SHA256SUMS", "keenproxy.openwrt"}, "full", "mipsbe", "openwrt") ||
-		releaseReady("v0.4.0", []string{"keenproxy-linux-amd64", "SHA256SUMS", "keenproxy.openwrt", "trusttunnel"}, "full", "amd64", "debian") {
+	if releaseReady("v0.4.0", []string{"keenproxy-micro-linux-arm", "SHA256SUMS", "keenproxy.openwrt"}, "armv5", "openwrt") ||
+		releaseReady("v0.4.0", []string{"keenproxy-micro-linux-mips", "SHA256SUMS", "keenproxy.openwrt"}, "mipsbe", "openwrt") ||
+		releaseReady("v0.4.0", []string{"keenproxy-micro-linux-amd64", "SHA256SUMS", "keenproxy.openwrt", "trusttunnel"}, "amd64", "debian") {
 		t.Fatal("unmapped suffix, helper asset, or unknown platform was treated as a complete release")
 	}
 
-	entwareBody := releaseAssetBody("v0.5.0", "keenproxy-linux-amd64", "S99keenproxy", "install.sh", "SHA256SUMS")
-	if tag, err := decodeRelease(strings.NewReader(entwareBody), "full", "amd64", "entware"); err != nil || tag != "v0.5.0" {
+	entwareBody := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-amd64", "S99keenproxy", "install.sh", "SHA256SUMS")
+	if tag, err := decodeRelease(strings.NewReader(entwareBody), "amd64", "entware"); err != nil || tag != "v0.5.0" {
 		t.Fatalf("Entware release rejected: %v %s", err, tag)
 	}
-	if _, err := decodeRelease(strings.NewReader(entwareBody), "full", "amd64", "openwrt"); err == nil {
+	if _, err := decodeRelease(strings.NewReader(entwareBody), "amd64", "openwrt"); err == nil {
 		t.Fatal("decoded a native release without keenproxy.openwrt")
 	}
-	pending := `{"tag_name":"v0.5.0","assets":[{"name":"keenproxy-linux-amd64","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"},{"name":"keenproxy.openwrt","state":"starter"}]}`
-	if _, err := decodeRelease(strings.NewReader(pending), "full", "amd64", "openwrt"); err == nil {
+	pending := `{"tag_name":"v0.5.0","assets":[{"name":"keenproxy-micro-linux-amd64","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"},{"name":"keenproxy.openwrt","state":"starter"}]}`
+	if _, err := decodeRelease(strings.NewReader(pending), "amd64", "openwrt"); err == nil {
 		t.Fatal("pending keenproxy.openwrt asset was treated as uploaded")
 	}
-	nativeBody := releaseAssetBody("v0.5.0", "keenproxy-lite-linux-mipsbe", "SHA256SUMS", "keenproxy.openwrt")
-	if tag, err := decodeRelease(strings.NewReader(nativeBody), "lite", "mipsbe", "openwrt"); err != nil || tag != "v0.5.0" {
+	nativeBody := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-mipsbe", "SHA256SUMS", "keenproxy.openwrt")
+	if tag, err := decodeRelease(strings.NewReader(nativeBody), "mipsbe", "openwrt"); err != nil || tag != "v0.5.0" {
 		t.Fatalf("complete native release rejected: %v %s", err, tag)
 	}
-	if _, err := decodeRelease(strings.NewReader(nativeBody), "lite", "mipsbe", "entware"); err == nil {
+	if _, err := decodeRelease(strings.NewReader(nativeBody), "mipsbe", "entware"); err == nil {
 		t.Fatal("Entware accepted a release without S99keenproxy and install.sh")
 	}
 }
@@ -320,15 +314,15 @@ func TestEntwareStatusStillAdvertisesRecordedRollback(t *testing.T) {
 func TestNativeRollbackNotAdvertisedWithoutProcdAsset(t *testing.T) {
 	const previousTag = "v0.3.0"
 	const previousURL = "https://api.github.com/repos/ordo-systems/keen-proxy/releases/tags/" + previousTag
-	latest := releaseAssetBody("v0.5.0", "keenproxy-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
+	latest := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
 	for _, tc := range []struct {
 		name, body string
 		code       int
 		ready      bool
 	}{
-		{"no procd asset", releaseAssetBody(previousTag, "keenproxy-linux-arm64", "install.sh", "S99keenproxy", "SHA256SUMS"), http.StatusOK, false},
+		{"no procd asset", releaseAssetBody(previousTag, "keenproxy-micro-linux-arm64", "install.sh", "S99keenproxy", "SHA256SUMS"), http.StatusOK, false},
 		{"missing release", "", http.StatusNotFound, false},
-		{"complete release", releaseAssetBody(previousTag, "keenproxy-linux-arm64", "SHA256SUMS", "keenproxy.openwrt"), http.StatusOK, true},
+		{"complete release", releaseAssetBody(previousTag, "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt"), http.StatusOK, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := fixtureManager(t)
@@ -340,7 +334,7 @@ func TestNativeRollbackNotAdvertisedWithoutProcdAsset(t *testing.T) {
 			starts := 0
 			m.start = func(_ installState, target releaseIdentity) error {
 				starts++
-				if target != (releaseIdentity{tag: previousTag, variant: "full"}) {
+				if target != (releaseIdentity{tag: previousTag}) {
 					t.Fatalf("unexpected rollback target: %+v", target)
 				}
 				return nil
@@ -388,24 +382,27 @@ func TestNativeRollbackNotAdvertisedWithoutProcdAsset(t *testing.T) {
 	}
 }
 
+// Rollback stays available between same-lineage releases. A legacy record with
+// variant fields still rolls back, and a record whose previous tag is removed
+// no longer advertises a cached rollback target.
 func TestNativeRollbackUsesConfirmedPreviousIdentity(t *testing.T) {
 	const tag, previousTag = "v0.4.0", "v0.3.0"
 	m := fixtureManager(t)
 	m.platform = "openwrt"
-	writeMetadata := func(history string) {
+	writeMetadata := func(record string) {
 		t.Helper()
-		if err := os.WriteFile(m.metadata, []byte("current "+tag+"\nprevious "+previousTag+"\nvariant full\n"+history), 0600); err != nil {
+		if err := os.WriteFile(m.metadata, []byte(record), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeMetadata("previous_variant lite\n")
+	writeMetadata("current " + tag + "\nprevious " + previousTag + "\nvariant micro\nprevious_variant full\n")
 	m.client = &http.Client{Transport: releaseTransport(func(r *http.Request) (*http.Response, error) {
 		var body string
 		switch r.URL.String() {
 		case latestReleaseURL:
-			body = releaseAssetBody("v0.5.0", "keenproxy-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
+			body = releaseAssetBody("v0.5.0", "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
 		case releaseTagURL + previousTag:
-			body = releaseAssetBody(previousTag, "keenproxy-lite-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
+			body = releaseAssetBody(previousTag, "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
 		default:
 			t.Fatalf("unexpected release source: %s", r.URL)
 		}
@@ -419,8 +416,7 @@ func TestNativeRollbackUsesConfirmedPreviousIdentity(t *testing.T) {
 		t.Fatalf("accepted rollback target as an ordinary update: %v", err)
 	}
 	m.start = func(current installState, target releaseIdentity) error {
-		if current.Current != tag || current.Variant != "full" ||
-			target != (releaseIdentity{tag: previousTag, variant: "lite"}) {
+		if current.Current != tag || target != (releaseIdentity{tag: previousTag}) {
 			t.Fatalf("unexpected rollback: %+v to %+v", current, target)
 		}
 		return nil
@@ -428,12 +424,12 @@ func TestNativeRollbackUsesConfirmedPreviousIdentity(t *testing.T) {
 	if err := m.Start(previousTag, true); err != nil {
 		t.Fatal(err)
 	}
-	writeMetadata("")
+	writeMetadata("current " + tag + "\nvariant micro\n")
 	if got := m.Status().Previous; got != "" {
-		t.Fatalf("cached confirmation advertised a changed identity: %s", got)
+		t.Fatalf("record without a previous tag still advertised a rollback: %s", got)
 	}
 	if err := m.Start(previousTag, true); !errors.Is(err, ErrTarget) {
-		t.Fatalf("accepted a changed rollback identity: %v", err)
+		t.Fatalf("accepted a rollback without a recorded previous release: %v", err)
 	}
 }
 

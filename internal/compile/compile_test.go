@@ -20,22 +20,14 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
 
-// Keys are valid base64 encodings of 32 zero bytes; no real keys are needed.
 const testYAML = `
 lan: {interface: br0, wan: eth3}
 dns: {upstreams: ["https://1.1.1.1/dns-query"]}
 intercept: {mode: tproxy}
 connections:
   - id: fi
-    type: wireguard
-    wireguard:
-      private_key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-      address: ["10.13.13.2/32"]
-      mtu: 1408
-      peer:
-        endpoint: 203.0.113.10:42820
-        public_key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-        keepalive: 25
+    type: link
+    link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.10:42820?security=none"
 groups:
   - {name: Foreign, target: fi, entries: ["youtube.com", "149.154.160.0/20"]}
   - {name: Ads, target: block, entries: ["ads.example.com"]}
@@ -50,11 +42,16 @@ clients:
 
 func compileWith(t *testing.T, phone string) Output {
 	t.Helper()
+	return compileAt(t, phone, "/var/keenproxy")
+}
+
+func compileAt(t *testing.T, phone, ruleSetDir string) Output {
+	t.Helper()
 	cfg, err := model.Parse([]byte(testYAML))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := Compile(Input{Config: cfg, RuleSetDir: "/var/keenproxy", Neighbors: devices.Neighbors{
+	out, err := Compile(Input{Config: cfg, RuleSetDir: ruleSetDir, Micro: true, Neighbors: devices.Neighbors{
 		Unique: map[string]devices.ARPBinding{"02:00:00:00:00:10": {IP: netip.MustParseAddr(phone)}},
 	}})
 	if err != nil {
@@ -90,18 +87,17 @@ func TestLocalPresetIsNotARoutingRule(t *testing.T) {
 	}
 }
 
-// sing-box must accept the schema, tag references, and WireGuard keys.
+// The production registry must accept the generated rules and VLESS outbound.
 func TestSingBoxAcceptsConfig(t *testing.T) {
-	out := compileTest(t)
 	dir := t.TempDir()
+	out := compileAt(t, "192.168.7.104", dir)
 	for name, raw := range out.RuleSets {
 		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	config := []byte(strings.ReplaceAll(string(out.SingBox), "/var/keenproxy/", dir+"/"))
 	ctx := engine.Context(context.Background())
-	opts, err := sjson.UnmarshalExtendedContext[option.Options](ctx, config)
+	opts, err := sjson.UnmarshalExtendedContext[option.Options](ctx, out.SingBox)
 	if err != nil {
 		t.Fatalf("sing-box could not parse configuration: %v\n%s", err, out.SingBox)
 	}
@@ -185,7 +181,7 @@ func TestPlanFromModel(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Error("WireGuard server address must be in Bypass")
+		t.Error("VLESS server address must be in Bypass")
 	}
 }
 
@@ -544,7 +540,7 @@ func TestCompileLearnedPositiveUsesObservedIngress(t *testing.T) {
 	}
 }
 
-func TestWireGuardFirewallBypassUsesOnlyIPv4(t *testing.T) {
+func TestVLESSFirewallBypassUsesOnlyIPv4(t *testing.T) {
 	for _, tc := range []struct {
 		name, endpoint, host, bypass string
 	}{
@@ -553,30 +549,24 @@ func TestWireGuardFirewallBypassUsesOnlyIPv4(t *testing.T) {
 		{"mapped", "[::ffff:203.0.113.10]:42820", "::ffff:203.0.113.10", "203.0.113.10/32"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			yaml := strings.Replace(testYAML, "endpoint: 203.0.113.10:42820", `endpoint: "`+tc.endpoint+`"`, 1)
-			cfg, err := model.Parse([]byte(yaml))
+			cfg, err := model.Parse([]byte(testYAML))
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := Compile(Input{Config: cfg, RuleSetDir: t.TempDir()})
+			cfg.Connections[0].Link = "vless://11111111-2222-3333-4444-555555555555@" + tc.endpoint
+			out, err := Compile(Input{Config: cfg, RuleSetDir: t.TempDir(), Micro: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got := out.ServerHosts["fi"]; got != tc.host {
 				t.Errorf("ServerHosts[fi] = %q, want %q", got, tc.host)
 			}
-			var sb struct {
-				Endpoints []struct {
-					Peers []struct {
-						Address string `json:"address"`
-					} `json:"peers"`
-				} `json:"endpoints"`
-			}
+			var sb map[string]any
 			if err := json.Unmarshal(out.SingBox, &sb); err != nil {
 				t.Fatal(err)
 			}
-			if len(sb.Endpoints) != 1 || len(sb.Endpoints[0].Peers) != 1 || sb.Endpoints[0].Peers[0].Address != tc.host {
-				t.Errorf("sing-box lost WireGuard peer %q: %+v", tc.host, sb.Endpoints)
+			if got := outboundByTag(t, sb, "fi")["server"]; got != tc.host {
+				t.Errorf("sing-box VLESS server = %v, want %q", got, tc.host)
 			}
 			for _, prefix := range out.Plan.Bypass {
 				if !prefix.Addr().Is4() {

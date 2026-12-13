@@ -40,11 +40,14 @@ type schedule struct {
 	AttemptDate string `json:"attempt_date,omitempty"`
 }
 
-type releaseIdentity struct{ tag, variant string }
+type releaseIdentity struct{ tag string }
 
+// installState records the installed release and the previous one it can roll
+// back to. Older records may carry a variant field; the updater now manages a
+// single build variant, so the field is parsed but never interpreted.
 type installState struct {
-	Current, Variant string
-	Previous         releaseIdentity
+	Current  string
+	Previous string
 }
 
 // Job is persisted across service restarts by the detached installer.
@@ -75,7 +78,7 @@ type Manager struct {
 	client              *http.Client
 	log                 *slog.Logger
 	start               func(installState, releaseIdentity) error
-	latest, variant     string
+	latest              string
 	rollbackReady       releaseIdentity
 	checked             time.Time
 	checkFailed         bool
@@ -101,17 +104,13 @@ func readInstall(r io.Reader) installState {
 			fields[key] = value
 		}
 	}
-	s := installState{Current: fields["current"], Variant: fields["variant"]}
-	if !stable.MatchString(s.Current) || (s.Variant != "full" && s.Variant != "lite" && s.Variant != "micro") || scan.Err() != nil {
+	s := installState{Current: fields["current"]}
+	if !stable.MatchString(s.Current) || scan.Err() != nil {
 		return installState{}
 	}
-	previousVariant, ok := fields["previous_variant"]
-	if !ok {
-		previousVariant = s.Variant
-	}
 	previousTag := fields["previous"]
-	if stable.MatchString(previousTag) && previousTag != s.Current && (previousVariant == "full" || previousVariant == "lite" || previousVariant == "micro") {
-		s.Previous = releaseIdentity{tag: previousTag, variant: previousVariant}
+	if stable.MatchString(previousTag) && previousTag != s.Current {
+		s.Previous = previousTag
 	}
 	return s
 }
@@ -159,7 +158,7 @@ func (m *Manager) Status() Status {
 		s.Preferences = prefs.Preferences
 	}
 	s.RouterTime = time.Now().Format(time.RFC3339)
-	if !m.checked.IsZero() && m.variant == current.Variant {
+	if !m.checked.IsZero() {
 		checked := m.checked
 		s.CheckedAt, s.CheckFailed = &checked, m.checkFailed
 		s.Latest = m.candidate(current)
@@ -180,11 +179,11 @@ func (m *Manager) Check(ctx context.Context, manual bool) {
 	if manual {
 		interval = checkCooldown
 	}
-	if m.variant == current.Variant && time.Since(m.checked) < interval {
+	if time.Since(m.checked) < interval {
 		return
 	}
-	latest, err := fetchLatest(ctx, m.client, current.Variant, m.arch, m.platform)
-	m.latest, m.variant, m.checked, m.checkFailed = latest, current.Variant, time.Now(), err != nil
+	latest, err := fetchLatest(ctx, m.client, m.arch, m.platform)
+	m.latest, m.checked, m.checkFailed = latest, time.Now(), err != nil
 	if err != nil {
 		m.log.Debug("release check failed", "err", err)
 	}
@@ -194,16 +193,16 @@ func (m *Manager) Check(ctx context.Context, manual bool) {
 func (m *Manager) confirmRollback(ctx context.Context, current installState) {
 	m.rollbackReady = releaseIdentity{}
 	previous := current.Previous
-	if m.platform != "openwrt" || previous.tag == "" {
+	if m.platform != "openwrt" || previous == "" {
 		return
 	}
-	tag, err := fetchTagged(ctx, m.client, previous.tag, previous.variant, m.arch, m.platform)
+	tag, err := fetchTagged(ctx, m.client, previous, m.arch, m.platform)
 	if err != nil {
 		m.log.Debug("previous release is not a native rollback target", "err", err)
 		return
 	}
-	if tag == previous.tag {
-		m.rollbackReady = previous
+	if tag == previous {
+		m.rollbackReady = releaseIdentity{tag: previous}
 	}
 }
 
@@ -237,7 +236,7 @@ func (m *Manager) Start(target string, rollback bool) error {
 	if rollback {
 		expected = m.rollbackCandidate(current)
 	} else {
-		expected = releaseIdentity{tag: m.candidate(current), variant: current.Variant}
+		expected = releaseIdentity{tag: m.candidate(current)}
 	}
 	if expected.tag == "" || expected.tag != target {
 		return ErrTarget
@@ -249,17 +248,17 @@ func (m *Manager) Start(target string, rollback bool) error {
 }
 
 func (m *Manager) candidate(current installState) string {
-	if m.variant == current.Variant && newer(m.latest, current.Current) {
+	if newer(m.latest, current.Current) {
 		return m.latest
 	}
 	return ""
 }
 
 func (m *Manager) rollbackCandidate(current installState) releaseIdentity {
-	if m.platform == "openwrt" && (m.rollbackReady != current.Previous || m.variant != current.Variant) {
+	if m.platform == "openwrt" && m.rollbackReady.tag != current.Previous {
 		return releaseIdentity{}
 	}
-	return current.Previous
+	return releaseIdentity{tag: current.Previous}
 }
 
 func (m *Manager) startRollback(current installState, target releaseIdentity) error {
@@ -304,7 +303,7 @@ func (m *Manager) scheduled(ctx context.Context, now func() time.Time) bool {
 	before := s
 	s.AttemptDate = currentTime.Format(time.DateOnly)
 	if err = m.save(s); err == nil {
-		err = m.start(current, releaseIdentity{tag: target, variant: current.Variant})
+		err = m.start(current, releaseIdentity{tag: target})
 		if errors.Is(err, ErrBusy) {
 			restoreErr := m.save(before)
 			if restoreErr == nil {

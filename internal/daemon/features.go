@@ -13,7 +13,6 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/configstore"
 	"github.com/ordo-systems/keen-proxy/internal/dnsfront"
 	"github.com/ordo-systems/keen-proxy/internal/engine"
-	"github.com/ordo-systems/keen-proxy/internal/filterlist"
 	"github.com/ordo-systems/keen-proxy/internal/journal"
 	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/ordo-systems/keen-proxy/internal/stats"
@@ -46,26 +45,6 @@ type DNSCheck struct {
 
 // DNSInfo returns the last resolver check under the feature-state lock.
 func (d *Daemon) DNSInfo() DNSInfo { d.featureMu.Lock(); defer d.featureMu.Unlock(); return d.dnsInfo }
-
-// FilterStatus reports the state of each configured DNS filter snapshot.
-func (d *Daemon) FilterStatus() []filterlist.State { return d.filters.Status() }
-
-// RefreshFilters manually refreshes enabled lists without requiring automatic updates.
-func (d *Daemon) RefreshFilters(ctx context.Context) error { return d.filters.Refresh(ctx, false) }
-
-// runFilterUpdates checks for due filter refreshes hourly until cancellation.
-func (d *Daemon) runFilterUpdates(ctx context.Context) {
-	for {
-		if err := d.filters.Refresh(ctx, true); err != nil {
-			d.log.Warn("filter update", "error", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Hour):
-		}
-	}
-}
 
 // managedConn releases dial-context resources exactly once when closed.
 type managedConn struct {
@@ -116,10 +95,6 @@ func (d *Daemon) snapshotDNSQuery(ctx context.Context) context.Context {
 // uses the separate explicit resolver policy.
 func (d *Daemon) dnsDial(id, tag string, direct dnsDirectDial) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		if generation, ok := ctx.Value(fakeIPGenerationKey{}).(engine.Generation); ok {
-			out, engCtx, found := generation.DNSOutbound(tag)
-			return dialDNSOutbound(ctx, network, address, id, out, engCtx, found, direct)
-		}
 		gen, captured := ctx.Value(dnsQueryGenerationKey{}).(engine.Generation)
 		if !captured {
 			gen = d.eng.Generation()

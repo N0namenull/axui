@@ -75,8 +75,7 @@ type Engine struct {
 	// Tracker receives every routed connection for UI statistics.
 	Tracker adapter.ConnectionTracker
 	// LogOutput redirects sing-box logs from stderr to a file or /dev/fd/N.
-	LogOutput     string
-	FakeIPRuntime FakeIPRuntime
+	LogOutput string
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -137,7 +136,6 @@ func (e *Engine) ApplyPrepared(callCtx context.Context, config []byte, prepare f
 	state := newInboundState(e.box != nil || hook != nil)
 	ctx, cancel := context.WithCancel(Context(context.Background()))
 	ctx = context.WithValue(ctx, inboundStateKey{}, state)
-	ctx = context.WithValue(ctx, fakeIPRuntimeKey{}, e.FakeIPRuntime)
 	opts, err := decodeOptions(ctx, config)
 	if err != nil {
 		cancel()
@@ -231,10 +229,6 @@ func (e *Engine) closeLocked() error {
 		return nil
 	}
 	e.activeGeneration.Store(nil)
-	if e.inbound.fakeIP != nil {
-		// Retire internal DNS dials before closing the core that owns them.
-		e.cancel()
-	}
 	err := e.box.Close()
 	e.cancel()
 	e.box, e.current, e.inbound = nil, nil, nil

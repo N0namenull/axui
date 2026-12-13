@@ -7,8 +7,7 @@
     "dev": "vite",
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "build": "vue-tsc --noEmit && vite build",
-    "build:demo": "vue-tsc --noEmit && vite build --mode demo",
-    "build:micro": "vue-tsc --noEmit && vite build --mode micro",
+    "build:micro": "npm run build",
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {

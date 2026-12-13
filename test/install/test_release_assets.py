@@ -146,11 +146,6 @@ class ReleaseAssetsTest(unittest.TestCase):
                 (root / 'LICENSES').mkdir()
                 for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
                     (root / name).write_text('fixture notice\n')
-                if with_sources:
-                    (root / 'PRESET_SOURCES.md').write_text('preset sources\n')
-                    pin = root / 'internal/catalog/presets.version'
-                    pin.parent.mkdir(parents=True)
-                    pin.write_bytes(b'v0.2.1\n')
                 for name in ('install.sh', 'S99keenproxy'):
                     (tools / name).write_text('fixture controller\n')
                 if native:
@@ -166,8 +161,7 @@ class ReleaseAssetsTest(unittest.TestCase):
                 generator = tools / 'generate-sbom.sh'
                 generator.write_text('#!/bin/sh\nprintf "sbom %s\\n" "$3" > "$2"\n')
                 generator.chmod(0o755)
-                binaries = {f'keenproxy-{variant}linux-{arch}'
-                            for variant in ('', 'lite-')
+                binaries = {f'keenproxy-micro-linux-{arch}'
                             for arch in ('amd64', '386', 'armv5', 'arm64', 'mipsle', 'mipsbe')}
                 for name in binaries:
                     (dist / name).write_text('fixture binary\n')
@@ -195,16 +189,13 @@ make() { printf 'fixture protocol tags\n'; }
                 package = release_step('Package source, notices, and build identity')
                 result = subprocess.run(['bash', '-ec', boundary + '\n' + package],
                                         env=dict(os.environ, RELEASE_BOOTSTRAP=str(with_sources).lower(),
-                                                 RELEASE_SBOM=str(with_sources).lower()),
+                                                 RELEASE_SBOM=str(with_sources).lower(),
+                                                 RELEASE_PAYLOAD='micro'),
                                         cwd=root, capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 with tarfile.open(dist / 'keenproxy-notices.tar.gz') as notices:
-                    expected_notices = {'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES'}
-                    if with_sources:
-                        expected_notices.add('PRESET_SOURCES.md')
-                        expected_notices.add('internal/catalog/presets.version')
-                        self.assertEqual(notices.extractfile('internal/catalog/presets.version').read(), b'v0.2.1\n')
-                    self.assertEqual(set(notices.getnames()), expected_notices)
+                    self.assertEqual(set(notices.getnames()),
+                                     {'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES'})
                 checksums = {}
                 for line in (dist / 'SHA256SUMS').read_text().splitlines():
                     digest, name = line.split()
@@ -237,8 +228,7 @@ class ReleasePublicationTest(unittest.TestCase):
         self.remote = self.root / 'remote'
         self.remote.mkdir()
         self.names = {
-            f'keenproxy-{variant}linux-{arch}'
-            for variant in ('', 'lite-')
+            f'keenproxy-micro-linux-{arch}'
             for arch in ('amd64', '386', 'armv5', 'arm64', 'mipsle', 'mipsbe')
         } | {'keenproxy-source.tar.gz', 'keenproxy-notices.tar.gz', 'install.sh',
              'S99keenproxy', 'keenproxy.openwrt', 'bootstrap.sh', 'BUILD_INFO.txt',
@@ -251,29 +241,11 @@ class ReleasePublicationTest(unittest.TestCase):
             f'{hashlib.sha256((self.local / name).read_bytes()).hexdigest()}  {name}\n'
             for name in sorted(self.names)))
         self.names.add('SHA256SUMS')
-        tools = self.root / 'tools'
-        tools.mkdir()
-        (tools / 'update-presets.py').write_text('''import os
-from pathlib import Path
-import sys
-
-root = Path(os.environ['TEST_ROOT'])
-(root / 'catalog-checked').touch()
-assert (root / 'remote/SHA256SUMS').is_file()
-if os.environ['TAG_MOVED_ON_CATALOG'] == 'true':
-    (root / 'tag-moved').touch()
-assert sys.argv[1:] == ['--check']
-pin = Path('internal/catalog/presets.version').read_text().strip()
-if pin != os.environ['TEST_CATALOG_LATEST']:
-    sys.exit('stale tagged catalog')
-''')
-        catalog = self.root / 'release-source/internal/catalog'
-        catalog.mkdir(parents=True)
-        (catalog / 'presets.version').write_text('v0.5.0\n')
+        (self.root / 'tools').mkdir()
 
     def publish(self, *, recovery=False, failed_upload='', tag_moved=False,
                 tag_moved_on_verify=False, historical=False, native=True, latest='v1.2.2',
-                catalog_latest='v0.5.0', tag_moved_on_catalog=False, preflight=False):
+                preflight=False):
         boundary = r'''
 set -euo pipefail
 export RELEASE_ID=42 RELEASE_TAG=v1.2.3 GH_REPO=example/fixture GH_TOKEN=test
@@ -336,13 +308,12 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
                    RELEASE_NATIVE=str(native and not historical).lower(),
                    RELEASE_BOOTSTRAP=str(not historical).lower(),
                    RELEASE_SBOM=str(not historical).lower(),
+                   RELEASE_PAYLOAD='legacy' if historical else 'micro',
                    RELEASE_ENTWARE_CONTROLLER=str(not historical).lower(),
                    RELEASE_ARCHITECTURES='arm64 mipsle' if historical else 'amd64 386 armv5 arm64 mipsle mipsbe',
                    FAILED_UPLOAD=failed_upload, TAG_MOVED=str(tag_moved).lower(),
                    TAG_MOVED_ON_VERIFY=str(tag_moved_on_verify).lower(),
-                   TAG_MOVED_ON_CATALOG=str(tag_moved_on_catalog).lower(),
-                   TEST_LATEST=latest, TEST_CATALOG_LATEST=catalog_latest,
-                   PUBLISH_MODE='--preflight' if preflight else '')
+                   TEST_LATEST=latest, PUBLISH_MODE='--preflight' if preflight else '')
         return subprocess.run(['bash', '-c', boundary], env=env, cwd=self.root,
                               capture_output=True, text=True, timeout=20)
 
@@ -356,23 +327,6 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set((self.root / 'published').read_text().splitlines()), self.names)
         self.assertEqual((self.root / 'make-latest').read_text().strip(), 'make_latest=true')
-
-    def test_stale_catalog_blocks_promotion_with_retained_assets(self):
-        for name in self.names:
-            shutil.copyfile(self.local / name, self.remote / name)
-
-        result = self.publish(catalog_latest='v0.6.0')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('stale tagged catalog', result.stderr)
-        self.assertTrue((self.root / 'catalog-checked').exists())
-        self.assertFalse((self.root / 'published').exists())
-
-    def test_draft_rechecks_tag_after_catalog_verification(self):
-        result = self.publish(tag_moved_on_catalog=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('tag no longer points', result.stderr)
-        self.assertTrue((self.root / 'catalog-checked').exists())
-        self.assertFalse((self.root / 'published').exists())
 
     def test_older_draft_does_not_become_latest(self):
         result = self.publish(latest='v1.10.0')
@@ -388,11 +342,10 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
         self.assertFalse((self.root / 'published').exists())
 
         (self.remote / 'install.sh').write_bytes((self.local / 'install.sh').read_bytes())
-        result = self.publish(recovery=True, catalog_latest='v0.6.0')
+        result = self.publish(recovery=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(path.name for path in self.remote.iterdir()), self.names)
         self.assertFalse((self.root / 'published').exists())
-        self.assertFalse((self.root / 'catalog-checked').exists())
 
     def test_repair_rechecks_tag_after_remote_verification(self):
         result = self.publish(recovery=True, tag_moved_on_verify=True)
@@ -419,9 +372,16 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
         historical.remove('S99keenproxy')
         historical.remove('bootstrap.sh')
         historical.remove('keenproxy.spdx.json')
-        checksums = self.local / 'SHA256SUMS'
-        checksums.write_text(''.join(line + '\n' for line in checksums.read_text().splitlines()
-                                     if line.split()[1] in historical))
+        for arch in ('arm64', 'mipsle'):
+            old = f'keenproxy-micro-linux-{arch}'
+            historical.remove(old)
+            for variant in ('', 'lite-'):
+                name = f'keenproxy-{variant}linux-{arch}'
+                (self.local / name).write_bytes((self.local / old).read_bytes())
+                historical.add(name)
+        (self.local / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256((self.local / name).read_bytes()).hexdigest()}  {name}\n'
+            for name in sorted(historical - {'SHA256SUMS'})))
 
         result = self.publish(recovery=True, historical=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -432,10 +392,10 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
         result = self.publish(preflight=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-        (self.local / 'keenproxy-linux-arm64').write_text('different payload\n')
+        (self.local / 'keenproxy-micro-linux-arm64').write_text('different payload\n')
         result = self.publish(preflight=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('keenproxy-linux-arm64: FAILED', result.stdout)
+        self.assertIn('keenproxy-micro-linux-arm64: FAILED', result.stdout)
         self.assertFalse((self.root / 'gh-called').exists())
         self.assertEqual(list(self.remote.iterdir()), [])
 

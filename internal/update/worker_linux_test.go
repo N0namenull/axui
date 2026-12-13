@@ -60,7 +60,7 @@ func TestDetachedInstallerKeepsLockAndPublishesResult(t *testing.T) {
 	// Ensure an assertion failure cannot strand the fixture process.
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0600) })
 	script := []byte(`
-[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant lite --lite' ] || exit 1
+[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro' ] || exit 1
 [ ! -e /proc/self/fd/3 ] || exit 1
 for try in 1 2 3 4 5 6 7 8 9 10; do
     [ ! -f "$KEENPROXY_PREFIX/proceed" ] || exit 0
@@ -68,8 +68,8 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
 done
 exit 1
 `)
-	current := installState{Current: "v0.3.0", Variant: "lite"}
-	target := releaseIdentity{tag: "v0.4.0", variant: "lite"}
+	current := installState{Current: "v0.3.0"}
+	target := releaseIdentity{tag: "v0.4.0"}
 	if err := m.startWorker(current, target, script); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ exit 1
 	}
 	awaitWorkerResult(t, restarted, "success", "v0.4.0")
 
-	if err := m.startWorker(current, releaseIdentity{tag: "v0.5.0", variant: "lite"}, []byte("exit 1\n")); err != nil {
+	if err := m.startWorker(current, releaseIdentity{tag: "v0.5.0"}, []byte("exit 1\n")); err != nil {
 		t.Fatal(err)
 	}
 	awaitWorkerResult(t, restarted, "failed", "v0.5.0")
@@ -99,8 +99,8 @@ exit 1
 
 func TestMaintenanceReservationExcludesWorkerAndReleasesOnError(t *testing.T) {
 	m := &Manager{dir: t.TempDir(), shell: "/bin/sh"}
-	current := installState{Current: "v0.3.0", Variant: "lite"}
-	target := releaseIdentity{tag: "v0.4.0", variant: "lite"}
+	current := installState{Current: "v0.3.0"}
+	target := releaseIdentity{tag: "v0.4.0"}
 	failed := errors.New("maintenance failed")
 	if err := os.WriteFile(filepath.Join(m.dir, "job"), []byte("running v0.4.0\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestEntwareWorkerReplacesInheritedNativeEnvironment(t *testing.T) {
 	// Bake the output path so a wrong inherited prefix cannot write to /.
 	seen := filepath.Join(m.dir, "seen-env")
 	script := []byte(fmt.Sprintf("printf '%%s %%s\\n' \"$KEENPROXY_PLATFORM\" \"$KEENPROXY_PREFIX\" > '%s'\n", seen))
-	if err := m.startWorker(installState{Current: "v0.3.0", Variant: "full"}, releaseIdentity{tag: "v0.4.0", variant: "full"}, script); err != nil {
+	if err := m.startWorker(installState{Current: "v0.3.0"}, releaseIdentity{tag: "v0.4.0"}, script); err != nil {
 		t.Fatal(err)
 	}
 	awaitWorkerResult(t, m, "success", "v0.4.0")
@@ -178,7 +178,7 @@ func TestMappedArchitectureSelectsPublishedAsset(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(m.metadata), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(m.metadata, []byte("current v0.4.0\nvariant full\n"), 0600); err != nil {
+	if err := os.WriteFile(m.metadata, []byte("current v0.4.0\nvariant micro\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	serve := func(names ...string) {
@@ -189,12 +189,12 @@ func TestMappedArchitectureSelectsPublishedAsset(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
 	}
-	serve("keenproxy-linux-arm", "S99keenproxy", "install.sh", "SHA256SUMS")
+	serve("keenproxy-micro-linux-arm", "S99keenproxy", "install.sh", "SHA256SUMS")
 	m.Check(context.Background(), true)
 	if m.Status().Latest != "" || !m.Status().CheckFailed {
 		t.Fatalf("Go arm asset was accepted: %+v", m.Status())
 	}
-	serve("keenproxy-linux-armv5", "S99keenproxy", "install.sh", "SHA256SUMS")
+	serve("keenproxy-micro-linux-armv5", "S99keenproxy", "install.sh", "SHA256SUMS")
 	m.Check(context.Background(), true)
 	if status := m.Status(); status.Latest != "v0.5.0" || status.CheckFailed {
 		t.Fatalf("published armv5 release was not advertised: %+v", status)
@@ -205,11 +205,11 @@ func TestMappedArchitectureSelectsPublishedAsset(t *testing.T) {
 	if native == nil || native.arch != "mipsbe" || native.platform != "openwrt" {
 		t.Fatalf("Go mips was not published as mipsbe: %+v", native)
 	}
-	if err := os.WriteFile(native.metadata, []byte("current v0.4.0\nvariant lite\n"), 0600); err != nil {
+	if err := os.WriteFile(native.metadata, []byte("current v0.4.0\nvariant micro\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	native.client = &http.Client{Transport: releaseTransport(func(*http.Request) (*http.Response, error) {
-		body := releaseAssetBody("v0.5.0", "keenproxy-lite-linux-mips", "SHA256SUMS", "keenproxy.openwrt")
+		body := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-mips", "SHA256SUMS", "keenproxy.openwrt")
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	native.Check(context.Background(), true)
@@ -218,7 +218,7 @@ func TestMappedArchitectureSelectsPublishedAsset(t *testing.T) {
 	}
 	native.checked = time.Time{}
 	native.client = &http.Client{Transport: releaseTransport(func(*http.Request) (*http.Response, error) {
-		body := releaseAssetBody("v0.5.0", "keenproxy-lite-linux-mipsbe", "SHA256SUMS", "keenproxy.openwrt")
+		body := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-mipsbe", "SHA256SUMS", "keenproxy.openwrt")
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	native.Check(context.Background(), true)
@@ -375,7 +375,7 @@ func TestNativeUpdaterLifecyclePersistsJobAndPlatform(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "var/lib/keenproxy/updates")); !os.IsNotExist(err) {
 		t.Fatal("native lifecycle used var/lib updater state")
 	}
-	if err := os.WriteFile(m.metadata, []byte("current v0.3.0\nvariant lite\n"), 0600); err != nil {
+	if err := os.WriteFile(m.metadata, []byte("current v0.3.0\nvariant micro\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.SetPreferences(Preferences{Enabled: true, Time: "04:15"}); err != nil {
@@ -394,7 +394,7 @@ func TestNativeUpdaterLifecyclePersistsJobAndPlatform(t *testing.T) {
 printf '%%s %%s\n' "$KEENPROXY_PLATFORM" "$KEENPROXY_PREFIX" > '%s.tmp'
 mv '%s.tmp' '%s'
 printf '%%s\n' "$*" > '%s'
-[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant lite' ] || exit 1
+[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro' ] || exit 1
 [ ! -e /proc/self/fd/3 ] || exit 1
 for try in 1 2 3 4 5 6 7 8 9 10; do
     [ ! -f '%s' ] || exit 0
@@ -402,8 +402,8 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
 done
 exit 1
 `, seen, seen, seen, argsPath, gate))
-	current := installState{Current: "v0.3.0", Variant: "lite"}
-	target := releaseIdentity{tag: "v0.4.0", variant: "full"}
+	current := installState{Current: "v0.3.0"}
+	target := releaseIdentity{tag: "v0.4.0"}
 	if err := m.startWorker(current, target, script); err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ exit 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(args) != "--version v0.4.0 --expect-current v0.3.0 --expect-variant lite\n" {
+	if string(args) != "--version v0.4.0 --expect-current v0.3.0 --expect-variant micro\n" {
 		t.Fatalf("installer arguments = %q", args)
 	}
 	if _, err := os.Stat(filepath.Join(root, "var/lib/keenproxy/updates/job")); !os.IsNotExist(err) {

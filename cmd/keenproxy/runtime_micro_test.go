@@ -1,5 +1,3 @@
-//go:build keenproxy_micro
-
 package main
 
 import (

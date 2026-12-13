@@ -27,62 +27,13 @@ const booting = ref(false)
 const configLoadError = ref<string | null>(null)
 const bare = computed(() => route.meta.bare === true)
 const ready = computed(() => !booting.value && configLoadError.value === null && store.state.config !== null)
-// Credits required by the licenses of the country databases in use.
-const attributions = computed(() => store.state.status?.geoip.attributions ?? [])
 const build = computed(() => store.state.status?.build)
-// The micro build exposes a reduced navigation surface and hides the
-// secondary lists, journal, diagnostics and update UI.
-const micro = import.meta.env.MODE === 'micro'
-const nav = computed(() =>
-  micro
-    ? [
-        { to: '/', label: t('ui.overview'), active: route.path === '/' },
-        { to: '/network/connections', label: t('nav.connections'), active: route.path === '/network/connections' },
-        { to: '/network/clients', label: t('nav.clients'), active: route.path.startsWith('/network/clients') },
-        { to: '/lists/groups', label: t('ui.rules'), active: route.path.startsWith('/lists') },
-      ]
-    : [
-        { to: '/', label: t('ui.overview'), active: route.path === '/' },
-        {
-          to: '/lists/groups',
-          label: t('ui.rules'),
-          active: route.path.startsWith('/lists'),
-        },
-        {
-          to: '/network/connections',
-          label: t('nav.connections'),
-          active: route.path.startsWith('/network'),
-        },
-        {
-          to: '/service/journal',
-          label: t('nav.journal'),
-          active: route.path === '/service/journal',
-        },
-        {
-          to: '/service/diagnostics',
-          label: t('ui.diagnostics'),
-          active: route.path === '/service/diagnostics',
-        },
-      ],
-)
-const secondary = computed(() =>
-  micro
-    ? []
-    : route.path.startsWith('/lists')
-      ? [
-          { to: '/lists/groups', label: t('nav.whitelist') },
-          { to: '/lists/presets', label: t('nav.presets') },
-          { to: '/lists/filters', label: t('nav.filters') },
-          { to: '/lists/geoip', label: t('nav.geoip') },
-        ]
-      : route.path.startsWith('/network')
-        ? [
-            { to: '/network/connections', label: t('nav.connections') },
-            { to: '/network/subscriptions', label: t('nav.subscriptions') },
-            { to: '/network/clients', label: t('nav.clients') },
-          ]
-        : [],
-)
+const nav = [
+  { to: '/', label: t('ui.overview'), active: route.path === '/' },
+  { to: '/network/connections', label: t('nav.connections'), active: route.path === '/network/connections' },
+  { to: '/network/clients', label: t('nav.clients'), active: route.path.startsWith('/network/clients') },
+  { to: '/lists/groups', label: t('ui.rules'), active: route.path.startsWith('/lists') },
+]
 const langOptions = LOCALES.map((l) => ({ key: l.value, label: l.label }))
 const themeOptions = computed(() => [
   { key: 'dark', label: t('shell.darkTheme') },
@@ -214,15 +165,6 @@ async function logout() {
         >{{ item.label }}</router-link
       ><router-link to="/settings">{{ t('nav.settings') }}</router-link>
     </nav>
-    <nav v-if="secondary.length" class="subnav">
-      <router-link
-        v-for="item in secondary"
-        :key="item.to"
-        :to="item.to"
-        :class="{ active: route.path === item.to }"
-        >{{ item.label }}</router-link
-      >
-    </nav>
     <DraftActions v-if="ready && route.name !== 'settings'" />
     <main class="content">
       <div v-if="ready && store.state.error" class="request-error" role="alert">
@@ -251,7 +193,7 @@ async function logout() {
       </template>
       <DraftActions v-if="ready && route.name === 'settings'" settings />
     </main>
-    <footer v-if="build || attributions.length" class="panel-footer">
+    <footer v-if="build" class="panel-footer">
       <div class="footer-content">
         <div v-if="build" class="footer-identity">
           <span class="footer-product">
@@ -260,11 +202,6 @@ async function logout() {
             <code v-if="build.version" class="footer-version">{{ build.version }}</code>
           </span>
           <code class="footer-build">{{ formatBuild(build) }}</code>
-        </div>
-        <div v-if="attributions.length" class="attribution">
-          <template v-for="(a, i) in attributions" :key="a.url + a.text">
-            <span v-if="i"> · </span><a :href="a.url" target="_blank" rel="noreferrer">{{ a.text }}</a>
-          </template>
         </div>
       </div>
     </footer>
@@ -392,24 +329,6 @@ async function logout() {
   margin: auto;
   min-width: 0;
 }
-.subnav {
-  display: flex;
-  gap: 24px;
-  padding: 0 42px;
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-}
-.subnav a {
-  padding: 14px 0;
-  text-decoration: none;
-  color: var(--muted);
-  white-space: nowrap;
-  border-bottom: 2px solid transparent;
-}
-.subnav .active {
-  color: var(--accent);
-  border-color: var(--accent);
-}
 .request-error {
   padding: 16px;
   border: 1px solid var(--bad);
@@ -497,10 +416,6 @@ async function logout() {
   }
   .settings-link {
     display: none;
-  }
-  .subnav {
-    padding: 0 18px;
-    gap: 20px;
   }
 }
 </style>

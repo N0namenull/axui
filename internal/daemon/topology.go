@@ -121,30 +121,6 @@ func (d *Daemon) refreshTopologyLocked(ctx context.Context) (netfilter.Topology,
 
 func (d *Daemon) reconcileTopologyLocked(ctx context.Context, topology netfilter.Topology, probeTCP scopeTCPProbe, startDNS func() error) (netfilter.Topology, bool) {
 	d.normalizeTopology(&topology, d.cfg.LAN)
-	fakeIPRebind := d.plan.FakeIP && (d.dns == nil || d.dnsBoundIfIndex != topology.PrimaryIfIndex)
-	if fakeIPRebind {
-		if topology.PrimaryIfIndex == 0 && !d.recoveringFakeIPDNS() {
-			d.log.Warn("primary LAN interface missing; FakeIP DNS fenced", "interface", d.cfg.LAN.Interface)
-		}
-		d.fenceFakeIPRecoveryLocked()
-		d.closeDNSLocked()
-		d.dependenciesPending = true
-		d.planPending = true
-	}
-	// Firmware can remove the fence again, including after both sockets are
-	// rebound but before the full interception plan passes verification.
-	if d.recoveringFakeIPDNS() && !d.keepFakeIPPoolGuard(ctx) {
-		return netfilter.Topology{}, false
-	}
-	if fakeIPRebind {
-		if topology.PrimaryIfIndex == 0 {
-			return netfilter.Topology{}, false
-		}
-		if err := d.startDNS(topology.PrimaryIfIndex); err != nil {
-			d.log.Warn("rebind ordinary FakeIP DNS", "err", err)
-			return netfilter.Topology{}, false
-		}
-	}
 	protectedChanged := !slices.Equal(topology.ProtectedPrefixes, d.plan.ProtectedPrefixes)
 	scope, err := d.prepareScopeRefreshLocked(ctx, topology, protectedChanged, probeTCP, startDNS)
 	if err != nil {
@@ -212,16 +188,6 @@ func (d *Daemon) reconcileTopologyLocked(ctx context.Context, topology netfilter
 	}
 	d.resumeDNSAfterFirewallLocked()
 	return topology, true
-}
-
-func (d *Daemon) keepFakeIPPoolGuard(ctx context.Context) bool {
-	if err := d.opt.Firewall.EnsureFakeIPPoolGuard(ctx); err != nil {
-		if ctx.Err() == nil {
-			d.log.Warn("preserve FakeIP forwarding guard during DNS rebind", "err", err)
-		}
-		return false
-	}
-	return true
 }
 
 type scopeTCPProbe func(context.Context, *netfilter.OpenWrtScopePlan, int) error

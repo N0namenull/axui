@@ -54,7 +54,7 @@ func TestStartupStateRequiresAnActiveDaemonOrAPIBindWhenParked(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			called := false
-			err := serveAPI(ctx, cfg.API, api.NewDemo(cfg), nil, log, func(apiCtx context.Context) {
+			err := serveAPI(ctx, cfg.API, api.NewDemo(cfg), log, func(apiCtx context.Context) {
 				called = true
 				listening <- apiCtx
 				if tc.mode == "" {
@@ -97,7 +97,7 @@ func TestNewAPITokenIsNotLogged(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	// Token creation runs before bind. A held port exercises that branch
 	// without starting an HTTP server.
-	if err := serveAPI(t.Context(), cfg.API, api.NewDemo(cfg), nil, log, nil); err == nil {
+	if err := serveAPI(t.Context(), cfg.API, api.NewDemo(cfg), log, nil); err == nil {
 		t.Fatal("occupied API listener unexpectedly started")
 	}
 	raw, err := os.ReadFile(cfg.API.TokenFile)
@@ -213,7 +213,7 @@ func TestDryRunReportsProtectedPrefixReadFailure(t *testing.T) {
 	}
 }
 
-func TestDryRunRejectsUnverifiedRouterVPNForDNS(t *testing.T) {
+func TestDryRunRejectsLegacyRouterVPNForDNS(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	cfg := &model.Config{Connections: []model.Connection{{
@@ -227,9 +227,10 @@ func TestDryRunRejectsUnverifiedRouterVPNForDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := dryRunOutput(path, "", dir, true, func(*model.Config) (netfilter.Topology, error) {
+		t.Fatal("incompatible configuration reached runtime topology discovery")
 		return netfilter.Topology{}, nil
 	})
-	if err == nil || !strings.Contains(err.Error(), "not a verified outbound VPN") {
-		t.Fatalf("dry-run accepted a non-VPN DNS interface: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "not supported in micro") {
+		t.Fatalf("dry-run accepted a legacy DNS connection: %v", err)
 	}
 }

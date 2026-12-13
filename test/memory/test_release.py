@@ -34,7 +34,7 @@ raise SystemExit(int(os.environ['TEE_STATUS']))
 def logging_preamble():
     """Execute the actual workflow setup, without starting historical builds."""
     step = WORKFLOW.read_text().split(
-        "      - name: Verify and build historical source without AWG certification\n", 1)[1]
+        "      - name: Verify and build historical source\n", 1)[1]
     body = step.split("        run: |\n", 1)[1]
     return textwrap.dedent(body.split("          set -x\n", 1)[0])
 

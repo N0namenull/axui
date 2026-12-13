@@ -1,5 +1,3 @@
-//go:build keenproxy_micro
-
 package compile
 
 import (
@@ -41,4 +39,16 @@ func TestMicroProfileTransitions(t *testing.T) {
 			}
 		}
 	}
+}
+
+func outboundByTag(t *testing.T, doc map[string]any, tag string) map[string]any {
+	t.Helper()
+	for _, o := range doc["outbounds"].([]any) {
+		out := o.(map[string]any)
+		if out["tag"] == tag {
+			return out
+		}
+	}
+	t.Fatalf("outbound %q not found", tag)
+	return nil
 }

@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  push:
+    branches: [micro-128mb]
   pull_request:
   workflow_call:
     inputs:
@@ -34,15 +36,6 @@ jobs:
           # The first parent of the pull request merge commit is its base.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
-      - name: Check preset catalog freshness for version bumps
-        if: github.event_name == 'pull_request' && github.base_ref == 'main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          base_version=$(git show HEAD^1:version.txt)
-          if [[ "$(cat version.txt)" != "$base_version" ]]; then
-            python3 tools/update-presets.py --check
-          fi
       - name: Read pinned Go version
         id: go-version
         run: |
@@ -69,7 +62,7 @@ jobs:
       - name: Frontend production build
         if: ${{ !inputs.skip_payload_builds }}
         working-directory: web
-        run: npm run build
+        run: npm run build:micro
 
   race:
     name: Go race detector
@@ -113,21 +106,10 @@ jobs:
         if: steps.scope.outputs.skip == 'false'
         run: make test-race
 
-  presets:
-    name: Preset catalog
+  micro:
+    name: Micro 128 MiB
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.source_ref || github.sha }}
-          persist-credentials: false
-      - run: make check-presets
-
-  memory:
-    name: Memory regression
-    runs-on: ubuntu-24.04
-    # Independent of stress and router builds. Full history is required for the fixed baseline.
+    # Real 128 MiB gate: production binary and fixed checkpoint, same fixture.
     timeout-minutes: 60
     env:
       CGO_ENABLED: '0'
@@ -146,104 +128,16 @@ jobs:
         with:
           go-version: ${{ steps.go-version.outputs.version }}
           cache-dependency-path: go.sum
-      - name: Memory regression
-        run: make memory-regression
-      - name: Preserve memory evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: memory-regression-${{ github.run_id }}-${{ github.run_attempt }}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-          path: |
-            .agents-work/memory-regression/*/results/
-            .agents-work/memory-regression/*/container-tmp/
-            .agents-work/memory-regression/*/manifest.txt
-            .agents-work/memory-regression/*/*-build-info.txt
-            .agents-work/memory-regression/*/*-build.log
-            .agents-work/memory-regression/*/cleanup.log
-            .agents-work/memory-regression/*/exit-code
-
-  stress:
-    name: AWG stress (320 MiB)
-    runs-on: ubuntu-24.04
-    # Current daemon only. No baseline history and no Node toolchain.
-    timeout-minutes: 60
-    env:
-      CGO_ENABLED: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.source_ref || github.sha }}
-          persist-credentials: false
-      - name: Read pinned Go version
-        id: go-version
-        run: |
-          version=$(awk '$1 == "go" {print $2}' go.mod)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version: ${{ steps.go-version.outputs.version }}
-          cache-dependency-path: go.sum
-      - name: AWG 320 stress
-        run: make memory-stress
-      - name: Preserve AWG stress evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: awg-stress-${{ github.run_id }}-${{ github.run_attempt }}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-          path: |
-            .agents-work/memory-regression/*/results/
-            .agents-work/memory-regression/*/container-tmp/
-            .agents-work/memory-regression/*/manifest.txt
-            .agents-work/memory-regression/*/*-build-info.txt
-            .agents-work/memory-regression/*/*-build.log
-            .agents-work/memory-regression/*/cleanup.log
-            .agents-work/memory-regression/*/exit-code
-
-  micro:
-    name: Micro 128 MiB
-    runs-on: ubuntu-24.04
-    # Real 128 MiB micro gate: the production micro binary with the embedded
-    # micro UI. Requires Node for web/dist-micro and privileged Docker.
-    timeout-minutes: 60
-    env:
-      CGO_ENABLED: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.source_ref || github.sha }}
-          persist-credentials: false
-      - name: Read pinned Go version
-        id: go-version
-        run: |
-          version=$(awk '$1 == "go" {print $2}' go.mod)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version: ${{ steps.go-version.outputs.version }}
-          cache-dependency-path: go.sum
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Micro 128 MiB gate
-        run: |
-          # Older drafts checked out through source_ref may lack the micro
-          # targets; only certify the micro gate when it exists. make -qp
-          # returns 1 for out-of-date PHONY prerequisites, so grep the
-          # Makefile instead of relying on make's exit code.
-          if grep -q '^memory-micro:' Makefile; then
-            make memory-micro
-          else
-            echo 'No memory-micro target in this revision; skipping the micro gate.'
-          fi
-      - name: Preserve micro evidence
+      - name: 128 MiB gate
+        run: make memory
+      - name: Remeasure the fixed Micro checkpoint
+        run: sh test/memory/run.sh --reference
+      - name: Preserve memory evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -257,23 +151,9 @@ jobs:
             .agents-work/memory-regression/*/manifest.txt
             .agents-work/memory-regression/*/*-build-info.txt
             .agents-work/memory-regression/*/*-build.log
+            .agents-work/memory-regression/*/reference-web.log
             .agents-work/memory-regression/*/cleanup.log
             .agents-work/memory-regression/*/exit-code
-
-      - name: Compare AWG and VLESS on the same lite binary
-        if: github.event_name == 'workflow_dispatch'
-        run: make memory-protocols
-      - name: Preserve protocol comparison
-        if: always() && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: protocols-${{ github.run_id }}-${{ github.run_attempt }}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-          path: |
-            .agents-work/memory-regression/*/results/protocols*
-            .agents-work/memory-regression/*/manifest.txt
 
   router:
     name: Router builds
@@ -303,18 +183,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Router cross-builds
-        run: |
-          # Older drafts checked out through source_ref may lack the micro
-          # targets; build them only when they exist. make -qp returns 1 for
-          # out-of-date PHONY prerequisites, so grep the Makefile instead.
-          if grep -q 'build-router-micro-ci:' Makefile; then
-            make build-router-ci build-router-lite-ci build-router-micro-ci
-            for arch in amd64 386 armv5 arm64 mipsle mipsbe; do
-              test "$(stat -c %s dist/keenproxy-micro-linux-$arch)" -lt "$(stat -c %s dist/keenproxy-lite-linux-$arch)"
-            done
-          else
-            make build-router-ci build-router-lite-ci
-          fi
+        run: make build-router-ci
 
   integration:
     name: Network integration
@@ -398,6 +267,11 @@ jobs:
         with:
           go-version: ${{ steps.go-version.outputs.version }}
           cache-dependency-path: go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: OpenWrt 24.10.5
         run: make integration-openwrt
       - name: OpenWrt 24.10.6
@@ -406,14 +280,6 @@ jobs:
         env:
           KP_OPENWRT_VERSION: '24.10.6'
         run: make integration-openwrt
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: '22'
-      - name: Micro OpenWrt
-        run: |
-          if grep -q '^integration-openwrt-micro:' Makefile; then
-            make integration-openwrt-micro
-          fi
 
   entware:
     name: Entware integration (${{ matrix.arch }})
@@ -439,6 +305,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Prepare legacy IPv6 Netfilter for the update guard
         if: matrix.arch == 'arm64'
         run: |
@@ -451,16 +322,6 @@ jobs:
       - env:
           KP_ENTWARE_ARCH: ${{ matrix.arch }}
         run: make integration-entware
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: '22'
-      - name: Micro Entware
-        env:
-          KP_ENTWARE_ARCH: ${{ matrix.arch }}
-        run: |
-          if grep -q '^integration-entware-micro:' Makefile; then
-            make integration-entware-micro
-          fi
 
   # Pull requests scan only their own commits. main scans every commit
   # reachable from main. tools/scan-secrets.sh pins the MIT gitleaks binary;
@@ -468,8 +329,8 @@ jobs:
   # These scans catch accidental leaks. They are not a security gate: a pull
   # request can change this workflow, the wrapper, and the scanner policy.
   secrets-branch:
-    name: Secret scan (pull request)
-    if: github.event_name == 'pull_request'
+    name: Secret scan (branch changes)
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -479,11 +340,16 @@ jobs:
           persist-credentials: false
       # The full-history checkout of the merge commit already contains the head
       # commit as its second parent, so no extra pull request ref is fetched.
-      - name: Scan commits introduced by the pull request
+      - name: Scan the commits introduced by this change
         env:
-          SCAN_BASE: ${{ github.event.pull_request.base.sha }}
-          SCAN_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: tools/scan-secrets.sh range "$SCAN_BASE" "$SCAN_HEAD"
+          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SCAN_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ "$SCAN_BASE" == 0000000000000000000000000000000000000000 ]]; then
+            bash tools/scan-secrets.sh history
+          else
+            bash tools/scan-secrets.sh range "$SCAN_BASE" "$SCAN_HEAD"
+          fi
 
   secrets-history:
     name: Secret scan (history)

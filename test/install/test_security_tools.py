@@ -45,7 +45,7 @@ class GenerateSbomTest(unittest.TestCase):
                        env=dict(os.environ, GIT_COMMITTER_DATE='2026-01-02T03:04:05+02:00'))
         self.dist = self.root / 'dist'
         self.dist.mkdir()
-        for name in ('keenproxy-linux-amd64', 'keenproxy-lite-linux-amd64', 'keenproxy-linux-test'):
+        for name in ('keenproxy-micro-linux-amd64', 'keenproxy-micro-linux-test'):
             (self.dist / name).write_text(name + '\n')
         self.syft = self.root / 'syft'
         self.syft.write_text(FAKE_SYFT)
@@ -71,9 +71,9 @@ class GenerateSbomTest(unittest.TestCase):
         self.assertRegex(document['documentNamespace'],
                          rf'^https://spdx\.org/spdxdocs/keenproxy-v1\.2\.3-{commit}-[0-9a-f]{{64}}$')
         self.assertEqual({package['name'] for package in document['packages']},
-                         {'keenproxy-linux-amd64', 'keenproxy-lite-linux-amd64'})
+                         {'keenproxy-micro-linux-amd64'})
 
-        (self.dist / 'keenproxy-lite-linux-amd64').unlink()
+        (self.dist / 'keenproxy-micro-linux-amd64').unlink()
         changed = json.loads(self.generate('changed.json').read_text())
         self.assertNotEqual(changed['documentNamespace'], document['documentNamespace'])
 
@@ -90,11 +90,11 @@ class GenerateSbomTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('make'), 'tag discovery requires make')
 class VulncheckTagsTest(unittest.TestCase):
-    def test_missing_lite_tags_stop_before_scanning(self):
+    def test_missing_tags_stop_before_scanning(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp)
             (source / 'go.mod').write_text('module example.invalid/fixture\n\ngo 1.27.4\n')
-            (source / 'Makefile').write_text('TAGS := with_fixture\n')
+            (source / 'Makefile').write_text('NO_TAGS := with_fixture\n')
             result = subprocess.run(['bash', str(VULNCHECK), str(source)],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 2, result.stderr)

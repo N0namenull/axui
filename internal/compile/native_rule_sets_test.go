@@ -51,11 +51,11 @@ func TestNativeRuleSetsAbsentFromLegacyRouting(t *testing.T) {
 func TestNativeRuleSetPrioritiesAndScope(t *testing.T) {
 	cfg, err := model.Parse([]byte(`
 connections:
-  - {id: manual, type: link, link: "socks5://203.0.113.1:1080"}
-  - {id: native-first, type: link, link: "socks5://203.0.113.2:1080"}
-  - {id: native-second, type: link, link: "socks5://203.0.113.3:1080"}
-  - {id: geo, type: link, link: "socks5://203.0.113.4:1080"}
-  - {id: full, type: link, link: "socks5://203.0.113.5:1080"}
+  - {id: manual, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.1:1080"}
+  - {id: native-first, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.2:1080"}
+  - {id: native-second, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.3:1080"}
+  - {id: geo, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.4:1080"}
+  - {id: full, type: link, link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.5:1080"}
 ndms_profiles: [{id: first}, {id: second}]
 groups:
   - {name: Disabled, target: direct, disabled: true}

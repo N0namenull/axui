@@ -29,7 +29,6 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/ordo-systems/keen-proxy/internal/ndmhook"
 	"github.com/ordo-systems/keen-proxy/internal/netfilter"
-	"github.com/ordo-systems/keen-proxy/internal/update"
 	"github.com/ordo-systems/keen-proxy/web"
 
 	// Routers often lack a CA bundle. The Mozilla roots are used only when the
@@ -123,7 +122,7 @@ func main() {
 		os.Exit(1)
 	}
 	if *uiDemo {
-		if err := serveAPI(ctx, cfg.API, api.NewDemo(cfg), nil, log, nil); err != nil {
+		if err := serveAPI(ctx, cfg.API, api.NewDemo(cfg), log, nil); err != nil {
 			log.Error("web interface", "err", err)
 			os.Exit(1)
 		}
@@ -171,15 +170,9 @@ func main() {
 			defer closeWatch()
 		}
 	}
-	// Micro keeps no managed update manager; bootstrap CLI updates it.
-	var updates *update.Manager
-	if !model.Micro {
-		updates = update.NewManaged(*configPath, log)
-		go updates.Run(ctx)
-	}
 	// A management API failure must not stop the independent routing daemon.
 	go func() {
-		if err := serveAPI(ctx, panelConfig, d, updates, log, onAPIListening); err != nil {
+		if err := serveAPI(ctx, panelConfig, d, log, onAPIListening); err != nil {
 			log.Error("web interface failed to start", "err", err)
 		}
 	}()
@@ -251,7 +244,7 @@ func writeStartupState(path, mode string) error {
 
 // serveAPI serves management requests using the startup listener and credentials.
 // Load the key pair before binding so an unusable HTTPS panel is never ready.
-func serveAPI(ctx context.Context, cfg model.API, d api.Daemon, updates *update.Manager, log *slog.Logger, onListening func(context.Context)) error {
+func serveAPI(ctx context.Context, cfg model.API, d api.Daemon, log *slog.Logger, onListening func(context.Context)) error {
 	scheme := panelScheme(cfg)
 	var tlsConfig *tls.Config
 	if scheme == "https" {
@@ -274,7 +267,7 @@ func serveAPI(ctx context.Context, cfg model.API, d api.Daemon, updates *update.
 	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           (&api.Server{D: d, Token: token, UI: web.FS(), Log: log, Updates: updates}).Handler(),
+		Handler:           (&api.Server{D: d, Token: token, UI: web.FS(), Log: log}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second, // File conversion routes set their own deadline.
 		IdleTimeout:       time.Minute,

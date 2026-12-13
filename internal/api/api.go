@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -23,10 +22,8 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ordo-systems/keen-proxy/internal/daemon"
@@ -34,49 +31,30 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/links"
 	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/ordo-systems/keen-proxy/internal/stats"
-	"github.com/ordo-systems/keen-proxy/internal/subscription"
-	"github.com/ordo-systems/keen-proxy/internal/trusttunnel"
-	"github.com/ordo-systems/keen-proxy/internal/update"
 )
+
+var browserOrigin = http.NewCrossOriginProtection()
 
 // Daemon defines the daemon capabilities used by the API and its test doubles.
 type Daemon interface {
-	Domains() daemon.DomainStatus
-	RefreshDomains(context.Context, []string, bool) (daemon.DomainStatus, error)
 	Config() *model.Config
 	Apply(ctx context.Context, cfg *model.Config) error
-	// FetchSubscription downloads a feed under the preview's destination policy.
-	FetchSubscription(context.Context, string, bool, subscription.DestinationPolicy) ([]byte, *subscription.Userinfo, error)
-	// RefreshSubscription downloads one feed now; a changed list waits for an
-	// idle window unless applied through the revision-checked override.
-	RefreshSubscription(ctx context.Context, id string) error
-	// ApplyPendingSubscription applies the staged server list immediately
-	// without re-downloading the feed, only for the displayed config and list.
-	ApplyPendingSubscription(ctx context.Context, id, configRevision, pendingRevision string) error
 	Status(ctx context.Context) daemon.Status
 	Devices() []daemon.Device
-	NDMSPolicy() daemon.NDMSPolicyStatus
 	Stats(withSeries bool) stats.Snapshot
-	Hosts(tag, query string, limit int) ([]stats.Host, int)
 	Journal(kind journal.Kind) *journal.Journal
-	// Mask redacts configuration secrets from exported journal text.
-	Mask() func(string) string
 	// NoTokenFrom lists networks permitted to access the panel without a token.
 	NoTokenFrom() []netip.Prefix
 }
 
 // Server binds daemon operations, authentication policy, and embedded UI assets.
 type Server struct {
-	D       Daemon
-	Token   string
-	UI      fs.FS
-	Log     *slog.Logger
-	Updates *update.Manager
+	D     Daemon
+	Token string
+	UI    fs.FS
+	Log   *slog.Logger
 
-	sessions       panelSessions
-	supportBusy    atomic.Bool
-	resourceBusy   atomic.Bool
-	journalStreams atomic.Int32
+	sessions panelSessions
 
 	// Track the last audited trusted login per address so opening another page
 	// does not produce a separate login event.
@@ -115,9 +93,7 @@ func (s *Server) Handler() http.Handler {
 	return s.lanOnly(mux)
 }
 
-// registerRoutes registers the variant-specific API surface. The default build
-// exposes the full feature set; the micro build exposes only the required
-// endpoints and lets everything else fall through to the /api/ 404 handler.
+// registerRoutes exposes the Micro panel API. Other API paths return 404.
 func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
@@ -129,9 +105,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/devices", s.auth(s.devices))
 	mux.Handle("GET /api/interfaces", s.auth(s.interfaces))
 	mux.Handle("GET /api/stats", s.auth(s.stats))
-	// Amnezia import is registered by the full builds; the micro build
-	// registers only the VLESS link parser (routes_micro.go).
-	s.registerExtraRoutes(mux)
+	mux.Handle("POST /api/links/parse", s.auth(s.parseLink))
 }
 
 // lanOnly accepts private, loopback, and link-local peers based on RemoteAddr.
@@ -375,10 +349,6 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": "panel_token_required"})
 			return
 		}
-		if errors.Is(err, daemon.ErrNativeSRSMissing) {
-			writeError(w, http.StatusUnprocessableEntity, daemon.ErrNativeSRSMissing.Error())
-			return
-		}
 		if !errors.Is(err, daemon.ErrConfigNotSaved) {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
@@ -399,67 +369,27 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (s *Server) ndmsPolicy(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, s.D.NDMSPolicy())
-}
-
 // stats returns per-connection summaries, including history when series=1.
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.D.Stats(r.URL.Query().Get("series") == "1"))
 }
 
-// hosts returns the busiest hosts matching q and the match count before limit.
-// A missing or out-of-range limit keeps the historical default of 200; the
-// upper bound is the tracker's retention, so callers can request every host.
-func (s *Server) hosts(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 || limit > stats.MaxHosts {
-		limit = 200
-	}
-	list, total := s.D.Hosts(q.Get("tag"), q.Get("q"), limit)
-	// Keep the JSON list contract independent of nil backend slices.
-	if list == nil {
-		list = []stats.Host{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"hosts": list, "total": total})
-}
-
-// parseLink returns connection-link metadata for the creation wizard.
+// parseLink returns metadata without exposing VLESS credentials.
 func (s *Server) parseLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Link string `json:"link"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+	if err := decodeJSONRequest(w, r, 64<<10, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	link := strings.TrimSpace(req.Link)
-	if !model.Micro && strings.HasPrefix(link, "tt://") {
-		outbound, err := trusttunnel.ParseOutbound(link)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
-		}
-		name := links.Name(link)
-		if name == "" {
-			if ep, err := trusttunnel.ParseLink(link); err == nil {
-				name = ep.Name
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"type": model.ConnLink, "name": name, "protocol": "trusttunnel",
-			"server": outbound["server"], "port": outbound["server_port"], "tls": outbound["tls"] != nil,
-		})
-		return
-	}
 	o, err := links.Parse(link)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	if model.Micro && (o["type"] != "vless" || o["transport"] != nil) {
+	if o["type"] != "vless" || o["transport"] != nil {
 		writeError(w, http.StatusUnprocessableEntity, "micro supports only VLESS over TCP")
 		return
 	}
@@ -467,16 +397,6 @@ func (s *Server) parseLink(w http.ResponseWriter, r *http.Request) {
 		"type": model.ConnLink, "name": links.Name(link), "protocol": o["type"],
 		"server": o["server"], "port": o["server_port"], "tls": o["tls"] != nil, "transport": o["transport"],
 	})
-}
-
-// requireBrowserJSON rejects cross-origin browser requests and non-JSON bodies
-// before handlers that can act on behalf of a token-exempt peer.
-func requireBrowserJSON(w http.ResponseWriter, r *http.Request) bool {
-	if err := browserOrigin.Check(r); err != nil {
-		writeError(w, http.StatusForbidden, "cross-origin request denied")
-		return false
-	}
-	return requireJSON(w, r)
 }
 
 func requireJSON(w http.ResponseWriter, r *http.Request) bool {
@@ -488,120 +408,34 @@ func requireJSON(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// subscriptionPreview downloads and parses a feed without touching the draft,
-// so the creation dialog can show what a subscription URL contains.
-func (s *Server) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
-	if !requireBrowserJSON(w, r) {
-		return
+func decodeJSONRequest(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
 	}
-	var req struct {
-		URL      string `json:"url"`
-		SendHWID bool   `json:"send_hwid"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request")
-		return
-	}
-	policy := subscription.PublicOnly
-	if s.tokenOK(r) {
-		policy = subscription.AllowLocalLiteral
-	} else if req.SendHWID {
-		writeError(w, http.StatusForbidden, "token authentication is required to send the installation ID in a preview")
-		return
-	}
-	url := strings.TrimSpace(req.URL)
-	body, userinfo, err := s.D.FetchSubscription(r.Context(), url, req.SendHWID, policy)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	servers, err := subscription.Parse(body)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	out := make([]map[string]any, 0, len(servers))
-	previewCfg := &model.Config{Subscriptions: []model.Subscription{{ID: "preview", URL: url, Mode: model.SubscriptionAuto}}}
-	for i, srv := range servers {
-		o, err := srv.ParseOutbound()
-		if err != nil {
-			continue
+	if _, err := dec.Token(); err != io.EOF {
+		var limitError *http.MaxBytesError
+		if errors.As(err, &limitError) {
+			return err
 		}
-		typ := model.ConnLink
-		if srv.Link == "" {
-			typ = model.ConnSingBox
-		}
-		cn := model.Connection{ID: fmt.Sprintf("preview-%d", i), Name: srv.Name, Type: typ, Link: srv.Link, Outbound: srv.Outbound, Subscription: "preview"}
-		previewCfg.Connections = append(previewCfg.Connections, cn)
-		out = append(out, map[string]any{
-			"name": srv.Name, "type": typ, "protocol": o["type"],
-			"server": o["server"], "port": o["server_port"],
-		})
+		return io.ErrUnexpectedEOF
 	}
-	// Preview and refresh share one validator: a feed the active build cannot
-	// activate (a lite core has no VMess constructor) is rejected here too.
-	if err := validateEngineProfiles(r.Context(), previewCfg); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"servers": out, "userinfo": userinfo})
+	return nil
 }
 
-// subscriptionRefresh triggers an immediate feed download for one subscription.
-func (s *Server) subscriptionRefresh(w http.ResponseWriter, r *http.Request) {
-	if !requireBrowserJSON(w, r) {
-		return
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
 	}
-	var req struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
-	ctx = daemon.WithActor(ctx, daemon.Actor{Who: "user", From: clientIP(r)})
-	if err := s.D.RefreshSubscription(ctx, strings.TrimSpace(req.ID)); err != nil {
-		if errors.Is(err, daemon.ErrStaleRevision) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return host
 }
 
-// subscriptionApply applies the staged feed without re-downloading it. Both
-// the displayed configuration and pending list must still be current.
-func (s *Server) subscriptionApply(w http.ResponseWriter, r *http.Request) {
-	if !requireBrowserJSON(w, r) {
-		return
+func (s *Server) auditLogin(r *http.Request, result, details string) {
+	if j := s.D.Journal(journal.Audit); j != nil {
+		j.Add(journal.Entry{Actor: "user", Action: "Panel login", Target: "auth", Result: result, Details: details + ", " + clientIP(r)})
 	}
-	var req struct {
-		ID              string `json:"id"`
-		ConfigRevision  string `json:"config_revision"`
-		PendingRevision string `json:"pending_revision"`
-	}
-	if err := decodeJSONRequest(w, r, 8<<10, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request")
-		return
-	}
-	if req.ConfigRevision == "" || req.PendingRevision == "" {
-		writeError(w, http.StatusConflict, "config_revision and pending_revision are required; reload the panel and review the current update")
-		return
-	}
-	ctx := daemon.WithActor(r.Context(), daemon.Actor{Who: "user", From: clientIP(r)})
-	if err := s.D.ApplyPendingSubscription(ctx, strings.TrimSpace(req.ID), req.ConfigRevision, req.PendingRevision); err != nil {
-		if errors.Is(err, daemon.ErrStaleRevision) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // ui serves embedded assets and falls back to index.html for client-side routes

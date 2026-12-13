@@ -183,36 +183,6 @@ func TestScopeApplyRebindGuardsBeforePublicationWithoutDetachingJumps(t *testing
 	}
 }
 
-func TestScopeColdStartupRejectsMissingDNSAddress(t *testing.T) {
-	cfg := scopeRecoveryConfig(t, 10594)
-	cfg.Intercept.Mode = model.InterceptTProxy
-	cfg.Intercept.TCPPort = 10595
-	runner := &scopeRecoveryRunner{}
-	d := newMemoryDaemon(t, writeSavedConfig(t, cfg), runner)
-	t.Cleanup(d.shutdown)
-	d.tproxyProbe = func(context.Context) netfilter.TProxyReadiness {
-		return netfilter.TProxyReadiness{State: netfilter.TProxyReady}
-	}
-	d.readTopology = func(cfg *model.Config) (netfilter.Topology, error) {
-		return netfilter.Topology{
-			Ingress:          netfilter.IngressSelection{Interfaces: cfg.LAN.IngressInterfaces()},
-			ScopeUnavailable: "scoped DNS listen address is not assigned to ingress",
-		}, nil
-	}
-	var activationErr error
-	d.mu.Lock()
-	blocked, err := d.startLocked(t.Context(), func(ctx context.Context, cfg *model.Config) error {
-		activationErr = d.applyLocked(ctx, cfg)
-		return activationErr
-	})
-	d.mu.Unlock()
-	if err != nil || blocked == nil || !errors.Is(activationErr, compile.ErrOpenWrtScopeTopology) ||
-		runner.applyCalls != 0 || d.Status(t.Context()).DNS != "" {
-		t.Fatalf("startup with no scoped DNS address was not rejected before activation: blocked=%t err=%v activation=%v",
-			blocked != nil, err, activationErr)
-	}
-}
-
 func TestScopeStartupRetriesOrphanCleanupBeforeManagementReadiness(t *testing.T) {
 	cfg := quietConfig(t)
 	cfg.Intercept.Mode = model.InterceptTProxy

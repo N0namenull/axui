@@ -19,15 +19,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/catalog"
+	"github.com/ordo-systems/keen-proxy/internal/geoip"
+
 	"github.com/ordo-systems/keen-proxy/internal/compile"
 	"github.com/ordo-systems/keen-proxy/internal/configstore"
 	"github.com/ordo-systems/keen-proxy/internal/devices"
 	"github.com/ordo-systems/keen-proxy/internal/dnsfront"
 	"github.com/ordo-systems/keen-proxy/internal/domaincache"
 	"github.com/ordo-systems/keen-proxy/internal/engine"
-	"github.com/ordo-systems/keen-proxy/internal/filterlist"
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
 	"github.com/ordo-systems/keen-proxy/internal/journal"
 	"github.com/ordo-systems/keen-proxy/internal/lists"
 	"github.com/ordo-systems/keen-proxy/internal/model"
@@ -35,12 +34,15 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/stats"
 )
 
+// MaxConfigJSONBytes bounds a complete configuration request.
+const MaxConfigJSONBytes = 8 << 20
+
 var errPolicyRouteAcquisition = errors.New("acquire TPROXY policy route")
 var errProtectionPreflight = errors.New("prepare runtime topology snapshot")
 
-// domainSlotsDefault bounds concurrent DNS domain resolutions. Micro lowers
-// this ceiling in runtime_micro.go through domainSlotsLimit.
-var domainSlotsLimit = 4
+// domainSlotsDefault bounds concurrent DNS domain resolutions. runtime_micro.go
+// lowers this ceiling to the 128 MiB router budget.
+var domainSlotsLimit = 2
 
 // Options supplies local paths, runtime dependencies, and watchdog settings.
 type Options struct {
@@ -67,7 +69,6 @@ type Options struct {
 // Daemon owns runtime components and coordinates serialized configuration changes.
 type Daemon struct {
 	domainGeneration  atomic.Pointer[domainGeneration]
-	filters           *filterlist.Manager
 	featureMu         sync.Mutex
 	dnsInfo           DNSInfo
 	domains           *domaincache.Cache
@@ -83,7 +84,6 @@ type Daemon struct {
 	domainFingerprint []byte
 	domainFirstQueued atomic.Bool // one first-answer wake until the next publication attempt
 	domainFallback    atomic.Pointer[compile.DNSFallbackMatcher]
-	fakeIP            atomic.Pointer[fakeIPState]
 	opt               Options
 	log               *slog.Logger
 	tproxyProbe       func(context.Context) netfilter.TProxyReadiness
@@ -100,20 +100,18 @@ type Daemon struct {
 	// startupBlocked is protected by mu and closed on first successful activation.
 	startupBlocked             chan struct{}
 	startupScopeCleanupPending bool // delay initial readiness until residual scope rules are gone
-	startupNativeSRSRecovery   bool // the saved plan needs missing or damaged native SRS bytes
 
 	mu     sync.Mutex // serializes apply and protects runtime state below, except atomic live
 	runCtx context.Context
 	closed bool
 	cfg    *model.Config
-	// Serialize native SRS downloads/validation separately from Apply.
-	nativeSRSWork       sync.Mutex
-	geoSite             geoSiteDownload            // Access serialized by nativeSRSWork.
-	geoSiteSequence     uint64                     // Increases on successful DAT indexing; protected by nativeSRSWork.
-	geoSiteLastApplied  geoSiteSnapshot            // Keeps newer evidence after eviction; protected by nativeSRSWork.
-	nativeSRSState      map[string]NativeSRSStatus // protected by mu
-	nativeSRSDir        string                     // stable for the configuration's lifetime, even during persistence retries
-	nativeSRSRuleCounts map[string]int             // validated rule counts keyed by digest, protected by mu
+	// geoStore owns downloaded IP databases; geoWake triggers a check.
+	// These stay dormant in micro: no database is enabled by default and the
+	// updater loop is not started (see step 9 of the micro plan).
+	geoStore *geoip.Store
+	geoWake  chan struct{}
+	// Active GeoIP update attempt and cancellation, protected by d.mu.
+	geoUpdate *geoUpdate
 	// Revisions for config snapshots and staged feed updates are unique across
 	// the daemon lifetime and must not repeat on restart.
 	revisionEpoch string
@@ -130,9 +128,8 @@ type Daemon struct {
 	// an ambiguous recovery save may have superseded on disk. Only an explicit
 	// Apply may re-establish the saved configuration.
 	recoveryConfigStale bool
-	// retiredTags lists removed connection IDs whose tracker history and
-	// rule-set files are dropped once their last flow closes.
-	retiredTags            map[string]bool
+	// retiredTags holds removed connection IDs until their last flow closes.
+	retiredTags            map[string]struct{}
 	eng                    engine.Engine
 	dns                    *dnsfront.Server
 	dnsScoped              *dnsfront.Server
@@ -166,17 +163,13 @@ type Daemon struct {
 	started     time.Time
 	restored    int // number of watchdog firewall restorations
 	stats       *stats.Tracker
-	geo         geoState
+	geo         geoState // dormant in micro until a Geo experiment opts in
 
 	neighborUpdatePending bool // a rejected neighbor compile requires a fresh ARP read
 
 	// rollbackPending keeps the previous configuration until its plan dependencies are ready.
 	rollbackPending *model.Config
 
-	// geoStore owns downloaded IP databases; geoWake triggers a check.
-	geoStore  *geoip.Store
-	geoWake   chan struct{}
-	geoUpdate *geoUpdate // active attempt and cancellation, protected by mu
 	// firewallWake coalesces external checks; the watchdog remains the sole consumer.
 	firewallWake chan string
 	// serverHosts maps connection IDs to server hosts from the latest compilation.
@@ -192,20 +185,6 @@ type Daemon struct {
 	memoryDefault int64
 	// memoryActive is the limit from the last successful activation.
 	memoryActive int64
-	// Fallback chains, selected members, and probe results from the latest
-	// compilation (see failover.go).
-	chains  []compile.FailoverChain
-	active  map[string]string
-	health  map[string]*health
-	allDown map[string]bool
-	// Subscription selectors and feed state (see subscriptions.go).
-	subChains []compile.SubscriptionChain
-	subs      map[string]*subState
-	subWake   chan struct{}
-
-	// Loaded once from private persistent storage on the first opted-in fetch.
-	installationSecretMu sync.Mutex
-	installationSecret   string
 }
 
 // New creates a daemon with default paths and in-memory journals when omitted.
@@ -232,36 +211,28 @@ func New(opt Options) *Daemon {
 	if opt.Journals == nil {
 		opt.Journals = journal.NewSet("")
 	}
-	nativeSRSDir := model.NativeRuleSetDir(opt.ConfigPath)
-	if opt.ConfigPath == "" {
-		nativeSRSDir = filepath.Join(opt.RuleSetDir, "native")
-	}
 	d := &Daemon{
 		domains: domaincache.New(time.Now), domainSlots: make(chan struct{}, domainSlotsLimit), domainWake: make(chan struct{}, 1), domainUrgent: make(chan struct{}, 1), opt: opt, log: opt.Log, stats: stats.NewTracker(), journals: opt.Journals,
-		active: map[string]string{}, health: map[string]*health{}, allDown: map[string]bool{},
-		subs: map[string]*subState{}, subWake: make(chan struct{}, 1),
 		revisionEpoch: rand.Text(),
-		nativeSRSDir:  nativeSRSDir,
 	}
+	// Geo loaders stay available for a later opt-in Geo experiment; the micro
+	// build never activates them because every database defaults to disabled.
+	d.geoStore = geoip.NewStore(filepath.Join(filepath.Dir(opt.RuleSetDir), "geoip"))
+	d.geoWake = make(chan struct{}, 1)
 	d.confirmManagedConfig = configstore.ConfirmManaged
 	d.saveConfig = configstore.Save
 	d.tproxyProbe = opt.Firewall.TProxyReadiness
 	d.moduleDiagnostics = opt.Firewall.KernelModuleDiagnostics
 	d.moduleAutoload = opt.Firewall.AutoloadKernelModule
 	d.readTopology = netfilter.ReadConfigTopology
-	d.readNDMS = newNDMSReader()
 	d.memoryBaseline = baseline
 	d.memoryDefault = memoryDefault
 	d.memoryActive = baseline
-	d.filters = filterlist.New(filepath.Join(filepath.Dir(opt.RuleSetDir), "filters"), nil)
-	d.geoStore = geoip.NewStore(filepath.Join(filepath.Dir(opt.RuleSetDir), "geoip"))
-	d.geoWake = make(chan struct{}, 1)
 	d.firewallWake = make(chan string, 1)
 	d.resetDomainGeneration()
 	d.stats.OnRoute = d.onRoute
 	d.eng.Tracker = d.stats
 	d.eng.LogOutput = opt.SingBoxLog
-	d.eng.FakeIPRuntime = engine.FakeIPRuntime{Path: fakeIPDatabasePath(opt), Resolve: d.resolveFakeIP}
 	return d
 }
 
@@ -308,16 +279,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}
 	if ctx.Err() == nil {
-		// Micro runs no background update, failover, or subscription loops;
-		// only stats, config migration, DNS domain fallback, device names,
-		// and the watchdog stay alive.
-		if !model.Micro {
-			go d.runGeoUpdates(ctx)
-			go d.runFailover(ctx)
-			go d.runSubscriptions(ctx)
-			go d.runFilterUpdates(ctx)
-			go d.runNativeSRSUpdates(ctx)
-		}
+		// The micro build runs no background update, failover, or subscription
+		// loops; only stats, config migration, DNS domain fallback, device
+		// names, and the watchdog stay alive.
 		go d.runDomains(ctx)
 		go d.runDeviceNames(ctx)
 	}
@@ -363,7 +327,6 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 		}
 	}
 	d.confirmConfigStorageLocked()
-	catalog.AutoUpdate(cfg)
 	if cfg.OpenWrtScope != nil {
 		if err := cfg.Validate(); err != nil {
 			timing.end("configuration", phase, false)
@@ -408,16 +371,6 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 			return nil, err
 		}
 	}
-	phase = timing.begin("geo databases")
-	// A blocked pre-flight never starts the embedded core, and micro never
-	// downloads or loads GeoIP databases; reloadGeoLocked would otherwise
-	// open every enabled database. Skip the reload entirely so the saved
-	// configuration round-trips unchanged through GET and PUT.
-	if blocked == nil && !model.Micro {
-		d.adoptLegacyGeo(cfg)
-		d.reloadGeoLocked(cfg)
-	}
-	timing.end("geo databases", phase, len(d.geo.errs) == 0)
 	phase = timing.begin("LAN topology and neighbors")
 	multiLAN := len(cfg.LAN.AdditionalInterfaces) != 0
 	topology, topologyErr := d.readTopology(cfg)
@@ -439,13 +392,6 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 		}
 	}
 	timing.end("LAN topology and neighbors", phase, topologyErr == nil)
-	if err := d.checkNativeSRS(cfg); err != nil {
-		// Expose missing assets even when an earlier check already blocked activation.
-		d.startupNativeSRSRecovery = true
-		if blocked == nil {
-			blocked = atConfigStage(err, "native SRS recovery")
-		}
-	}
 	if blocked == nil && d.opt.NativeOpenWrt && cfg.Intercept.Mode == model.InterceptRedirect {
 		// A previous scoped process used TPROXY. Remove stale entry jumps
 		// before publishing REDIRECT, which would not overwrite mangle.
@@ -462,7 +408,7 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 				!errors.Is(err, compile.ErrIngressRuleBudget) &&
 				!errors.Is(err, compile.ErrOpenWrtScopeTopology) &&
 				!errors.Is(err, compile.ErrSubscriptionProfile) &&
-				!errors.Is(err, compile.ErrFakeIPPoolConflict) && !errors.Is(err, engine.ErrFakeIPStore) &&
+				!errors.Is(err, compile.ErrFakeIPPoolConflict) &&
 				compile.RejectedSavedConnection(err) == nil &&
 				!isScopedBindConflict(err, cfg.OpenWrtScope) &&
 				!(cfg.OpenWrtScope != nil && errors.Is(err, errInstallInterception)) &&
@@ -499,7 +445,6 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 		}
 		return d.startupBlocked, nil
 	}
-	d.syncNativeSRSLocked(cfg)
 	d.live.Store(cfg)
 	d.dnsAdmission.Resume()
 	d.log.Info("keenProxy started", "mode", cfg.Intercept.Mode, "sources", d.plan.SourceCount(), "dns", d.dns.Addr(), "startup_elapsed_ms", time.Since(started).Milliseconds())
@@ -548,20 +493,13 @@ func (d *Daemon) dnsListenerConfig() dnsfront.Config {
 	cfg.Observe = d.observeDomainReply
 	cfg.StripECH = compile.NewDomainMatcher(d.cfg).Match
 	cfg.DropAAAA = true
-	if len(d.cfg.FakeIPNames()) != 0 {
-		// The DNS peer's address alone cannot identify its ingress. Bind both
-		// listener transports to the sole LAN that owns this interception plan.
-		cfg.IPv4Only = true
-		cfg.BindInterface = d.cfg.LAN.Interface
-		cfg.FakeIP = d.clientFakeIP
-	}
 	cfg.Blocked = func(name string) bool { return m.Domain(name) != lists.NoMatch }
 	canary := d.cfg.DNS.FirefoxCanary
 	cfg.BlockReason = func(name string) string {
 		if canary && strings.EqualFold(strings.TrimSuffix(name, "."), "use-application-dns.net") {
 			return "firefox-canary"
 		}
-		return d.filters.Match(name)
+		return ""
 	}
 	cfg.OnRoute = d.recordDNSRoute
 	cfg.OnBlock = d.recordDNSBlock

@@ -64,11 +64,7 @@ func (s *Server) interfaces(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
-// validateDNSRouterVPN substitutes topology only for the offline demo.
 func (s *Server) validateDNSRouterVPN(cfg *model.Config) error {
-	if _, demo := s.D.(*Demo); demo {
-		return daemon.ValidateDNSRouterVPN(cfg, demoDNSVPN)
-	}
 	return daemon.ValidateDNSRouterVPN(cfg, nil)
 }
 

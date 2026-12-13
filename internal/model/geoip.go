@@ -131,12 +131,11 @@ func (d GeoIPDatabase) DisplayName() string {
 	return d.ID
 }
 
-// defaults migrates single-database settings and appends missing built-ins.
-// A new configuration uses the built-in default states; built-ins introduced
-// after a configuration was written start disabled so routing does not change.
+// defaults preserves explicit legacy settings and adds missing databases
+// disabled so a new Micro configuration never activates GeoIP.
 func (g *GeoIP) defaults() {
-	fresh := len(g.Databases) == 0
-	if fresh && (g.URL != "" || g.File != "") {
+	legacyDBIP := false
+	if len(g.Databases) == 0 && (g.URL != "" || g.File != "") {
 		dbip, _ := geoip.FindBuiltin("dbip")
 		if g.File != "" || g.URL != dbip.Source.(geoip.URLSource).URL {
 			legacy := GeoIPDatabase{ID: LegacyGeoIPID, Name: "Custom", URL: g.URL, File: g.File, Enabled: true}
@@ -145,7 +144,8 @@ func (g *GeoIP) defaults() {
 				legacy.URL = ""
 			}
 			g.Databases = []GeoIPDatabase{legacy}
-			fresh = false
+		} else {
+			legacyDBIP = true
 		}
 		g.URL, g.File = "", ""
 	}
@@ -155,7 +155,7 @@ func (g *GeoIP) defaults() {
 			found = found || d.ID == b.ID
 		}
 		if !found {
-			g.Databases = append(g.Databases, GeoIPDatabase{ID: b.ID, Enabled: fresh && b.Enabled})
+			g.Databases = append(g.Databases, GeoIPDatabase{ID: b.ID, Enabled: legacyDBIP && b.ID == "dbip"})
 		}
 	}
 }

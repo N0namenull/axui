@@ -70,6 +70,9 @@ func freeTCPPort(t *testing.T) uint16 {
 	return uint16(port)
 }
 
+const linkA = "vless://11111111-2222-3333-4444-555555555555@a.example:443?security=tls#A"
+const linkB = "vless://22222222-3333-4444-5555-666666666666@b.example:443?security=tls#B"
+
 func quietConfig(t *testing.T) *model.Config {
 	t.Helper()
 	cfg := &model.Config{}

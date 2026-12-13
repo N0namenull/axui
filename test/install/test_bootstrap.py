@@ -99,14 +99,13 @@ cp "$FIXTURES/$path" "$out"
             + trailer
         )
 
-    def release(self, tag, arch='arm64', lite=False, micro=False, start=True, dry_run='exit 0',
+    def release(self, tag, arch='arm64', start=True, dry_run='exit 0',
                 stop='rm -f "$state"', url=None):
         if url is None:
             url = self.url_boundary(f"echo '{ACCESS_URL}'\nexit 0\n")
         folder = self.mirror / tag
         folder.mkdir()
-        prefix = 'micro-' if micro else 'lite-' if lite else ''
-        asset = f'keenproxy-{prefix}linux-{arch}'
+        asset = f'keenproxy-micro-linux-{arch}'
         script = (
             '#!/bin/sh\n'
             f'# {tag}\n'
@@ -373,9 +372,9 @@ class BootstrapTest(BootstrapFixture):
     def release_record(self):
         return self.prefix / 'share/keenproxy/release'
 
-    def assert_release(self, current, previous='', variant='full'):
+    def assert_release(self, current, previous=''):
         self.assertEqual(self.release_record.read_text(),
-                         f'current {current}\nprevious {previous}\nvariant {variant}\n')
+                         f'current {current}\nprevious {previous}\nvariant micro\n')
         self.assertEqual(self.release_record.stat().st_mode & 0o777, 0o600)
 
     def test_interrupted_install_recovers_with_one_owner(self):
@@ -476,7 +475,7 @@ class BootstrapTest(BootstrapFixture):
         self.assert_panel_access(self.install())
         self.release('v1.2.4')
         result = self.install_without_system_flock(
-            '--version', 'v1.2.4', '--expect-current', 'v1.2.3', '--expect-variant', 'full',
+            '--version', 'v1.2.4', '--expect-current', 'v1.2.3',
             packaged='bin/flock', busybox=True)
         self.assert_panel_access(result)
         self.assert_release('v1.2.4', 'v1.2.3')
@@ -493,7 +492,7 @@ case "$*" in
     *) exit 2 ;;
 esac''')
         result = self.install_without_system_flock(
-            '--version', 'v1.2.4', '--expect-current', 'v1.2.3', '--expect-variant', 'full',
+            '--version', 'v1.2.4', '--expect-current', 'v1.2.3',
             packaged='bin/flock')
         self.assert_panel_access(result)
         self.assert_release('v1.2.4', 'v1.2.3')
@@ -502,12 +501,12 @@ esac''')
     def test_release_bootstrap_recovers_staging_failure_once(self):
         self.release('v1.2.3')
         self.assertEqual(self.install().returncode, 0)
-        asset = self.release('v0.10.2', lite=True)
+        asset = self.release('v0.10.2')
         folder = asset.parent
         (folder / 'install.sh').write_text('exit 17\n')
         (folder / 'bootstrap.sh').write_text('''
 set -eu
-test "$*" = '--version v0.10.2 --expect-current v1.2.3 --lite --require-guard --without-trusttunnel'
+test "$*" = '--version v0.10.2 --expect-current v1.2.3 --require-guard --without-trusttunnel'
 test -f "$KEENPROXY_PREFIX/running"
 lock="$KEENPROXY_PREFIX/var/lock/keenproxy-install.lock"
 mkdir "$lock"
@@ -516,7 +515,7 @@ printf '%s\\n' "$*" >> "$KEENPROXY_PREFIX/fallback"
 ''')
         self.write_checksums(folder)
         result = self.bootstrap('--version', 'v0.10.2', '--expect-current', 'v1.2.3',
-                                '--lite', '--require-guard', '--without-trusttunnel', shell='bash')
+                                '--require-guard', '--without-trusttunnel', shell='bash')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len((self.prefix / 'fallback').read_text().splitlines()), 1)
         self.assert_release('v1.2.3')
@@ -539,7 +538,7 @@ printf '%s\\n' "$*" >> "$KEENPROXY_PREFIX/fallback"
             'v0.10.2', dry_run='''
 if [ -f "$KEENPROXY_PREFIX/preflight-attempted" ]; then
     test -z "${KEENPROXY_BOOTSTRAP_RETRY+x}" &&
-        test "$(find "$KEENPROXY_PREFIX/tmp" -name keenproxy-linux-arm64 | wc -l)" -eq 1
+        test "$(find "$KEENPROXY_PREFIX/tmp" -name keenproxy-micro-linux-arm64 | wc -l)" -eq 1
     exit $?
 fi
 touch "$KEENPROXY_PREFIX/preflight-attempted"
@@ -818,20 +817,16 @@ done
         self.assertIn(f'Retrieve existing panel token: {self.token_command()}\n', result.stdout)
         self.assert_release('v1.2.4', 'v1.2.3')
         self.assertTrue((self.prefix / 'running').exists())
-        self.assertEqual(self.binary.read_bytes(), (self.mirror / 'v1.2.4/keenproxy-linux-arm64').read_bytes())
+        self.assertEqual(self.binary.read_bytes(), (self.mirror / 'v1.2.4/keenproxy-micro-linux-arm64').read_bytes())
         self.assert_url_queries(2)
 
-    def test_existing_updater_can_install_a_native_release(self):
+    def test_micro_bootstrap_keeps_old_external_client_optout(self):
         release = self.release('v1.2.3')
-        for script in (ROOT / 'tools/bootstrap.sh',
-                       ROOT / 'test/install/fixtures/bootstrap-external-client.sh'):
-            with self.subTest(script=script.name):
-                self.bootstrap_script = script
-                result = self.bootstrap('--without-trusttunnel')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.binary.read_bytes(), release.read_bytes())
-                self.assertTrue((self.prefix / 'running').exists())
-                self.assertFalse((self.prefix / 'bin/trusttunnel_client').exists())
+        result = self.bootstrap('--without-trusttunnel')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.binary.read_bytes(), release.read_bytes())
+        self.assertTrue((self.prefix / 'running').exists())
+        self.assertFalse((self.prefix / 'bin/trusttunnel_client').exists())
 
     def test_historical_installer_does_not_fetch_external_client(self):
         # This fixture is the unchanged tools/install.sh from release v0.3.0.
@@ -849,33 +844,52 @@ done
                 self.assertNotIn('TrustTunnel/TrustTunnelClient',
                                  self.requests.read_text())
 
-    def test_explicit_lite_version_skips_main(self):
+    def test_explicit_version_skips_main(self):
         self.env['CPU'] = 'mipsel'
-        release = self.release('v0.9.0', arch='mipsle', lite=True)
-        result = self.install('--version', '0.9.0', '--lite')
+        release = self.release('v0.9.0', arch='mipsle')
+        result = self.install('--version', '0.9.0')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.binary.read_bytes(), release.read_bytes())
-        self.assert_release('v0.9.0', variant='lite')
+        self.assert_release('v0.9.0')
         self.assertNotIn('/main/version.txt', self.requests.read_text())
         self.assertNotIn('/releases/latest', self.requests.read_text())
 
-    def test_explicit_micro_version_skips_main(self):
+    def test_legacy_variant_flags_are_rejected(self):
+        self.release('v0.9.0', arch='mipsle')
         self.env['CPU'] = 'mipsel'
-        release = self.release('v0.9.0', arch='mipsle', micro=True)
-        result = self.install('--version', '0.9.0', '--micro')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.binary.read_bytes(), release.read_bytes())
-        self.assert_release('v0.9.0', variant='micro')
-        self.assertNotIn('/main/version.txt', self.requests.read_text())
-        self.assertNotIn('/releases/latest', self.requests.read_text())
+        for args in (('--version', '0.9.0', '--lite'),
+                     ('--version', '0.9.0', '--micro'),
+                     ('--uninstall', '--micro')):
+            with self.subTest(args=args):
+                result = self.install(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unknown option', result.stderr)
 
-    def test_micro_and_lite_flags_conflict(self):
-        result = self.install('--version', '0.9.0', '--lite', '--micro')
+    def test_legacy_record_blocks_update_before_replacement(self):
+        current = self.release('v1.2.3')
+        self.assert_panel_access(self.install())
+        self.release('v1.2.4')
+        record = self.release_record.read_text().replace('variant micro', 'variant lite')
+        self.release_record.write_text(record)
+        result = self.install('--version', 'v1.2.4')
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn('not a supported Micro installation', result.stderr)
+        self.assertEqual(self.binary.read_bytes(), current.read_bytes())
+        self.assertEqual(self.release_record.read_text(), record)
+        self.assertTrue((self.prefix / 'running').exists())
 
-    def test_micro_uninstall_conflict(self):
-        result = self.install('--uninstall', '--micro')
+    def test_expect_variant_micro_requires_matching_installed_record(self):
+        self.release('v1.2.3')
+        self.assert_panel_access(self.install())
+        self.release('v1.2.4')
+        result = self.install('--version', 'v1.2.4', '--expect-current', 'v1.2.3',
+                              '--expect-variant', 'micro')
+        self.assert_panel_access(result)
+        self.assert_release('v1.2.4', 'v1.2.3')
+        result = self.install('--version', 'v1.2.3', '--expect-current', 'v1.2.4',
+                              '--expect-variant', 'lite')
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn('invalid expected variant', result.stderr)
 
     def test_default_ignores_unpublished_main_version(self):
         stable = self.release('v1.2.3')
@@ -951,7 +965,7 @@ exit 4
                     self.assertTrue((self.prefix / 'stopped').exists())
                     before_stop = (self.prefix / 'requests-before-stop').read_text()
                     self.assertEqual(self.requests.read_text(), before_stop)
-                    for asset in ('SHA256SUMS', 'keenproxy-linux-arm64', 'S99keenproxy', 'install.sh'):
+                    for asset in ('SHA256SUMS', 'keenproxy-micro-linux-arm64', 'S99keenproxy', 'install.sh'):
                         self.assertIn(f'/releases/download/v1.2.4/{asset}',
                                       [url.removeprefix('https://github.com/ordo-systems/keen-proxy')
                                        for url in before_stop.splitlines()])
@@ -1048,39 +1062,23 @@ exec /bin/mv "$@"
         self.assertEqual(self.binary.read_bytes(), first.read_bytes())
         self.assert_release('v1.2.3', 'v1.2.4')
 
-    def test_variant_switch_records_exact_previous_build_and_rejects_stale_job(self):
+    def test_update_records_exact_previous_build(self):
         first = self.release('v1.2.3')
-        lite = self.release('v1.2.4', lite=True)
+        second = self.release('v1.2.4')
         self.assert_panel_access(self.install())
-        self.assert_panel_access(self.install('--version', 'v1.2.4', '--lite'))
-        self.assertEqual(self.binary.read_bytes(), lite.read_bytes())
-        self.assertEqual(self.release_record.read_text(),
-                         'current v1.2.4\nprevious v1.2.3\nvariant lite\nprevious_variant full\n')
-        before = self.requests.read_bytes()
-        result = self.install('--version', 'v1.2.3', '--expect-current', 'v1.2.4',
-                              '--expect-variant', 'full')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('installed variant changed', result.stderr)
-        self.assertEqual(self.requests.read_bytes(), before)
-        self.assertEqual(self.binary.read_bytes(), lite.read_bytes())
-        self.assert_panel_access(self.install('--version', 'v1.2.3', '--expect-current',
-                                              'v1.2.4', '--expect-variant', 'lite'))
+        self.assert_panel_access(self.install('--version', 'v1.2.4'))
+        self.assertEqual(self.binary.read_bytes(), second.read_bytes())
+        self.assert_release('v1.2.4', 'v1.2.3')
+        self.assert_panel_access(self.install('--version', 'v1.2.3'))
         self.assertEqual(self.binary.read_bytes(), first.read_bytes())
-        self.assertEqual(self.release_record.read_text(),
-                         'current v1.2.3\nprevious v1.2.4\nvariant full\nprevious_variant lite\n')
-        same_tag_lite = first.with_name('keenproxy-lite-linux-arm64')
-        same_tag_lite.write_bytes(first.read_bytes() + b'\n# lite\n')
-        self.write_checksums(first.parent)
-        self.assert_panel_access(self.install('--version', 'v1.2.3', '--lite'))
-        self.assertEqual(self.binary.read_bytes(), same_tag_lite.read_bytes())
-        self.assert_release('v1.2.3', 'v1.2.4', 'lite')
+        self.assert_release('v1.2.3', 'v1.2.4')
 
     def test_arm64_kernel_with_32_bit_userspace_selects_armv5_asset(self):
         self.env['ELF_HEADER'] = '7f454c460101'
-        release = self.release('v1.2.3', arch='armv5', lite=True)
-        self.assert_panel_access(self.install('--lite'))
+        release = self.release('v1.2.3', arch='armv5')
+        self.assert_panel_access(self.install())
         self.assertEqual(self.binary.read_bytes(), release.read_bytes())
-        self.assertIn('/v1.2.3/keenproxy-lite-linux-armv5', self.requests.read_text())
+        self.assertIn('/v1.2.3/keenproxy-micro-linux-armv5', self.requests.read_text())
 
     def test_expected_release_requires_managed_version_metadata(self):
         result = self.install('--version', 'v1.2.4', '--expect-current', 'v1.2.3')

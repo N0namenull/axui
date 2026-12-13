@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"runtime/debug"
-	"slices"
 
 	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/ordo-systems/keen-proxy/internal/netfilter"
@@ -59,12 +58,7 @@ func (d *Daemon) restoreInactiveLocked(cfg *model.Config) {
 	debug.SetMemoryLimit(d.memoryActive)
 	d.plan = netfilter.Plan{}
 	d.ndms.accepted = ndmsRouting{}
-	if !slices.Equal(d.cfg.GeoIP.Databases, cfg.GeoIP.Databases) {
-		d.reloadGeoLocked(cfg)
-	}
 	d.cfg = cfg
-	d.chains, d.subChains, d.serverHosts = nil, nil, nil
-	d.reselectLocked()
-	d.filters.Configure(cfg.Filters)
+	d.serverHosts = nil
 	d.resetDomainGeneration()
 }

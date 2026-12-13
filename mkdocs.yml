@@ -46,7 +46,6 @@ nav:
   - How traffic flows: network-flow.md
   - Troubleshooting: troubleshooting.md
   - Threat model: threat-model.md
-  - Browser demo: browser-demo.md
   - Release history:
       - Versions: releases/index.md
       - "1.1.0": releases/1.1.0.md
