@@ -27,8 +27,8 @@ func TestSavedLinkWithMalformedQueryLeavesManagementAvailable(t *testing.T) {
 	if err != nil || blocked == nil || runner.jumps[stale] || d.Status(t.Context()).Firewall {
 		t.Fatalf("invalid saved link did not enter management-only mode with interception detached: %v", err)
 	}
-	if reason := lastAudit(t, d, "Start keenProxy without interception"); !strings.Contains(reason, `"saved"`) || strings.Contains(reason, "secret;a") {
-		t.Fatalf("management-only reason must name the connection without the query: %q", reason)
+	if reason := lastAudit(t, d, "Start keenProxy without interception"); !strings.Contains(reason, "validate variant configuration") || strings.Contains(reason, "secret;a") {
+		t.Fatalf("management-only audit must explain the rejection without exposing the query: %q", reason)
 	}
 	draft := d.Config()
 	draft.Connections[0].Link = linkA

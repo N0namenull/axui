@@ -14,24 +14,34 @@ import (
 // A variant switch must fail before topology discovery, not leave the router
 // running a management-only daemon after replacing the working installation.
 func TestMicroDryRunProfiles(t *testing.T) {
-	for _, name := range []string{"micro-demo.yaml", "demo.yaml"} {
-		t.Run(name, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("..", "..", "examples", name))
-			if err != nil {
-				t.Fatal(err)
-			}
+	demo, err := os.ReadFile(filepath.Join("..", "..", "examples", "micro-demo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		data         []byte
+		incompatible bool
+	}{
+		{name: "VLESS demo", data: demo},
+		{name: "legacy profile", data: []byte(`
+connections:
+  - {id: legacy, type: link, link: "socks5://192.0.2.10:1080"}
+`), incompatible: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "config.yaml")
-			if err := os.WriteFile(path, data, 0o600); err != nil {
+			if err := os.WriteFile(path, tc.data, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			out, err := dryRunOutput(path, "", dir, false, func(*model.Config) (netfilter.Topology, error) {
-				if name == "demo.yaml" {
+				if tc.incompatible {
 					t.Fatal("full profile reached topology discovery")
 				}
 				return netfilter.Topology{}, nil
 			})
-			if name == "demo.yaml" {
+			if tc.incompatible {
 				if err == nil || !strings.Contains(err.Error(), "not valid for this build") {
 					t.Fatalf("expected a variant rejection, got %v", err)
 				}

@@ -285,8 +285,10 @@ exec /bin/sleep 0.02
                 self.assertFalse(self.startup_state.exists())
                 self.assertFalse(self.lock.exists())
 
-    def publish(self, tag, daemon, controller=CONTROLLER):
+    def publish(self, tag, daemon, controller=CONTROLLER, *, historical=False):
         asset = self.release(tag)
+        if historical:
+            asset = asset.rename(asset.with_name('keenproxy-linux-arm64'))
         shutil.copyfile(daemon, asset)
         shutil.copy2(controller, asset.with_name('S99keenproxy'))
         self.write_checksums(asset.parent)
@@ -297,7 +299,7 @@ exec /bin/sleep 0.02
         self.publish('v1.2.3', self.legacy_daemon, LEGACY_CONTROLLER)
         self.assert_success(self.install())
         original = self.running_pid()
-        self.publish('v1.2.4', self.broken_daemon)
+        self.publish('v1.2.4', self.broken_daemon, historical=True)
         self.bootstrap_script = FIXTURES / 'bootstrap-external-client.sh'
         result = self.install('--version', 'v1.2.4', '--without-trusttunnel')
         self.assertNotEqual(result.returncode, 0)

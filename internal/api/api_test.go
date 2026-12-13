@@ -263,7 +263,7 @@ func TestStatusIncludesRunningBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w.Code != http.StatusOK || got.Mode != "redirect" || got.Build.Arch != runtime.GOARCH ||
-		(got.Build.Variant != "full" && got.Build.Variant != "lite") {
+		got.Build.Variant != "micro" {
 		t.Fatalf("status did not include the running build: %d %s", w.Code, w.Body)
 	}
 }

@@ -73,8 +73,10 @@ class GenerateSbomTest(unittest.TestCase):
         self.assertEqual({package['name'] for package in document['packages']},
                          {'keenproxy-micro-linux-amd64'})
 
-        (self.dist / 'keenproxy-micro-linux-amd64').unlink()
+        (self.dist / 'keenproxy-micro-linux-amd64').rename(self.dist / 'keenproxy-micro-linux-arm64')
         changed = json.loads(self.generate('changed.json').read_text())
+        self.assertEqual({package['name'] for package in changed['packages']},
+                         {'keenproxy-micro-linux-arm64'})
         self.assertNotEqual(changed['documentNamespace'], document['documentNamespace'])
 
     def test_missing_binaries_fail(self):

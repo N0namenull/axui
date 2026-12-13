@@ -602,7 +602,9 @@ esac''')
         self.assertFalse(self.service.exists())
 
     def test_uninstall_stops_service_and_preserves_settings_without_network(self):
-        self.release('v0.9.3')
+        asset = self.release('v0.9.3')
+        asset.rename(asset.with_name('keenproxy-linux-arm64'))
+        self.write_checksums(asset.parent)
         self.bootstrap_script = ROOT / 'test/install/fixtures/bootstrap-external-client.sh'
         installed = self.install('--version', 'v0.9.3', '--without-trusttunnel')
         self.assertEqual(installed.returncode, 0, installed.stderr)

@@ -305,12 +305,11 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 	baseline := int64(300) * memoryMiB
 	debug.SetMemoryLimit(baseline)
 	cfg := quietConfig(t)
-	cfg.GeoIP.Databases[0].Enabled = true // The fixture has no downloaded database.
 	cfg.System.MemoryLimitMiB = new(model.MemoryLimitMiB(400))
 	d := newMemoryDaemon(t, writeSavedConfig(t, cfg), &gateRunner{fail: true})
 	var logs bytes.Buffer
 	d.log = slog.New(slog.NewTextHandler(&logs, nil))
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	err := d.Run(ctx)
 	if err == nil || !strings.Contains(err.Error(), "interception rules") {
@@ -318,7 +317,6 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 	}
 	remaining := logs.String()
 	for _, phase := range []struct{ name, ok string }{
-		{`"geo databases"`, "false"},
 		{`"compile configuration"`, "true"},
 		{`"publish rule sets"`, "true"},
 		{`"sing-box apply"`, "true"},
