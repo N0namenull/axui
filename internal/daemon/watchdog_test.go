@@ -277,7 +277,7 @@ func TestWatchdogRecoversAfterFailedApplyAndRollback(t *testing.T) {
 			cfg.DNS.FirefoxCanary = true
 			cfg.DNS.BypassSources = []string{"192.0.2.53"}
 			if trigger == "netfilter_hook" {
-				cfg.Groups = []model.Group{{Name: "Country route", Target: model.TargetDirect, Countries: []string{"RU"}}}
+				cfg.Groups = []model.Group{{Name: "Empty draft group", Target: model.TargetDirect}}
 			}
 			cfg.Intercept.TCPPort = uint16(listener.Addr().(*net.TCPAddr).Port)
 			listener.Close()
