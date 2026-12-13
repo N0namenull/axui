@@ -5,12 +5,17 @@ set -eu
 
 MODE=micro
 REFERENCE=ed76b58023c621007ee2f5b6fab3f6e524b0cc00
+GEO_CONTROL=845a0381f729511300d9d24048a171b4d5ed093f
 reference=0
+geo_matrix=0
 if [ "$#" -ne 0 ]; then
     if [ "$#" -eq 1 ] && [ "$1" = --reference ]; then
         reference=1
+    elif [ "$#" -eq 1 ] && [ "$1" = --geo-matrix ]; then
+        geo_matrix=1
+        MODE=geo
     else
-        echo "usage: sh test/memory/run.sh [--reference]" >&2
+        echo "usage: sh test/memory/run.sh [--reference|--geo-matrix]" >&2
         exit 1
     fi
 fi
@@ -396,18 +401,18 @@ PY
 # so the controller can sample it directly.
 start_router() {
     router=$1
-    shift
-    daemon=micro
+    daemon=$2
+    run_case=
+    [ "$MODE" = geo ] && run_case=${router#${ROUTER_CONTAINER}-}
     docker create --name "$router" --label "keenproxy.memory.owner=$OWNER" \
-        --network none --privileged --pid=host \
+        --network none --privileged --pid=host -e "RUN_CASE=$run_case" \
         --memory "$ROUTER_MEMORY" --memory-swap "$ROUTER_MEMORY" \
         --cpus 2 --cpuset-cpus 0-1 \
-        "$@" \
         -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
         -v "$OUT/results/$MODE:/results" \
         --entrypoint sh "$IMAGE" -c '
             set -eu
-            handshake=/results/handshake
+            handshake=/results/$RUN_CASE/handshake
             request=$handshake/request.json
             # Wait for the controller to publish the fixture handshake.
             i=0
@@ -438,39 +443,92 @@ start_router() {
 
 run_micro() {
     EVIDENCE_DIRTY=1
-    mkdir -p "$OUT/container-tmp" "$OUT/results/micro"
+    case_name=${1:-micro}
+    geo_mode=${2:-off}
+    geo_size=${3:-small}
+    if [ "$geo_matrix" = 1 ]; then
+        result_dir="$OUT/results/$MODE/$case_name"
+    else
+        result_dir="$OUT/results/micro"
+        case_name=micro
+    fi
+    mkdir -p "$OUT/container-tmp" "$result_dir"
+    if [ "$geo_matrix" = 1 ] && { [ "$geo_mode" = ip ] || [ "$geo_mode" = both ]; }; then
+        mkdir -p "$result_dir/geo-inputs"
+        if ! (cd "$ROOT" && GOTOOLCHAIN="$TOOLCHAIN" go run ./test/memory/testdata/geoip "$result_dir/geo-inputs" >"$result_dir/geoip-generate.log" 2>&1); then
+            fail "cannot generate pinned synthetic GeoIP inputs for $case_name"
+        fi
+        if ! (cd "$result_dir/geo-inputs" && sha256sum -c "$ROOT/test/memory/testdata/geoip/SHA256SUMS" >"$result_dir/geoip-checksum.log" 2>&1); then
+            fail "synthetic GeoIP input checksum mismatch for $case_name"
+        fi
+        python3 - "$result_dir/geo-inputs" "$OUT/manifest.txt" "$case_name" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+directory, manifest, case = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+with manifest.open("a") as out:
+    for path in sorted(directory.iterdir()):
+        if path.is_file():
+            out.write(f"geo_input_{case}_{path.name}_bytes={path.stat().st_size}" + chr(10))
+            out.write(f"geo_input_{case}_{path.name}_sha256={hashlib.sha256(path.read_bytes()).hexdigest()}" + chr(10))
+PY
+    fi
+    daemon=micro
+    matrix_flag=
+    cgroup_flag=
+    if [ "$geo_matrix" = 1 ]; then
+        case "$case_name" in
+            control-*) daemon=control ;;
+            candidate-*) daemon=candidate ;;
+            *) fail "invalid Geo matrix case: $case_name" ;;
+        esac
+        matrix_flag=--geo-matrix
+        cgroup_flag=--cgroupns=host
+    fi
     status=0
-    router=${ROUTER_CONTAINER}-micro
+    router=${ROUTER_CONTAINER}-${case_name}
     ROUTER_OWNED=1
-    start_router "$router"
+    start_router "$router" "$daemon"
     # The controller runs the full micro gate: 8 TCP + UDP streams, 10 Apply
     # cycles, drain, and per-sample RSS/VmHWM against the 64 MiB daemon limit.
+    output_path="/results/$case_name/micro.json"
+    handshake_path="/results/$case_name/handshake"
+    if [ "$MODE" != geo ]; then
+        output_path=/results/micro.json
+        handshake_path=/results/handshake
+    fi
+    geo_inputs_env=
+    if [ "$geo_matrix" = 1 ] && { [ "$geo_mode" = ip ] || [ "$geo_mode" = both ]; }; then
+        geo_inputs_env="-e KP_GEO_FIXTURE_INPUTS=/results/$case_name/geo-inputs"
+    fi
     docker run --rm --label "keenproxy.memory.owner=$OWNER" \
         --network none --privileged \
         --cpus 2 --cpuset-cpus 0-1 \
-        --pid=host --cgroupns=host \
+        --pid=host $cgroup_flag $geo_inputs_env \
         -v "$OUT/bin:/binaries:ro" -v "$OUT/fixture:/fixture:ro" \
-        -v "$OUT/results/micro:/results" \
+        -v "$OUT/results/$MODE:/results" \
         --entrypoint python3 "$IMAGE" \
         -B /fixture/micro.py \
-        --binary /binaries/micro --server /binaries/sbserver \
+        --binary "/binaries/$daemon" --server /binaries/sbserver \
         --router-pid "$ROUTER_PID" --router-id "$ROUTER_ID" \
-        --output /results/micro.json \
-        --handshake /results/handshake \
-        >"$OUT/results/micro/micro.log" 2>&1 || status=$?
+        --output "$output_path" \
+        --handshake "$handshake_path" \
+        --geo-mode "$geo_mode" --geo-size "$geo_size" \
+        $matrix_flag \
+        >"$result_dir/micro.log" 2>&1 || status=$?
     if [ "$status" != 0 ]; then
-        echo "ERROR: micro gate failed (status $status); see $OUT/results/micro" >&2
+        echo "ERROR: micro gate failed (status $status); see $result_dir" >&2
         docker stop --time 20 "$router" >>"$OUT/cleanup.log" 2>&1 || true
         docker inspect --format '{{json .State}}' "$router" \
-            >"$OUT/results/micro/router-state.json" 2>>"$OUT/cleanup.log" || true
+            >"$result_dir/router-state.json" 2>>"$OUT/cleanup.log" || true
         docker rm -f "$router" >>"$OUT/cleanup.log" 2>&1 || true
         ROUTER_OWNED=0
         exit 1
     fi
     docker stop --time 20 "$router" >>"$OUT/cleanup.log" 2>&1 || status=$?
     docker inspect --format '{{json .State}}' "$router" \
-        >"$OUT/results/micro/router-state.json" 2>>"$OUT/cleanup.log" || status=$?
-    python3 - "$OUT/results/micro/router-state.json" <<'PY'
+        >"$result_dir/router-state.json" 2>>"$OUT/cleanup.log" || status=$?
+    python3 - "$result_dir/router-state.json" <<'PY' || status=1
 import json
 import sys
 from pathlib import Path
@@ -478,9 +536,8 @@ state = json.loads(Path(sys.argv[1]).read_text())
 if state.get("OOMKilled") is not False:
     raise SystemExit("router container was OOMKilled: " + repr(state))
 PY
-    status=$?
     if [ "$status" != 0 ]; then
-        echo "ERROR: router container for micro was OOMKilled; see $OUT/results/micro" >&2
+        echo "ERROR: router container state invalid for $case_name; see $result_dir" >&2
         docker rm -f "$router" >>"$OUT/cleanup.log" 2>&1 || true
         ROUTER_OWNED=0
         exit 1
@@ -492,13 +549,16 @@ PY
         echo "ERROR: micro gate failed; see $OUT" >&2
         exit 1
     fi
-    printf 'Micro gate evidence: %s\n' "$OUT"
+    printf '%s gate evidence: %s\n' "$case_name" "$OUT"
 }
 
-
-for tool in docker go git python3 make tar; do
+for tool in docker go git python3 make tar sha256sum; do
     command -v "$tool" >/dev/null || fail "required tool unavailable: $tool"
 done
+if [ "$geo_matrix" = 1 ]; then
+    git -C "$ROOT" diff --quiet HEAD -- || fail "Geo comparison requires a committed candidate"
+    [ -z "$(git -C "$ROOT" ls-files --others --exclude-standard)" ] || fail "Geo comparison requires no untracked source"
+fi
 ARCH=$(docker info --format '{{.Architecture}}')
 case "$ARCH" in
     aarch64|arm64) GOARCH=arm64 ;;
@@ -518,8 +578,7 @@ case "$TOOLCHAIN" in
     go[0-9]*) ;;
     *) fail "invalid candidate Go version: $TOOLCHAIN" ;;
 esac
-mkdir -p "$OUT/bin" "$OUT/results/micro"
-# Fail before weakening affinity. Do not drop --cpus or --cpuset-cpus.
+mkdir -p "$OUT/bin" "$OUT/results/$MODE"
 NCPU=$(docker info --format '{{.NCPU}}')
 case "$NCPU" in
     ''|*[!0-9]*) fail "Docker engine CPU count is not a number: ${NCPU:-empty}" ;;
@@ -527,36 +586,49 @@ esac
 if [ "$NCPU" -lt 2 ]; then
     fail "micro gate requires a Docker engine with at least 2 CPUs, got $NCPU; refusing to weaken affinity or quota"
 fi
-# One immutable fixture revision for the run.
 cp -R "$ROOT/test/memory" "$OUT/fixture"
 [ -f "$OUT/fixture/micro.py" ] || fail "immutable fixture is missing micro.py"
 
 BUILD_ROOT=$ROOT
 REVISION=$(git -C "$ROOT" rev-parse HEAD)
 MICRO_TAGS="$CANDIDATE_TAGS,ui"
-if [ "$reference" = 1 ]; then
+if [ "$reference" = 1 ] || [ "$geo_matrix" = 1 ]; then
+    checkpoint=$REFERENCE
+    if [ "$geo_matrix" = 1 ]; then
+        checkpoint=$GEO_CONTROL
+    fi
     BUILD_ROOT="$OUT/reference-source"
     mkdir "$BUILD_ROOT"
-    git -C "$ROOT" archive --output="$OUT/reference.tar" "$REFERENCE"
+    git -C "$ROOT" archive --output="$OUT/reference.tar" "$checkpoint"
     tar -xf "$OUT/reference.tar" -C "$BUILD_ROOT"
     rm "$OUT/reference.tar"
-    GOTOOLCHAIN="$TOOLCHAIN" make -C "$BUILD_ROOT" web-micro >"$OUT/reference-web.log" 2>&1
-    REVISION=$REFERENCE
-    MICRO_TAGS=keenproxy_lite,keenproxy_micro,with_utls,ui
+    web_target=web
+    if [ "$reference" = 1 ]; then
+        web_target=web-micro
+        MICRO_TAGS=keenproxy_lite,keenproxy_micro,with_utls,ui
+    fi
+    GOTOOLCHAIN="$TOOLCHAIN" make -C "$BUILD_ROOT" "$web_target" >"$OUT/reference-web.log" 2>&1
+    REVISION=$checkpoint
 fi
 
 {
-    printf 'mode=micro\nreference=%s\nmeasured=%s\n' "$REFERENCE" "$REVISION"
+    printf 'mode=%s\nreference=%s\nmeasured=%s\n' "$MODE" "$REFERENCE" "$REVISION"
     printf 'toolchain=%s\nGOOS=linux\nGOARCH=%s\n' "$TOOLCHAIN" "$GOARCH"
     printf 'micro_tags=%s\nui_assets=dist-micro\n' "$MICRO_TAGS"
     printf 'engine_ncpu=%s\nrouter_memory_bytes=%s\nrouter_memory_swap_bytes=%s\n' "$NCPU" "$MICRO_MEMORY" "$MICRO_MEMORY"
     printf 'router_cpus=2\nrouter_pid_host=true\ndaemon_env_overrides=off\n'
     printf 'gate=tcp+udp\napply_count=10\nrss_limit_bytes=67108864\n'
 } >"$OUT/manifest.txt"
-binary_names="micro sbserver"
-
-# The real production binary with the embedded panel from dist-micro.
-build "$BUILD_ROOT" "$MICRO_TAGS" "$OUT/bin/micro" >"$OUT/micro-build.log" 2>&1
+if [ "$geo_matrix" = 1 ]; then
+    build "$BUILD_ROOT" "$MICRO_TAGS" "$OUT/bin/control" >"$OUT/control-build.log" 2>&1
+    build "$ROOT" "$CANDIDATE_TAGS,ui" "$OUT/bin/candidate" >"$OUT/candidate-build.log" 2>&1
+    binary_names="control candidate sbserver"
+    candidate_revision=$(git -C "$ROOT" rev-parse HEAD)
+    printf 'geo_control_revision=%s\ngeo_candidate_revision=%s\n' "$GEO_CONTROL" "$candidate_revision" >>"$OUT/manifest.txt"
+else
+    binary_names="micro sbserver"
+    build "$BUILD_ROOT" "$MICRO_TAGS" "$OUT/bin/micro" >"$OUT/micro-build.log" 2>&1
+fi
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOTOOLCHAIN="$TOOLCHAIN" \
     go build -buildvcs=false -trimpath -tags "$CANDIDATE_TAGS" \
     -o "$OUT/bin/sbserver" ./test/netns/sbserver) >"$OUT/server-build.log" 2>&1
@@ -581,7 +653,6 @@ PY
 if docker image inspect "$IMAGE" >/dev/null 2>&1; then
     fail "image tag collision: $IMAGE"
 fi
-# The unique tag is ours even if a build fails after tagging its final layer.
 IMAGE_OWNED=1
 docker build --label "keenproxy.memory.owner=$OWNER" -t "$IMAGE" "$OUT/fixture" >"$OUT/image-build.log" 2>&1
 IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE") || fail "built image is not inspectable: $IMAGE"
@@ -591,4 +662,19 @@ if [ "$image_owner" != "$OWNER" ]; then
 fi
 printf '%s\nimage_owner=%s\n' "$IMAGE_ID" "$image_owner" >>"$OUT/manifest.txt"
 
-run_micro
+if [ "$geo_matrix" = 1 ]; then
+    for round in 1 2 3; do
+        run_micro "control-off-small-$round" off small
+    done
+    for mode in off site ip both; do
+        for size in small max; do
+            [ "$mode" = off ] && [ "$size" = max ] && continue
+            for round in 1 2 3; do
+                run_micro "candidate-$mode-$size-$round" "$mode" "$size"
+            done
+        done
+    done
+    python3 -B "$OUT/fixture/geo_summary.py" "$OUT/results/geo" "$OUT/results/geo-summary.json"
+else
+    run_micro
+fi

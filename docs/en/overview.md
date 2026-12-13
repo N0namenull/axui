@@ -14,7 +14,7 @@ KeenProxy Micro is an experimental routing application for Keenetic/Netcraze rou
 
 ## The core idea
 
-Micro supports one VLESS link over TCP, with no transport security, TLS or Reality. A **group** maps manual domain, IP/CIDR or UDP-port entries to that connection, Direct or Block. **Networks and clients** select Split, Full tunnel or Off. DNS has its own route and failure policy.
+Micro supports one VLESS link over TCP using no transport security, TLS or Reality. A **group** maps manual domain, IP/CIDR or UDP-port entries to that connection, Direct or Block. **Networks and clients** select Split, Full tunnel or Off. DNS has its own route and failure policy.
 
 All routing settings share one draft. **Apply** validates and activates the complete configuration; **Discard** restores the last saved draft. The panel does not install releases, export diagnostic archives or provide routing journals.
 

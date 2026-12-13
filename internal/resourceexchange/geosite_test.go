@@ -16,6 +16,49 @@ func geoBytes(field protowire.Number, data []byte) []byte {
 	return protowire.AppendBytes(protowire.AppendTag(nil, field, protowire.BytesType), data)
 }
 
+func TestGeoSiteCompileBounded(t *testing.T) {
+	makeRecord := func(kind uint64, value string) []byte {
+		domain := protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), kind)
+		return geoBytes(2, append(domain, geoBytes(2, []byte(value))...))
+	}
+	entry := geoBytes(1, []byte("routes"))
+	entry = append(entry, makeRecord(3, "EXACT.example")...)
+	entry = append(entry, makeRecord(2, "Suffix.example")...)
+	data := geoBytes(1, entry)
+	catalog, err := ReadGeoSite(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := catalog.CompileBounded([]string{"routes"}, 2, 30)
+	if err != nil || len(rule.Domain) != 1 || rule.Domain[0] != "exact.example" ||
+		len(rule.DomainSuffix) != 1 || rule.DomainSuffix[0] != "suffix.example" {
+		t.Fatalf("bounded rules: %+v, %v", rule, err)
+	}
+	for _, tc := range []struct {
+		tags           []string
+		domains, bytes int
+	}{
+		{[]string{"routes"}, 1, 100}, {[]string{"routes"}, 2, 20},
+		{[]string{"missing"}, 4, 100}, {nil, 4, 100},
+	} {
+		if _, err := catalog.CompileBounded(tc.tags, tc.domains, tc.bytes); err == nil {
+			t.Errorf("CompileBounded(%v, %d, %d) unexpectedly succeeded", tc.tags, tc.domains, tc.bytes)
+		}
+	}
+	keyword := geoBytes(1, []byte("keyword"))
+	keyword = append(keyword, makeRecord(0, "phrase")...)
+	catalog, err = ReadGeoSite(bytes.NewReader(geoBytes(1, keyword)), int64(len(geoBytes(1, keyword))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.CompileBounded([]string{"keyword"}, 1, 10); err == nil {
+		t.Fatal("bounded compilation accepted keyword matcher")
+	}
+	if _, err := catalog.Compile([]string{"keyword"}); err != nil {
+		t.Fatalf("unbounded compilation should retain keyword support: %v", err)
+	}
+}
+
 func TestGeoSiteCatalogAndSelection(t *testing.T) {
 	var data []byte
 	for _, tag := range []string{"GITHUB", "OPENAI"} {

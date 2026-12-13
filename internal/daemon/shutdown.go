@@ -38,6 +38,7 @@ func (d *Daemon) stopInterceptionLocked() {
 	d.removeRouteLocked()
 	d.closeDNSLocked()
 	d.eng.Close()
+	d.activeGeo, d.candidateGeo = preparedGeo{}, preparedGeo{}
 	d.scopeBoundIfIndex = 0
 }
 

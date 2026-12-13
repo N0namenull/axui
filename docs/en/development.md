@@ -87,6 +87,14 @@ If a local gate run fails while the CI **Micro 128 MiB** job passes:
 CI also runs `sh test/memory/run.sh --reference` to remeasure Micro checkpoint `ed76b58` with the same fixture, toolchain, architecture, and limits. Compare binary size, loaded RSS, and lifetime `VmHWM` in the two runs identified by `measured` in their manifests. Earlier Full/Lite comparison artifacts remain historical; the gate does not rerun them.
 
 
+### Experimental GeoSite and GeoIP { #experimental-geosite-and-geoip }
+
+Geo is off in a fresh Micro configuration. For the experiment, stage a V2Ray `geosite.dat` or a country MMDB in the panel, enter its category tags or country codes in a rules group, then Apply the shared draft. The two sources are independent. Refresh by staging a replacement snapshot and applying its new SHA-256 digest; there is no automatic fetch or router-path input. If the replacement is missing, corrupt, or outside the limits, Apply keeps the current routing rules. A missing snapshot at cold start instead leaves the daemon in management-only mode so the configuration can be repaired.
+
+The candidate limits are 8 MiB per snapshot, eight category selections and eight country selections per configuration, 4,096 expanded domain rules and 4,096 IP prefixes, and 256 KiB of expanded domain keys. GeoSite supports exact and suffix matching; a category with keyword or regex rules is rejected, not partially applied. Snapshots are private files in `<config>.geo/`, with up to eight revisions per source. Back up the referenced files with the configuration and retain both active and rollback digests when removing unused files.
+
+These limits are experimental. Run **Geo memory comparison** in GitHub Actions, or run `make web` followed by `sh test/memory/run.sh --geo-matrix` on Linux with privileged Docker and cgroup v2. The comparison builds the unchanged `845a038` control and the candidate on the same runner. It uses three fresh processes per case: control, candidate with Geo off, and small and maximum selections for GeoSite only, GeoIP only, and both. It records routing probes, traffic, refresh/unload samples and router cgroup peak without changing the 64 MiB daemon limit. Results for the pinned synthetic catalogs are not evidence about every external catalog, a release, or a physical router.
+
 ## Edit and translate
 
 Maintain matching Markdown filenames under `docs/en/` and `docs/ru/`. Navigation is configured in `mkdocs.yml`; the i18n plugin creates language switching and localized search/navigation. Add screenshots under `docs/assets/screenshots/` in both UI languages. Capture only synthetic sessions and update related captions when screens change.

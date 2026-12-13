@@ -128,6 +128,75 @@ func (c *GeoSite) Tags() []string {
 	return tags
 }
 
+// CompileBounded returns parsed exact/suffix rules without SRS serialization.
+// Keyword and regex rules are intentionally unsupported by this bounded profile.
+func (c *GeoSite) CompileBounded(tags []string, maxDomains, maxValueBytes int) (option.DefaultHeadlessRule, error) {
+	var out option.DefaultHeadlessRule
+	if maxDomains < 1 || maxValueBytes < 1 {
+		return out, errors.New("invalid GeoSite selection limits")
+	}
+	if err := model.ValidateGeoSiteTags(tags); err != nil {
+		return out, err
+	}
+	domains, valueBytes := 0, 0
+	for _, tag := range tags {
+		span, ok := c.entries[tag]
+		if !ok {
+			return out, &GeoSiteTagUnavailableError{tag: tag, reason: "missing or ambiguous in the database"}
+		}
+		input := newGeoWire(c.data, span.offset, span.size)
+		count := 0
+		for input.remaining > 0 {
+			field, kind, n, err := input.field()
+			if err != nil {
+				return option.DefaultHeadlessRule{}, err
+			}
+			if field != 2 {
+				if err := input.skip(n); err != nil {
+					return option.DefaultHeadlessRule{}, err
+				}
+				continue
+			}
+			if kind != protowire.BytesType || n == 0 || n > 16<<10 {
+				return option.DefaultHeadlessRule{}, fmt.Errorf("invalid domain record in GeoSite category %q", tag)
+			}
+			domain, err := input.read(n)
+			if err != nil {
+				return option.DefaultHeadlessRule{}, err
+			}
+			value, match, err := parseGeoSiteDomain(domain)
+			if err != nil {
+				if errors.Is(err, errGeoSiteDomainMatchUnsupported) {
+					return option.DefaultHeadlessRule{}, &GeoSiteTagUnavailableError{tag: tag, reason: err.Error()}
+				}
+				return option.DefaultHeadlessRule{}, fmt.Errorf("GeoSite category %q: %w", tag, err)
+			}
+			if match < 2 {
+				return option.DefaultHeadlessRule{}, &GeoSiteTagUnavailableError{tag: tag, reason: "keyword and regex match types are unsupported"}
+			}
+			if domains >= maxDomains || len(value)+1 > maxValueBytes-valueBytes {
+				return option.DefaultHeadlessRule{}, errors.New("GeoSite selection exceeds domain limits")
+			}
+			domains++
+			count++
+			valueBytes += len(value) + 1
+			if match == 2 {
+				out.DomainSuffix = append(out.DomainSuffix, value)
+			} else {
+				out.Domain = append(out.Domain, value)
+			}
+		}
+		if count == 0 {
+			return option.DefaultHeadlessRule{}, fmt.Errorf("GeoSite category %q is empty", tag)
+		}
+	}
+	slices.Sort(out.Domain)
+	out.Domain = slices.Compact(out.Domain)
+	slices.Sort(out.DomainSuffix)
+	out.DomainSuffix = slices.Compact(out.DomainSuffix)
+	return out, nil
+}
+
 // Compile converts the union of selected categories to a domain-only native SRS.
 func (c *GeoSite) Compile(tags []string) ([]byte, error) {
 	if err := model.ValidateGeoSiteTags(tags); err != nil {
@@ -209,12 +278,32 @@ func (c *GeoSite) Compile(tags []string) ([]byte, error) {
 }
 
 func addGeoSiteDomain(out *option.DefaultHeadlessRule, input []byte) (int, error) {
+	value, kind, err := parseGeoSiteDomain(input)
+	if err != nil {
+		return 0, err
+	}
+	var dst *badoption.Listable[string]
+	switch kind {
+	case 0:
+		dst = &out.DomainKeyword
+	case 1:
+		dst = &out.DomainRegex
+	case 2:
+		dst = &out.DomainSuffix
+	case 3:
+		dst = &out.Domain
+	}
+	*dst = append(*dst, value)
+	return len(value) + 1, nil
+}
+
+func parseGeoSiteDomain(input []byte) (string, uint64, error) {
 	var kind uint64
 	var value string
 	for len(input) > 0 {
 		num, typ, n := protowire.ConsumeTag(input)
 		if n < 0 {
-			return 0, errors.New("invalid GeoSite domain field")
+			return "", 0, errors.New("invalid GeoSite domain field")
 		}
 		input = input[n:]
 		switch {
@@ -228,30 +317,21 @@ func addGeoSiteDomain(out *option.DefaultHeadlessRule, input []byte) (int, error
 			n = protowire.ConsumeFieldValue(num, typ, input)
 		}
 		if n < 0 {
-			return 0, errors.New("invalid GeoSite domain field")
+			return "", 0, errors.New("invalid GeoSite domain field")
 		}
 		input = input[n:]
 	}
 	if value == "" || len(value) > maxNativeSRSRegexBytes || !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {
-		return 0, errors.New("invalid GeoSite domain value")
+		return "", 0, errors.New("invalid GeoSite domain value")
 	}
-	var dst *badoption.Listable[string]
 	switch kind {
-	case 0:
-		dst = &out.DomainKeyword
-	case 1:
-		dst = &out.DomainRegex
-	case 2:
-		dst = &out.DomainSuffix
-		value = strings.ToLower(value)
-	case 3:
-		dst = &out.Domain
+	case 0, 1:
+	case 2, 3:
 		value = strings.ToLower(value)
 	default:
-		return 0, errGeoSiteDomainMatchUnsupported
+		return "", 0, errGeoSiteDomainMatchUnsupported
 	}
-	*dst = append(*dst, value)
-	return len(value) + 1, nil
+	return value, kind, nil
 }
 
 type geoWire struct {

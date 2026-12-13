@@ -105,9 +105,11 @@ type Daemon struct {
 	runCtx context.Context
 	closed bool
 	cfg    *model.Config
-	// geoStore owns downloaded IP databases; geoWake triggers a check.
-	// These stay dormant in micro: no database is enabled by default and the
-	// updater loop is not started (see step 9 of the micro plan).
+	// Geo upload I/O has its own lock; only immutable revisions reach Apply.
+	geoInputMu              sync.Mutex
+	activeGeo, candidateGeo preparedGeo
+	// Legacy scheduled downloads remain dormant. Micro uses pinned local
+	// snapshots instead of mutating the databases behind an applied rule.
 	geoStore *geoip.Store
 	geoWake  chan struct{}
 	// Active GeoIP update attempt and cancellation, protected by d.mu.
@@ -215,8 +217,7 @@ func New(opt Options) *Daemon {
 		domains: domaincache.New(time.Now), domainSlots: make(chan struct{}, domainSlotsLimit), domainWake: make(chan struct{}, 1), domainUrgent: make(chan struct{}, 1), opt: opt, log: opt.Log, stats: stats.NewTracker(), journals: opt.Journals,
 		revisionEpoch: rand.Text(),
 	}
-	// Geo loaders stay available for a later opt-in Geo experiment; the micro
-	// build never activates them because every database defaults to disabled.
+	// Retain the legacy store for dormant loader paths and their tests.
 	d.geoStore = geoip.NewStore(filepath.Join(filepath.Dir(opt.RuleSetDir), "geoip"))
 	d.geoWake = make(chan struct{}, 1)
 	d.confirmManagedConfig = configstore.ConfirmManaged
@@ -310,6 +311,7 @@ func (s startupTiming) end(phase string, started time.Time, ok bool) {
 }
 
 func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context, *model.Config) error) (<-chan struct{}, error) {
+	defer func() { d.candidateGeo = preparedGeo{} }()
 	if ctx.Err() != nil {
 		return nil, nil
 	}
@@ -354,6 +356,10 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 	}
 	if blocked == nil {
 		blocked = atConfigStage(validateSavedDNSRouterVPN(cfg), "validate saved DNS interface")
+	}
+	if blocked == nil {
+		_, err := d.prepareGeoLocked(ctx, cfg)
+		blocked = atConfigStage(err, "load Geo snapshots")
 	}
 	tproxyEnrolled := false
 	if blocked == nil {

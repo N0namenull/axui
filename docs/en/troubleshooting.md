@@ -16,7 +16,9 @@ Keep token output private.
 
 ## Configuration is rejected
 
-Read the exact field path in the error. Micro accepts one VLESS TCP link and manual domain/IP/UDP-port rules. Remove legacy protocols, subscriptions, failover, geo selectors, native rule sets, remote filters and FakeIP from a private copy before importing or applying. Unsupported values are never dropped silently.
+Read the exact field path in the error. Micro accepts one VLESS TCP link and manual domain/IP/UDP-port rules. Remove legacy protocols, subscriptions, failover, arbitrary native rule sets, remote filters and FakeIP from a private copy before applying. Unsupported values are never dropped silently.
+
+For [experimental Geo snapshots](development.md#experimental-geosite-and-geoip), check that the selected tags or countries exist in the pinned file and fit the limits. A failed refresh keeps active rules. A missing file at cold start requires restoring the exact revision or removing its dependent selectors and digest in the panel.
 
 A malformed VLESS query must be corrected with the provider's exact values. Encode `;` inside a value as `%3B` and use valid percent escapes. Do not invent missing TLS or Reality parameters.
 

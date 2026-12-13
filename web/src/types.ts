@@ -67,7 +67,7 @@ export interface Subscription {
   refresh_interval?: number
 }
 
-// Route group with one selector family: domain/address rules (including native rule sets), GeoIP, or UDP ports.
+// Route group with one selector family: domain/address rules, GeoSite, GeoIP, or UDP ports.
 export interface Group {
  disabled?: boolean
  preset?: { id:string; version:string; base:string[]; auto_update:boolean }
@@ -79,6 +79,7 @@ export interface Group {
   native_rule_sets?: string[]
   udp_ports?: string[]
   countries?: string[]
+  geosite_tags?: string[]
   // Labels from category databases, such as RU-BLOCKED; combined with countries.
   categories?: string[]
   except?: boolean
@@ -157,6 +158,7 @@ export interface Config {
     reply_mark: number
   }
   geoip: GeoIPConfig
+  micro_geo?: { site?: string; ip?: string }
   failover?: { url: string; interval: number; down_after: number; up_after: number }
   connections: Connection[] | null
   subscriptions?: Subscription[] | null

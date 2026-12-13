@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -25,6 +26,9 @@ type fakeDaemon struct {
 	applyCalls int
 	failErr    error
 	afterApply func(*model.Config) error
+	stageErr   error
+	stageKind  string
+	stageBody  []byte
 	journals   journal.Set
 }
 
@@ -38,6 +42,20 @@ func (f *fakeDaemon) NoTokenFrom() []netip.Prefix {
 }
 
 func (f *fakeDaemon) Config() *model.Config { return f.cfg }
+func (f *fakeDaemon) StageGeoSnapshot(_ context.Context, kind string, src io.Reader) (string, error) {
+	f.stageKind = kind
+	var err error
+	f.stageBody, err = io.ReadAll(src)
+	if f.stageErr != nil {
+		return "", f.stageErr
+	}
+	if err != nil {
+		return "", err
+	}
+	return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil
+}
+func (f *fakeDaemon) ValidateGeo(context.Context, *model.Config) error { return nil }
+
 func (f *fakeDaemon) Apply(ctx context.Context, c *model.Config) error {
 	f.applyCalls++
 	if f.failErr != nil {
@@ -114,6 +132,41 @@ func TestAuthAndLANOnly(t *testing.T) {
 	}
 	if c := do(t, h, "GET", "/api/status", "", "secret", "8.8.8.8:1234").Code; c != http.StatusForbidden {
 		t.Errorf("from the internet: %d", c)
+	}
+}
+
+func TestGeoSnapshotStageAuthAndErrors(t *testing.T) {
+	s, d := newServer()
+	h := s.Handler()
+	request := func(token, kind, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/geo/snapshots/"+kind, strings.NewReader(body))
+		r.Host, r.RemoteAddr = routerHost, lan
+		r.Header.Set("Content-Type", "application/octet-stream")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("", "site", "snapshot"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status: %d", w.Code)
+	}
+	w := request("secret", "site", "snapshot")
+	var result map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK ||
+		result["digest"] == "" || d.stageKind != "site" || string(d.stageBody) != "snapshot" {
+		t.Fatalf("stage response %d %s, kind=%s bytes=%q err=%v", w.Code, w.Body, d.stageKind, d.stageBody, err)
+	}
+	d.stageErr = errors.New("secret key details")
+	w = request("secret", "ip", "bad")
+	if w.Code != http.StatusUnprocessableEntity || strings.Contains(w.Body.String(), "secret key") {
+		t.Fatalf("unsanitized stage error: %d %s", w.Code, w.Body)
+	}
+	d.stageErr = nil
+	w = request("secret", "site", strings.Repeat("x", model.MicroGeoMaxSnapshotBytes+1))
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized snapshot status: %d %s", w.Code, w.Body)
 	}
 }
 

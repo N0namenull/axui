@@ -6,11 +6,13 @@ KeenProxy Micro keeps five working sections: Overview, Connection, Rules, Client
 
 Open the URL printed by the installer or `keenproxy --url`. Read the token with `keenproxy --key`; these commands accept `--config` for a non-default configuration. Keep the token private.
 
-HTTPS is recommended whenever the panel is reachable beyond a trusted local machine { #panel-https }. Configure the panel certificate and key in YAML and open the HTTPS URL. Do not expose the management port to WAN or untrusted networks. Same-origin authentication and configured no-token CIDRs do not make an untrusted network safe.
+### Panel HTTPS { #panel-https }
+
+Use HTTPS whenever the panel is reachable beyond a trusted local machine. Configure the panel certificate and key in YAML and open the HTTPS URL. Do not expose the management port to WAN or untrusted networks. Same-origin authentication and configured no-token CIDRs do not make an untrusted network safe.
 
 ## 1. Inspect Overview
 
-Overview shows service/readiness state, the configured VLESS target and bounded router/daemon telemetry. A reachable panel or process does not prove interception. `management-only` means routing is inactive until configuration is corrected and applied.
+Overview shows interception and DNS state, connection/group/device counts, and live traffic rates. A reachable panel or process does not prove interception. In `management-only` mode, interception is inactive until configuration is corrected and applied.
 
 ## 2. Add the VLESS connection { #vless-connection }
 
@@ -29,7 +31,7 @@ Open **Rules** and create a group:
 - **IP/CIDR:** explicit IPv4 addresses or prefixes.
 - **UDP ports:** individual destination ports or ranges, excluding 53 and 443; requires TPROXY.
 
-Choose VLESS, **Direct** or **Block**. Global Block groups run first. Disabled groups/entries remain saved but inactive. Micro does not download GeoIP/GeoSite databases, native rule sets, presets or remote filter lists.
+Choose VLESS, **Direct** or **Block**. Global Block groups run before client or network policies. Disabled groups and entries remain saved but inactive. Micro does not download native rule sets, presets or remote filter lists. [Experimental GeoSite and GeoIP](development.md#experimental-geosite-and-geoip) are optional, local snapshots; the default uses manual rules without Geo.
 
 Domain matching uses TLS SNI/HTTP Host where available. Without a readable name, recent bounded DNS observations can supply an IPv4 fallback. Test shared/CDN destinations carefully.
 
@@ -47,12 +49,12 @@ A client override is identified by MAC address and takes precedence over its net
 
 Under **Settings**, configure:
 
-- UDP/TCP DNS upstreams, including DoH/DoT and required bootstrap addresses;
-- Direct or VLESS DNS routing and the explicit failure policy;
+- DNS upstream addresses, including UDP, TCP, DoH and DoT;
+- a Direct or VLESS DNS route;
 - compatible REDIRECT or TPROXY interception;
 - panel authentication/listen settings and other available basic fields.
 
-Routing DNS through VLESS requires DoH or DoT. Strict mode does not silently retry through Direct. A direct fallback concerns DNS only.
+Routing DNS through VLESS requires DoH or DoT. Configure bootstrap addresses for named resolvers and any explicit Direct fallback in YAML. Without Direct fallback, a tunnel DNS failure does not retry through Direct. A Direct fallback concerns DNS only.
 
 Choose **Apply** once after reviewing the complete draft. Validation errors identify the affected field. **Discard** restores the saved draft; a failed Apply leaves the draft available for correction.
 

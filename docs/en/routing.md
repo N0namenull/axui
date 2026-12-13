@@ -37,4 +37,6 @@ During Apply and rollback, DNS can temporarily return `SERVFAIL`. Verify both UD
 
 ## Configuration limits
 
-Micro rejects unsupported protocols, subscriptions, failover, GeoIP/GeoSite selectors, native rule-set attachments, remote filter lists, FakeIP and extra connections. Validation reports the offending field instead of silently dropping it. Keep manual groups within the limits shown by the panel and the example configuration.
+Micro rejects unsupported protocols, subscriptions, failover, arbitrary native rule-set attachments, remote filter lists, FakeIP and extra connections. Validation reports the offending field instead of silently dropping it. Keep manual groups within the limits shown by the panel and the example configuration.
+
+With [experimental local Geo snapshots](development.md#experimental-geosite-and-geoip), GeoSite matches readable hostnames in intercepted traffic, and GeoIP matches destination addresses. In Split mode, explicit rules and their DNS-derived fallback run before GeoSite, then GeoIP. GeoSite snapshots do not add DNS blocking or DNS-to-IP fallback. Use separate groups for manual entries, GeoSite tags and country codes.

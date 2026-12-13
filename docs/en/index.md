@@ -14,7 +14,7 @@ hide:
 
 # Your network, your routes
 
-Selective traffic routing for routers with as little as 128 MiB RAM. Choose which devices, domains, addresses and UDP ports use one VLESS tunnel, connect directly or are blocked.
+Selective traffic routing designed for routers with 128 MiB RAM. Choose which devices, domains, addresses and UDP ports use one VLESS tunnel, connect directly or are blocked. A Linux-container memory gate is evidence for its tested workload, not a hardware certification.
 
 <div class="kp-actions" markdown>
 [Get started](getting-started.md){ .md-button .md-button--primary }
@@ -53,7 +53,7 @@ Route manual domain, CIDR and UDP-port entries through VLESS, Direct or Block.
 
 ### One lightweight connection
 
-One embedded VLESS TCP connection with no transport security, TLS or Reality. No external client is required.
+One embedded VLESS connection over TCP, using no transport security, TLS or Reality. No external client is required.
 </div>
 
 <div class="kp-card" markdown>

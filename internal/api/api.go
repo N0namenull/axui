@@ -29,6 +29,7 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/daemon"
 	"github.com/ordo-systems/keen-proxy/internal/journal"
 	"github.com/ordo-systems/keen-proxy/internal/links"
+	"github.com/ordo-systems/keen-proxy/internal/microgeo"
 	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/ordo-systems/keen-proxy/internal/stats"
 )
@@ -102,6 +103,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/config", s.auth(s.getConfig))
 	mux.Handle("PUT /api/config", s.auth(s.putConfig))
 	mux.Handle("POST /api/config/validate", s.auth(s.validateConfig))
+	mux.Handle("POST /api/geo/snapshots/{kind}", s.auth(s.stageGeoSnapshot))
 	mux.Handle("GET /api/devices", s.auth(s.devices))
 	mux.Handle("GET /api/interfaces", s.auth(s.interfaces))
 	mux.Handle("GET /api/stats", s.auth(s.stats))
@@ -313,11 +315,58 @@ func (s *Server) validateConfig(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = validateEngineProfiles(r.Context(), cfg)
 	}
+	if err == nil && cfg.MicroGeo != nil && *cfg.MicroGeo != (model.MicroGeo{}) {
+		validator, ok := s.D.(interface {
+			ValidateGeo(context.Context, *model.Config) error
+		})
+		if !ok {
+			err = errors.New("Geo snapshot validation is unavailable")
+		} else if err = validator.ValidateGeo(r.Context(), cfg); err != nil && !errors.Is(err, microgeo.ErrSnapshot) {
+			err = errors.New("Geo snapshot validation failed")
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// stageGeoSnapshot accepts a raw GeoSite or GeoIP snapshot and stages it locally.
+// The returned digest is intended for a draft; it does not apply or publish config.
+func (s *Server) stageGeoSnapshot(w http.ResponseWriter, r *http.Request) {
+	if !requireSessionOrigin(w, r) {
+		return
+	}
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/octet-stream" {
+		writeError(w, http.StatusUnsupportedMediaType, "expected Content-Type: application/octet-stream")
+		return
+	}
+	kind := r.PathValue("kind")
+	if kind != "site" && kind != "ip" {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	stager, ok := s.D.(interface {
+		StageGeoSnapshot(context.Context, string, io.Reader) (string, error)
+	})
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "Geo snapshot import is unavailable")
+		return
+	}
+	body := http.MaxBytesReader(w, r.Body, model.MicroGeoMaxSnapshotBytes)
+	digest, err := stager.StageGeoSnapshot(r.Context(), kind, body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "Geo snapshot exceeds the 8 MiB limit")
+			return
+		}
+		writeError(w, http.StatusUnprocessableEntity, "Geo snapshot could not be staged")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"digest": digest})
 }
 
 // putConfig validates and applies the complete configuration through the daemon.

@@ -26,6 +26,7 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/engine"
 	"github.com/ordo-systems/keen-proxy/internal/fw4watch"
 	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/ordo-systems/keen-proxy/internal/microgeo"
 	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/ordo-systems/keen-proxy/internal/ndmhook"
 	"github.com/ordo-systems/keen-proxy/internal/netfilter"
@@ -352,6 +353,10 @@ func dryRunOutput(configPath, arpPath, ruleSetDir string, showSensitive bool, re
 	if err := cfg.ValidateVariant(); err != nil {
 		return reject(err, "configuration is not valid for this build: "+err.Error())
 	}
+	geo, err := microgeo.Load(context.Background(), configPath, cfg)
+	if err != nil {
+		return reject(err, "load Geo snapshots: rejected configured revision")
+	}
 	if err := daemon.ValidateDNSRouterVPN(cfg, nil); err != nil {
 		return reject(err, "validate outbound VPN interface for DNS failed")
 	}
@@ -372,7 +377,7 @@ func dryRunOutput(configPath, arpPath, ruleSetDir string, showSensitive bool, re
 		Config: cfg, Neighbors: neighbors, RuleSetDir: ruleSetDir,
 		NativeRuleSetDir:  model.NativeRuleSetDir(configPath),
 		ProtectedPrefixes: topology.ProtectedPrefixes, IngressInterfaces: topology.Ingress.Interfaces,
-		Micro: model.Micro,
+		Micro: model.Micro, Geo: geo,
 	})
 	switch {
 	case err == nil:

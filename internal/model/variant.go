@@ -20,13 +20,8 @@ const (
 )
 
 // ValidateVariant rejects configurations the micro build cannot serve within
-// its memory budget. It runs after Validate so only structurally valid input
-//
-// micro permits zero or one connection and only a standalone VLESS TCP link
-// (Disabled keeps the profile without activating it). It rejects every other
-// protocol, detour, fallback, subscription, filter, preset, GeoSite, Native SRS,
-// FakeIP, country/category selector, NDMS and OpenWrt scope feature, and every
-// enabled GeoIP database.
+// its memory budget. It runs after Validate on structurally valid input. The
+// only tunnel is a standalone VLESS TCP link; Geo requires bounded snapshots.
 func (c *Config) ValidateVariant() error {
 	if len(c.Connections) > 1 {
 		return fmt.Errorf("connections: micro supports at most one connection, got %d", len(c.Connections))
@@ -92,8 +87,8 @@ func (c *Config) ValidateVariant() error {
 		if g.Except {
 			return fmt.Errorf("%s: except is not supported in micro", where)
 		}
-		if len(g.Countries) != 0 || len(g.DisabledCountries) != 0 {
-			return fmt.Errorf("%s: country selectors are not supported in micro", where)
+		if len(g.DisabledCountries) != 0 {
+			return fmt.Errorf("%s.disabled_countries: not supported in micro", where)
 		}
 		if len(g.Categories) != 0 || len(g.DisabledCategories) != 0 {
 			return fmt.Errorf("%s: category selectors are not supported in micro", where)
@@ -115,5 +110,5 @@ func (c *Config) ValidateVariant() error {
 	if len(c.Clients) > microMaxClients {
 		return fmt.Errorf("clients: at most %d clients in micro, got %d", microMaxClients, len(c.Clients))
 	}
-	return nil
+	return c.validateMicroGeo()
 }

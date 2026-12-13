@@ -459,7 +459,7 @@ class ProtocolFixture(scenario.Fixture):
         # server from it and writes the daemon host PID back through it.
         self.handshake = handshake
 
-    def setup(self):
+    def setup(self, before_start=None):
         # The router container nsenters into the netns this fixture creates;
         # publish its name and config path through the shared /results mount so
         # the entrypoint can find them, then wait for the daemon's host PID.
@@ -503,6 +503,8 @@ class ProtocolFixture(scenario.Fixture):
         # Publish the holder and namespace through the shared handshake so the
         # router entrypoint can nsenter into the fixture netns and start the
         # measured daemon, then write the daemon host PID back.
+        if before_start is not None:
+            before_start()
         scenario.save_json(self.handshake / "request.json",
                            {"namespace": self.router, "holder_pid": holder.pid})
         self.cleanup.add(lambda: (self.handshake / "request.json").unlink(missing_ok=True))
@@ -550,7 +552,7 @@ class ProtocolFixture(scenario.Fixture):
         return config, server_configuration(self.protocol)
 
 
-def run(args, result, fixture_type=ProtocolFixture, check_sample=None, verify_routing=None):
+def run(args, result, fixture_type=ProtocolFixture, check_sample=None, verify_routing=None, observe_phase=None):
     """Keep the load and Apply sequence identical for comparison and certification."""
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -577,6 +579,8 @@ def run(args, result, fixture_type=ProtocolFixture, check_sample=None, verify_ro
         pid = fixture.daemon_pid
         result["daemon_pid"] = pid
         rows = result["samples"]
+        if observe_phase:
+            observe_phase(fixture, result, "cold")
 
         def summarize(name):
             samples = rows[name]
@@ -593,6 +597,8 @@ def run(args, result, fixture_type=ProtocolFixture, check_sample=None, verify_ro
                           stop_checks=(fixture.healthy,))
             summarize(name)
             result["phases"][name]["elapsed_seconds"] = round(time.monotonic() - started, 3)
+            if observe_phase:
+                observe_phase(fixture, result, name)
 
         phase("idle", IDLE_SECONDS, lambda: fixture.stats())
         traffic = launch_traffic(fixture)
@@ -628,6 +634,8 @@ def run(args, result, fixture_type=ProtocolFixture, check_sample=None, verify_ro
         sampler.close()
         rows["reapplied"].append(memory_sample(pid, "reapplied"))
         summarize("reapplied")
+        if observe_phase:
+            observe_phase(fixture, result, "reapplied")
         final = read_state(traffic[1])
         validate_final(final)
         result["traffic"]["tcp_bytes"] = final["tcp_bytes"]

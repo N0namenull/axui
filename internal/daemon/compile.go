@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -33,11 +34,19 @@ func (d *Daemon) compileRuntimeConfigLocked(cfg *model.Config, topology netfilte
 }
 
 func (d *Daemon) compileWithTopologyLocked(cfg *model.Config, topology netfilter.Topology, routing ndmsRouting, acceptedScope *netfilter.OpenWrtScopePlan, guard compile.ScopeGuard) (compile.Output, error) {
+	ctx := d.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	geo, err := d.prepareGeoLocked(ctx, cfg)
+	if err != nil {
+		return compile.Output{}, err
+	}
 	return compile.Compile(compile.Input{
 		Config: cfg, Neighbors: d.neighbors, RuleSetDir: d.opt.RuleSetDir,
 		NDMSMembers:       routing.members,
 		ProtectedPrefixes: topology.ProtectedPrefixes, IngressInterfaces: topology.Ingress.Interfaces,
-		AcceptedScope: acceptedScope, ScopeGuard: guard, Micro: model.Micro,
+		AcceptedScope: acceptedScope, ScopeGuard: guard, Micro: model.Micro, Geo: geo,
 	})
 }
 

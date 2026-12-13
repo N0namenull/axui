@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NInput, NSelect } from 'naive-ui'
+import { NButton, NInput, NSelect, useMessage } from 'naive-ui'
+import { api } from '../api'
+import { disableGeoSource } from '../geoDraft'
 import { store, selectableConnections } from '../store'
 
 const { t } = useI18n()
+const message = useMessage()
 const cfg = computed(() => store.state.config!)
+const geoUploading = reactive({ site: false, ip: false })
 // The DNS tunnel route selects a routing connection; direct/block are not
 // eligible here (the model rejects them).
 const dnsConnectionOptions = computed(() => selectableConnections(cfg.value.dns.connection))
@@ -28,11 +32,52 @@ function setDnsRoute(route: '' | 'direct' | 'connection') {
   // A direct route must not keep a stale connection target.
   if (route !== 'connection') cfg.value.dns.connection = undefined
 }
+async function importGeoSnapshot(source: 'site' | 'ip', event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  const draft = cfg.value
+  geoUploading[source] = true
+  try {
+    const { digest } = await api.uploadGeoSnapshot(source, file)
+    if (cfg.value !== draft) return
+    draft.micro_geo ??= {}
+    draft.micro_geo[source] = digest
+    message.success(t('settings.geoImported'))
+  } catch (error) {
+    message.error(String(error))
+  } finally {
+    geoUploading[source] = false
+    input.value = ''
+  }
+}
+
+function disableGeo(source: 'site' | 'ip') {
+  const removed = disableGeoSource(cfg.value, source)
+  message.warning(t('settings.geoDisabledWarning', { count: removed }))
+}
 </script>
 
 <template>
   <div class="page">
     <h1>{{ t('nav.settings') }}</h1>
+
+    <section class="block">
+      <h2>{{ t('settings.geoTitle') }}</h2>
+      <p class="hint">{{ t('settings.geoHint') }}</p>
+      <div class="row">
+        <label for="geosite-upload">{{ t('settings.geoSite') }}</label>
+        <span v-if="cfg.micro_geo?.site" class="digest">{{ cfg.micro_geo.site }}</span>
+        <input id="geosite-upload" type="file" :disabled="geoUploading.site" @change="importGeoSnapshot('site', $event)" />
+        <NButton v-if="cfg.micro_geo?.site" :disabled="geoUploading.site" @click="disableGeo('site')">{{ t('settings.geoDisable') }}</NButton>
+      </div>
+      <div class="row">
+        <label for="geoip-upload">{{ t('settings.geoIP') }}</label>
+        <span v-if="cfg.micro_geo?.ip" class="digest">{{ cfg.micro_geo.ip }}</span>
+        <input id="geoip-upload" type="file" :disabled="geoUploading.ip" @change="importGeoSnapshot('ip', $event)" />
+        <NButton v-if="cfg.micro_geo?.ip" :disabled="geoUploading.ip" @click="disableGeo('ip')">{{ t('settings.geoDisable') }}</NButton>
+      </div>
+    </section>
 
     <section class="block">
       <h2>{{ t('settings.routerNet') }}</h2>
@@ -99,5 +144,7 @@ function setDnsRoute(route: '' | 'direct' | 'connection') {
 h2{font-size:16px;margin-bottom:10px}
 .row{display:flex;align-items:center;gap:12px;margin-top:8px}
 .row label{width:180px;color:var(--muted);font-size:13px}
+.digest{font:12px monospace;overflow-wrap:anywhere;flex:1}
+.hint{color:var(--muted)}
 .row :deep(.n-input),.row :deep(.n-select){flex:1}
 </style>

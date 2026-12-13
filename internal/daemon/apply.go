@@ -14,6 +14,7 @@ import (
 	"github.com/ordo-systems/keen-proxy/internal/configstore"
 	"github.com/ordo-systems/keen-proxy/internal/engine"
 	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/ordo-systems/keen-proxy/internal/microgeo"
 	"github.com/ordo-systems/keen-proxy/internal/model"
 	"github.com/ordo-systems/keen-proxy/internal/netfilter"
 )
@@ -46,6 +47,7 @@ func (d *Daemon) Apply(ctx context.Context, cfg *model.Config) error {
 	cfg.Defaults()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	defer func() { d.candidateGeo = preparedGeo{} }()
 	if d.opt.InitialConfig != nil {
 		return ErrConfigStarting
 	}
@@ -65,8 +67,13 @@ func (d *Daemon) Apply(ctx context.Context, cfg *model.Config) error {
 		d.audit(by, "Configuration rejected", "config", "error", err.Error()+from)
 		return err
 	}
-	// Compile first so protocol errors do not disturb the running configuration.
-	if _, err := compile.Compile(compile.Input{Config: cfg, RuleSetDir: d.opt.RuleSetDir, Micro: model.Micro}); err != nil {
+	// Resolve immutable inputs and compile before disturbing the active plan.
+	geo, err := d.prepareGeoLocked(ctx, cfg)
+	if err != nil {
+		d.audit(by, "Configuration rejected", "config", "error", "load Geo snapshots"+from)
+		return err
+	}
+	if _, err := compile.Compile(compile.Input{Config: cfg, RuleSetDir: d.opt.RuleSetDir, Micro: model.Micro, Geo: geo}); err != nil {
 		d.audit(by, "Configuration rejected", "config", "error", configFailureReason(atConfigStage(err, "compile configuration"))+from)
 		return err
 	}
@@ -141,7 +148,7 @@ func (d *Daemon) applyConfigLocked(ctx context.Context, cfg *model.Config, save 
 		// Rollback must compile from the previous snapshot, not from draft ingress
 		// or a second ARP scan.
 		d.neighbors = neighbors
-		if errors.Is(err, compile.ErrIngressRuleBudget) || errors.Is(err, compile.ErrOpenWrtScopeTopology) || errors.Is(err, compile.ErrSubscriptionProfile) ||
+		if errors.Is(err, compile.ErrIngressRuleBudget) || errors.Is(err, compile.ErrOpenWrtScopeTopology) || errors.Is(err, compile.ErrSubscriptionProfile) || errors.Is(err, microgeo.ErrSnapshot) ||
 			compile.RejectedSavedConnection(err) != nil {
 			d.audit(by, "Configuration rejected", "config", "error", configFailureReason(err)+from)
 			return err
@@ -429,6 +436,10 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 		d.commitMemoryLimit(cfg)
 	}
 	d.ndms.accepted = routing
+	if d.candidateGeo.cfg == cfg {
+		d.activeGeo = d.candidateGeo
+		d.candidateGeo = preparedGeo{}
+	}
 	applied = true
 	return nil
 }

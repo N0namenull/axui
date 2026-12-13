@@ -6,6 +6,8 @@
 package geoip
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
 	"sort"
 	"strings"
@@ -77,6 +79,43 @@ func (db *DB) Prefixes(codes []string) (map[string][]netip.Prefix, error) {
 	}
 	for cc := range out {
 		sort.Slice(out[cc], func(i, j int) bool { return out[cc][i].Addr().Less(out[cc][j].Addr()) })
+	}
+	return out, nil
+}
+
+// PrefixesBounded collects selected countries' subnets, rejecting selections
+// with no matches or more than maxPrefixes total results.
+func (db *DB) PrefixesBounded(codes []string, maxPrefixes int) (map[string][]netip.Prefix, error) {
+	if len(codes) == 0 || maxPrefixes < 1 {
+		return nil, errors.New("empty or invalid GeoIP selection")
+	}
+	want := wanted(codes)
+	if len(want) == 0 {
+		return nil, errors.New("empty GeoIP selection")
+	}
+	out := make(map[string][]netip.Prefix, len(want))
+	total := 0
+	var limitErr = errors.New("GeoIP selection exceeds prefix limit")
+	for res := range db.r.Networks() {
+		var rec record
+		if err := res.Decode(&rec); err != nil {
+			return nil, err
+		}
+		cc := strings.ToUpper(rec.Country.ISOCode)
+		if !want[cc] {
+			continue
+		}
+		total++
+		if total > maxPrefixes {
+			return nil, limitErr
+		}
+		out[cc] = append(out[cc], res.Prefix())
+	}
+	for code := range want {
+		if len(out[code]) == 0 {
+			return nil, fmt.Errorf("GeoIP selection %q is missing or empty", code)
+		}
+		sort.Slice(out[code], func(i, j int) bool { return out[code][i].Addr().Less(out[code][j].Addr()) })
 	}
 	return out, nil
 }
