@@ -16,11 +16,9 @@ endpoint="repos/$GH_REPO/releases/$RELEASE_ID"
 
 fail() { echo "Release $RELEASE_TAG: $*" >&2; exit 1; }
 
-# Only recovery can repair an already published mixed payload.
+# AxUI ships only the Micro payload.
 case "$RELEASE_PAYLOAD" in
     micro) variants=('micro-') ;;
-    legacy) [[ "$RELEASE_RECOVERY" == true ]] || fail 'new releases require Micro'; variants=('' 'lite-') ;;
-    legacy-micro) [[ "$RELEASE_RECOVERY" == true ]] || fail 'new releases require Micro'; variants=('' 'lite-' 'micro-') ;;
     *) fail 'unknown release payload' ;;
 esac
 

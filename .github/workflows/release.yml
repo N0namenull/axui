@@ -173,52 +173,13 @@ jobs:
           else
             echo 'sbom=false' >> "$GITHUB_OUTPUT"
           fi
-          # These commits introduced the four- and six-architecture layouts.
-          four=afcb24932126ee4a60e862dcce6e53978f740f92
-          six=e6a1a1df2730418cf9edc2a71df4cec3e99be255
-          git cat-file -e "$four^{commit}"
-          git cat-file -e "$six^{commit}"
-          architectures='arm64 mipsle'
-          if git merge-base --is-ancestor "$four" HEAD; then
-            architectures+=' armv5 mipsbe'
-          else
-            test "$?" -eq 1
-          fi
-          if git merge-base --is-ancestor "$six" HEAD; then
-            architectures+=' amd64 386'
-          else
-            test "$?" -eq 1
-          fi
+          # AxUI is a fresh repository: every release builds the six-architecture
+          # Micro payload. There are no legacy layouts to detect.
+          architectures='amd64 386 armv5 arm64 mipsle mipsbe'
           echo "architectures=$architectures" >> "$GITHUB_OUTPUT"
           test "$(cat version.txt)" = "${RELEASE_TAG#v}"
-          baseline=9d398fb3754036cbe35df1cf07098164ff62a9d5
-          # Only immutable pre-AWG history qualifies; missing gates never select recovery.
-          git cat-file -e "$baseline^{commit}"
-          if git merge-base --is-ancestor HEAD "$baseline"; then
-            test "$RECOVERY" = true
-            echo 'historical=true' >> "$GITHUB_OUTPUT"
-            evidence=".agents-work/release-legacy/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-            mkdir -p "$evidence"
-            {
-              printf 'Tag: %s\nCommit: %s\nHistorical boundary: %s\n' \
-                "$RELEASE_TAG" "$(git rev-parse HEAD)" "$baseline"
-              printf '%s\n' \
-                'Contract: original tagged Makefile, Go tests/vet, frontend tests, network integration, full/lite cross-builds.' \
-                'AWG unsupported: neither AWG stress nor memory comparison certification applies.' \
-                'This manifest records contract selection, not test success; consult verification.log and exit-code when present.'
-            } > "$evidence/manifest.txt"
-            echo '::notice::Historical pre-AWG recovery: original tagged build/tests, not memory certification.'
-          else
-            status=$?
-            test "$status" -eq 1 || exit "$status"
-            echo 'historical=false' >> "$GITHUB_OUTPUT"
-          fi
-          payload=micro
-          if [[ "$RECOVERY" == true ]] && ! grep -q '^memory: web$' Makefile; then
-            payload=legacy
-            if grep -q '^build-router-micro:' Makefile; then payload=legacy-micro; fi
-          fi
-          echo "payload=$payload" >> "$GITHUB_OUTPUT"
+          echo 'historical=false' >> "$GITHUB_OUTPUT"
+          echo 'payload=micro' >> "$GITHUB_OUTPUT"
       - name: Read pinned Go version
         id: go-version
         run: |
@@ -233,71 +194,16 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Verify and build historical source
-        if: steps.contract.outputs.historical == 'true'
-        env:
-          CGO_ENABLED: '0'
-        run: |
-          evidence=".agents-work/release-legacy/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          tee_pid=
-          finish_verification() {
-            status=$?
-            trap - EXIT
-            set +e
-            set +x
-            # Close the pipe before waiting; preserve the build failure if logging fails too.
-            exec >&- 2>&-
-            if [ -n "$tee_pid" ]; then
-              wait "$tee_pid"
-              log_status=$?
-              if [ "$status" -eq 0 ]; then
-                status=$log_status
-              fi
-            fi
-            printf '%s\n' "$status" > "$evidence/exit-code"
-            record_status=$?
-            if [ "$status" -eq 0 ]; then
-              status=$record_status
-            fi
-            exit "$status"
-          }
-          trap finish_verification EXIT
-          # Retain commands, toolchains and failures without changing the tagged Makefile.
-          exec > >(tee "$evidence/verification.log") 2>&1
-          tee_pid=$!
-          set -x
-          go version
-          node --version
-          npm --version
-          make test
-          make vet
-          npm --prefix web ci --no-audit --no-fund
-          npm --prefix web test
-          make integration
-          make build-router build-router-lite RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$(git rev-parse HEAD)"
       - name: Build release binaries once
         if: env.RECOVERY == 'false'
         run: make build-router-ci RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$RELEASE_REVISION"
       - name: Verify and rebuild published payload
-        if: env.RECOVERY == 'true' && steps.contract.outputs.historical == 'false'
-        env:
-          RELEASE_PAYLOAD: ${{ steps.contract.outputs.payload }}
+        if: env.RECOVERY == 'true'
         run: |
           args=(RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$RELEASE_REVISION")
           # -o acknowledges gates already passed in this job, never missing targets.
-          case "$RELEASE_PAYLOAD" in
-            micro)
-              make memory
-              make -o memory build-router "${args[@]}"
-              ;;
-            legacy|legacy-micro)
-              make memory-regression memory-stress
-              targets=(build-router build-router-lite)
-              if [[ "$RELEASE_PAYLOAD" == legacy-micro ]]; then targets+=(build-router-micro); fi
-              make -o memory-regression -o memory-stress "${targets[@]}" "${args[@]}"
-              ;;
-            *) exit 1 ;;
-          esac
+          make memory
+          make -o memory build-router "${args[@]}"
       - name: Preserve release verification evidence
         if: always() && env.RECOVERY == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -307,7 +213,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            .agents-work/release-legacy/
             .agents-work/memory-regression/*/results/
             .agents-work/memory-regression/*/container-tmp/
             .agents-work/memory-regression/*/manifest.txt
@@ -355,13 +260,10 @@ jobs:
           else
             rm -f dist/axui.spdx.json
           fi
-          notices=(LICENSE THIRD_PARTY_NOTICES.md)
-          if [[ "$RELEASE_PAYLOAD" != micro ]] && [ -f PRESET_SOURCES.md ]; then
-            notices+=(PRESET_SOURCES.md)
-          fi
+          notices=(LICENSE THIRD_PARTY_NOTICES.md PRESET_SOURCES.md)
           cp "${notices[@]}" dist/
           cp -R LICENSES dist/
-          if [[ "$RELEASE_PAYLOAD" != micro ]] && [ -f internal/catalog/presets.version ]; then
+          if [ -f internal/catalog/presets.version ]; then
             cp --parents internal/catalog/presets.version dist/
             notices+=(internal/catalog/presets.version)
           fi
@@ -370,11 +272,7 @@ jobs:
             go version
             node --version
             npm --version
-            if [[ "$RELEASE_PAYLOAD" == micro ]]; then
-              make -s --eval='print-tags:;@echo Production tags: $(UI_TAGS)' print-tags
-            else
-              make -s --eval='print-tags:;@echo Full tags: $(TAGS),ui; echo Lite tags: $(LITE_TAGS)' print-tags
-            fi
+            make -s --eval='print-tags:;@echo Production tags: $(UI_TAGS)' print-tags
             go list -m all
           } > dist/BUILD_INFO.txt
           tar --sort=name --mtime="$(git show -s --format=%cI HEAD)" \
@@ -384,12 +282,7 @@ jobs:
           cd dist
           binaries=()
           mapfile -t architectures < <(printf '%s\n' "$RELEASE_ARCHITECTURES" | tr ' ' '\n' | LC_ALL=C sort)
-          case "$RELEASE_PAYLOAD" in
-            micro) variants=('micro-') ;;
-            legacy) variants=('' 'lite-') ;;
-            legacy-micro) variants=('' 'lite-' 'micro-') ;;
-            *) exit 1 ;;
-          esac
+          variants=('micro-')
           for variant in "${variants[@]}"; do
             for arch in "${architectures[@]}"; do
               binaries+=("axui-${variant}linux-$arch")
@@ -398,7 +291,7 @@ jobs:
           actual=()
           # Without nullglob an unmatched pattern stays literal and breaks the
           # strict comparison for tags that ship no router payload.
-          for file in axui-linux-* axui-lite-linux-* axui-micro-linux-*; do
+          for file in axui-micro-linux-*; do
             [ -e "$file" ] || continue
             case "$file" in axui-linux-test) continue ;; esac
             actual+=("$file")
@@ -415,10 +308,7 @@ jobs:
           compression-level: 0
           retention-days: 14
           path: |
-            dist/axui-linux-*
-            dist/axui-lite-linux-*
             dist/axui-micro-linux-*
-            !dist/axui-linux-test
             dist/axui-source.tar.gz
             dist/axui-notices.tar.gz
             dist/install.sh
