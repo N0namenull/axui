@@ -170,6 +170,53 @@ func TestGeoSnapshotStageAuthAndErrors(t *testing.T) {
 	}
 }
 
+func TestBrowserWriteHandlersRejectCrossOriginAndWrongMediaType(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body, origin, contentType string
+		want                                  int
+	}{
+		{"validate foreign origin", "/api/config/validate", `{}`, "https://attacker.example", "application/json", http.StatusForbidden},
+		{"apply foreign origin", "/api/config", `{}`, "https://attacker.example", "application/json", http.StatusForbidden},
+		{"link parse foreign origin", "/api/links/parse", `{"link":"vless://u@example.com:443?security=none"}`, "https://attacker.example", "application/json", http.StatusForbidden},
+		{"validate simple body", "/api/config/validate", `{}`, routerOrigin, "text/plain", http.StatusUnsupportedMediaType},
+		{"apply simple body", "/api/config", `{}`, routerOrigin, "text/plain", http.StatusUnsupportedMediaType},
+		{"link parse simple body", "/api/links/parse", `{"link":"vless://u@example.com:443?security=none"}`, routerOrigin, "text/plain", http.StatusUnsupportedMediaType},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, d := newServer()
+			method := http.MethodPost
+			if tc.path == "/api/config" {
+				method = http.MethodPut
+			}
+			r := httptest.NewRequest(method, tc.path, strings.NewReader(tc.body))
+			r.Host, r.RemoteAddr = routerHost, lan
+			r.Header.Set("Authorization", "Bearer "+s.Token)
+			r.Header.Set("Origin", tc.origin)
+			r.Header.Set("Content-Type", tc.contentType)
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.want, w.Body)
+			}
+			if d.applyCalls != 0 || d.applied != nil {
+				t.Fatal("rejected browser write reached Apply")
+			}
+		})
+	}
+}
+
+func TestEngineApplyDetailsRequireToken(t *testing.T) {
+	s, d := newServer()
+	d.cfg.API.NoTokenFrom = []string{"192.168.7.0/24"}
+	d.failErr = errors.Join(daemon.ErrEngineApply, errors.New("private engine details"))
+	for _, token := range []string{"", s.Token} {
+		w := do(t, s.Handler(), http.MethodPut, "/api/config", `{}`, token, lan)
+		if w.Code != http.StatusUnprocessableEntity || strings.Contains(w.Body.String(), "private engine details") != (token != "") {
+			t.Fatalf("authenticated=%t: %d %s", token != "", w.Code, w.Body)
+		}
+	}
+}
+
 func TestNoTokenFrom(t *testing.T) {
 	s, d := newServer()
 	d.cfg.API.NoTokenFrom = []string{"192.168.7.0/24"}

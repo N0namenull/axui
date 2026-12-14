@@ -181,12 +181,12 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version: ${{ steps.go-version.outputs.version }}
-          cache-dependency-path: go.sum
+          # Never restore shared branch caches into a tagged release build.
+          cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
       - name: Build release binaries once
         if: env.RECOVERY == 'false'
         run: make build-router-ci RELEASE_VERSION="$RELEASE_TAG" RELEASE_REVISION="$RELEASE_REVISION"

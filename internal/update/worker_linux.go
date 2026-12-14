@@ -237,7 +237,7 @@ func (m *Manager) startWorker(current installState, target releaseIdentity, inst
 	// The installer rejects a record whose installed release is no longer the
 	// single supported build, so a stale record aborts before any replacement.
 	args := []string{"-c", worker, "axui-update", m.shell, filepath.Join(m.dir, "job"), target.tag,
-		"--version", target.tag, "--expect-current", current.Current, "--expect-variant", "micro"}
+		"--version", target.tag, "--expect-current", current.Current, "--expect-variant", "micro", "--no-pkg-install"}
 	cmd := exec.Command(m.shell, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, log, log

@@ -1,5 +1,9 @@
 # Getting started
 
+**Upgrading to AxUI 0.1.2.** This release adapts fixes from [KeenProxy 1.1.1](https://github.com/ordo-systems/keen-proxy/releases/tag/v1.1.1). Back up your configuration and any local Geo snapshots. An invalid GeoIP database can prevent routing from starting. Replace the snapshot or disable its rules and apply the configuration. Micro still supports one VLESS connection; do not import a full KeenProxy configuration.
+
+On OpenWrt and Entware, pass `--no-pkg-install` to the 0.1.2 bootstrap to prevent automatic package installation. If a dependency is missing, the installer stops before replacing the running service. Install the reported packages manually and retry. Omit the flag for the usual automatic setup.
+
 ## OpenWrt support { #experimental-openwrt-support }
 
 AxUI Micro targets OpenWrt and Keenetic/Netcraze routers with **128 MiB of total RAM** and enough storage for the binary and its data. It supports one VLESS connection; see [Memory requirements](#memory-requirements) for what the Linux gate actually tests. Micro builds target x86-64 (`amd64`, baseline v1), 32-bit x86 (`386`, requires SSE2), ARM32 (ARMv5 or later, soft float, suffix `armv5`), ARM64 (`arm64`), little-endian MIPS (`mipsle`, soft float), and big-endian MIPS (`mipsbe`, soft float).

@@ -305,6 +305,9 @@ func decodeConfig(w http.ResponseWriter, r *http.Request) (*model.Config, error)
 
 // validateConfig checks model and engine profile constraints without applying changes.
 func (s *Server) validateConfig(w http.ResponseWriter, r *http.Request) {
+	if !requireBrowserJSON(w, r) {
+		return
+	}
 	cfg, err := decodeConfig(w, r)
 	if err == nil {
 		err = cfg.ValidateDraft()
@@ -372,6 +375,9 @@ func (s *Server) stageGeoSnapshot(w http.ResponseWriter, r *http.Request) {
 // putConfig validates and applies the complete configuration through the daemon.
 func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !requireBrowserJSON(w, r) {
+		return
+	}
 	cfg, err := decodeConfig(w, r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid configuration: "+err.Error())
@@ -380,7 +386,8 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 	ctx = daemon.WithActor(ctx, daemon.Actor{Who: "user", From: clientIP(r)})
-	if !s.tokenOK(r) {
+	tokenOK := s.tokenOK(r)
+	if !tokenOK {
 		ctx = daemon.RestrictPanelAccess(ctx)
 	}
 	if err := s.D.Apply(ctx, cfg); err != nil {
@@ -399,6 +406,9 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !errors.Is(err, daemon.ErrConfigNotSaved) {
+			if !tokenOK && errors.Is(err, daemon.ErrEngineApply) {
+				err = daemon.ErrEngineApply
+			}
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -425,6 +435,9 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 
 // parseLink returns metadata without exposing VLESS credentials.
 func (s *Server) parseLink(w http.ResponseWriter, r *http.Request) {
+	if !requireBrowserJSON(w, r) {
+		return
+	}
 	var req struct {
 		Link string `json:"link"`
 	}
@@ -446,6 +459,12 @@ func (s *Server) parseLink(w http.ResponseWriter, r *http.Request) {
 		"type": model.ConnLink, "name": links.Name(link), "protocol": o["type"],
 		"server": o["server"], "port": o["server_port"], "tls": o["tls"] != nil, "transport": o["transport"],
 	})
+}
+
+// requireBrowserJSON rejects cross-origin browser writes and CORS-simple or
+// incorrectly typed bodies before handlers consume request data.
+func requireBrowserJSON(w http.ResponseWriter, r *http.Request) bool {
+	return requireSessionOrigin(w, r) && requireJSON(w, r)
 }
 
 func requireJSON(w http.ResponseWriter, r *http.Request) bool {

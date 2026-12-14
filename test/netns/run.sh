@@ -100,3 +100,8 @@ iptables -w -t nat -nvxL AXUI_TCP | awk '$1+0>0 && $3=="REDIRECT" {hit=1} END {e
 iptables -w -t mangle -nvxL AXUI_UDP | awk '$1+0>0 && $3=="TPROXY" {hit=1} END {exit !hit}' || fail "UDP TPROXY counters"
 
 echo 'PASS: Micro VLESS domain/IP routing, DNS, Apply, verified TCP/UDP traffic and firewall recovery'
+# Direct local-address and interception-port traffic must be dropped without
+# looping, while transit traffic to the same ports remains usable.
+ip netns add listener-router
+ip netns exec listener-router sh /work/test/netns/listener-loop.sh
+ip netns del listener-router

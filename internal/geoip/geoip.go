@@ -6,11 +6,13 @@
 package geoip
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/oschwald/maxminddb-golang/v2"
@@ -28,6 +30,8 @@ type DB struct {
 	r     *maxminddb.Reader
 	Built time.Time
 	Type  string
+
+	treeChecked atomic.Bool
 }
 
 // Open maps a country database; callers must close it when no longer needed.
@@ -51,16 +55,92 @@ func (db *DB) Country(ip netip.Addr) string {
 	return strings.ToUpper(rec.Country.ISOCode)
 }
 
-// networks calls fn for every network that has a country code, in address order.
-func (db *DB) networks(fn func(p netip.Prefix, cc string)) error {
+var ErrInvalidTree = errors.New("IP database search tree is invalid")
+var ErrTooManyNetworks error = treeValidationError{msg: "IP database search tree holds more networks than its node count allows"}
+var ErrDatabaseTooLarge error = treeValidationError{msg: "IP database exceeds the supported network or prefix count"}
+
+type treeValidationError struct{ msg string }
+
+func (e treeValidationError) Error() string { return e.msg }
+func (e treeValidationError) Unwrap() error { return ErrInvalidTree }
+
+var (
+	maxTreeNodes  uint   = 3_000_000
+	maxTreeLeaves uint64 = 8_000_000
+	maxPrefixes          = 2_000_000
+)
+
+type prefixBudget int
+
+func (b *prefixBudget) take(n int) error {
+	*b += prefixBudget(n)
+	if int(*b) > maxPrefixes {
+		return ErrDatabaseTooLarge
+	}
+	return nil
+}
+
+// CheckTree counts empty leaves and aliases before decoding any records.
+// IPv4 aliases can visit a subtree four times; shared children can otherwise
+// expand exponentially. Only successful checks of immutable files are cached.
+func (db *DB) CheckTree(ctx context.Context) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	if db.treeChecked.Load() {
+		return nil
+	}
+	if db.r.Metadata.NodeCount > maxTreeNodes {
+		return ErrDatabaseTooLarge
+	}
+	limit := 4 * (uint64(db.r.Metadata.NodeCount) + 1)
+	var n uint64
+	for res := range db.r.Networks(maxminddb.IncludeAliasedNetworks(), maxminddb.IncludeNetworksWithoutData()) {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		if err := res.Err(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidTree, err)
+		}
+		n++
+		if n > limit {
+			return ErrTooManyNetworks
+		}
+		if n > maxTreeLeaves {
+			return ErrDatabaseTooLarge
+		}
+	}
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	db.treeChecked.Store(true)
+	return nil
+}
+
+func (db *DB) networks(want map[string]bool, fn func(p netip.Prefix, cc string), known func(netip.Prefix)) error {
+	if err := db.CheckTree(context.Background()); err != nil {
+		return err
+	}
+	var collected prefixBudget
 	for res := range db.r.Networks() {
 		var rec record
 		if err := res.Decode(&rec); err != nil {
 			return err
 		}
-		if cc := strings.ToUpper(rec.Country.ISOCode); cc != "" {
-			fn(res.Prefix(), cc)
+		cc := strings.ToUpper(rec.Country.ISOCode)
+		if cc == "" {
+			continue
 		}
+		if known != nil {
+			known(res.Prefix())
+		}
+		if !want[cc] {
+			continue
+		}
+		if err := collected.take(1); err != nil {
+			return err
+		}
+		fn(res.Prefix(), cc)
 	}
 	return nil
 }
@@ -69,11 +149,9 @@ func (db *DB) networks(fn func(p netip.Prefix, cc string)) error {
 func (db *DB) Prefixes(codes []string) (map[string][]netip.Prefix, error) {
 	want := wanted(codes)
 	out := map[string][]netip.Prefix{}
-	err := db.networks(func(p netip.Prefix, cc string) {
-		if want[cc] {
-			out[cc] = append(out[cc], p)
-		}
-	})
+	err := db.networks(want, func(p netip.Prefix, cc string) {
+		out[cc] = append(out[cc], p)
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +171,11 @@ func (db *DB) PrefixesBounded(codes []string, maxPrefixes int) (map[string][]net
 	if len(want) == 0 {
 		return nil, errors.New("empty GeoIP selection")
 	}
+	if err := db.CheckTree(context.Background()); err != nil {
+		return nil, err
+	}
 	out := make(map[string][]netip.Prefix, len(want))
 	total := 0
-	var limitErr = errors.New("GeoIP selection exceeds prefix limit")
 	for res := range db.r.Networks() {
 		var rec record
 		if err := res.Decode(&rec); err != nil {
@@ -105,10 +185,10 @@ func (db *DB) PrefixesBounded(codes []string, maxPrefixes int) (map[string][]net
 		if !want[cc] {
 			continue
 		}
-		total++
-		if total > maxPrefixes {
-			return nil, limitErr
+		if total == maxPrefixes {
+			return nil, errors.New("GeoIP selection exceeds prefix limit")
 		}
+		total++
 		out[cc] = append(out[cc], res.Prefix())
 	}
 	for code := range want {
@@ -122,18 +202,27 @@ func (db *DB) PrefixesBounded(codes []string, maxPrefixes int) (map[string][]net
 
 // hasCountries reports whether any of the first networks carries country.iso_code,
 // rejecting MMDBs such as ASN databases that would match no country.
-func (db *DB) hasCountries() bool {
+func (db *DB) hasCountries(ctx context.Context) (bool, error) {
+	if err := context.Cause(ctx); err != nil {
+		return false, err
+	}
 	n := 0
-	for res := range db.r.Networks() {
+	for res := range db.r.Networks(maxminddb.IncludeNetworksWithoutData()) {
+		if err := context.Cause(ctx); err != nil {
+			return false, err
+		}
+		if !res.Found() {
+			continue
+		}
 		var rec record
 		if res.Decode(&rec) == nil && rec.Country.ISOCode != "" {
-			return true
+			return true, nil
 		}
 		if n++; n > 100_000 {
 			break
 		}
 	}
-	return false
+	return false, context.Cause(ctx)
 }
 
 func wanted(codes []string) map[string]bool {

@@ -72,15 +72,12 @@ func (s *Set) Prefixes(codes []string) (map[string][]netip.Prefix, error) {
 	for _, m := range members {
 		var known ranges
 		found := map[string]*ranges{}
-		err := m.DB.networks(func(p netip.Prefix, cc string) {
-			known.add(p)
-			if want[cc] {
-				if found[cc] == nil {
-					found[cc] = &ranges{}
-				}
-				found[cc].add(p)
+		err := m.DB.networks(want, func(p netip.Prefix, cc string) {
+			if found[cc] == nil {
+				found[cc] = &ranges{}
 			}
-		})
+			found[cc].add(p)
+		}, known.add)
 		if err != nil {
 			return nil, err
 		}
@@ -98,13 +95,7 @@ func (s *Set) Prefixes(codes []string) (map[string][]netip.Prefix, error) {
 		known.into(&next)
 		covered = mustSet(&next)
 	}
-	out := map[string][]netip.Prefix{}
-	for cc, b := range result {
-		if p := mustSet(b).Prefixes(); len(p) > 0 {
-			out[cc] = p
-		}
-	}
-	return out, nil
+	return prefixesOf(result)
 }
 
 // mustSet builds a set; netipx only reports errors for invalid input, which
@@ -142,6 +133,25 @@ func (r *ranges) into(b *netipx.IPSetBuilder) {
 	}
 }
 
+func prefixesOf(sets map[string]*netipx.IPSetBuilder) (map[string][]netip.Prefix, error) {
+	var listed prefixBudget
+	out := map[string][]netip.Prefix{}
+	for cc, b := range sets {
+		var list []netip.Prefix
+		for _, r := range mustSet(b).Ranges() {
+			n := len(list)
+			list = r.AppendPrefixes(list)
+			if err := listed.take(len(list) - n); err != nil {
+				return nil, err
+			}
+		}
+		if len(list) > 0 {
+			out[cc] = list
+		}
+	}
+	return out, nil
+}
+
 // Labels returns every distinct non-empty answer for ip, in member order.
 // Category databases use it: labels are independent, not prioritized.
 func (s *Set) Labels(ip netip.Addr) []string {
@@ -176,9 +186,5 @@ func (s *Set) Union(codes []string) (map[string][]netip.Prefix, error) {
 			}
 		}
 	}
-	out := map[string][]netip.Prefix{}
-	for cc, b := range builders {
-		out[cc] = mustSet(b).Prefixes()
-	}
-	return out, nil
+	return prefixesOf(builders)
 }

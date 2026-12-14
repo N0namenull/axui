@@ -14,6 +14,17 @@ import (
 	"github.com/n0namenull/axui/internal/journal"
 )
 
+func TestConfigStageIdentifiesSanitizedEngineFailure(t *testing.T) {
+	cause := errors.New("profile path contains secret")
+	err := atConfigStage(cause, "sing-box apply")
+	if !errors.Is(err, ErrEngineApply) {
+		t.Fatalf("engine apply error is not classified: %v", err)
+	}
+	if got := configFailureReason(err); got == cause.Error() {
+		t.Fatalf("private engine error leaked: %q", got)
+	}
+}
+
 func assertPrivateConfigLogs(t *testing.T, d *Daemon, private ...string) {
 	t.Helper()
 	for _, kind := range []journal.Kind{journal.System, journal.Audit} {

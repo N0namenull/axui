@@ -60,7 +60,7 @@ func TestDetachedInstallerKeepsLockAndPublishesResult(t *testing.T) {
 	// Ensure an assertion failure cannot strand the fixture process.
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0600) })
 	script := []byte(`
-[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro' ] || exit 1
+[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro --no-pkg-install' ] || exit 1
 [ ! -e /proc/self/fd/3 ] || exit 1
 for try in 1 2 3 4 5 6 7 8 9 10; do
     [ ! -f "$AXUI_PREFIX/proceed" ] || exit 0
@@ -394,7 +394,7 @@ func TestNativeUpdaterLifecyclePersistsJobAndPlatform(t *testing.T) {
 printf '%%s %%s\n' "$AXUI_PLATFORM" "$AXUI_PREFIX" > '%s.tmp'
 mv '%s.tmp' '%s'
 printf '%%s\n' "$*" > '%s'
-[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro' ] || exit 1
+[ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro --no-pkg-install' ] || exit 1
 [ ! -e /proc/self/fd/3 ] || exit 1
 for try in 1 2 3 4 5 6 7 8 9 10; do
     [ ! -f '%s' ] || exit 0
@@ -441,7 +441,7 @@ exit 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(args) != "--version v0.4.0 --expect-current v0.3.0 --expect-variant micro\n" {
+	if string(args) != "--version v0.4.0 --expect-current v0.3.0 --expect-variant micro --no-pkg-install\n" {
 		t.Fatalf("installer arguments = %q", args)
 	}
 	if _, err := os.Stat(filepath.Join(root, "var/lib/axui/updates/job")); !os.IsNotExist(err) {

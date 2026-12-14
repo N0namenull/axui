@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/geoip"
 	"github.com/n0namenull/axui/internal/netfilter"
 )
 
@@ -22,6 +23,15 @@ func (e *configStageError) Error() string {
 		return e.reason
 	}
 	return e.cause.Error()
+}
+
+// ErrEngineApply identifies failures while sing-box constructs and starts the
+// compiled configuration. Callers without the panel token receive a safe
+// summary instead of errors that may include profile-provided paths.
+var ErrEngineApply = errors.New("sing-box could not apply the configuration")
+
+func (e *configStageError) Is(target error) bool {
+	return target == ErrEngineApply && e.reason == "sing-box apply"
 }
 
 func (e *configStageError) Unwrap() error { return e.cause }
@@ -48,6 +58,8 @@ func configFailureReason(err error) string {
 	var savedFailure *savedRecoveryActivationError
 	reason := "apply interception configuration"
 	switch {
+	case errors.Is(err, ErrEngineApply):
+		return ErrEngineApply.Error()
 	case errors.As(err, &savedFailure):
 		return savedFailure.Error()
 	case errors.Is(err, compile.ErrIngressRuleBudget):
@@ -56,6 +68,12 @@ func configFailureReason(err error) string {
 		return compile.ErrOpenWrtScopeTopology.Error()
 	case errors.Is(err, compile.ErrSubscriptionProfile):
 		return compile.ErrSubscriptionProfile.Error()
+	case errors.Is(err, geoip.ErrTooManyNetworks):
+		return geoip.ErrTooManyNetworks.Error()
+	case errors.Is(err, geoip.ErrDatabaseTooLarge):
+		return geoip.ErrDatabaseTooLarge.Error()
+	case errors.Is(err, geoip.ErrInvalidTree):
+		return geoip.ErrInvalidTree.Error()
 	case compile.RejectedSavedConnection(err) != nil:
 		return compile.RejectedSavedConnection(err).Error()
 	case errors.As(err, &staged):

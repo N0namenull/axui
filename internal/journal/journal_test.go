@@ -525,25 +525,25 @@ func TestPersistenceWarningsAppearOnceInSystemMemory(t *testing.T) {
 		set := NewSet(dir)
 		sys := set[System]
 		defer sys.Close()
-		routes := set[Routes]
-		defer routes.Close()
-		routePath := filepath.Join(dir, "routes.jsonl")
+		audit := set[Audit]
+		defer audit.Close()
+		auditPath := filepath.Join(dir, "audit.jsonl")
 		systemPath := filepath.Join(dir, "system.jsonl")
-		if err := os.Mkdir(routePath, 0o700); err != nil {
+		if err := os.Mkdir(auditPath, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		routes.Add(Entry{Host: "example.com"})
-		// If the route warning went through persistence, system.jsonl now
+		audit.Add(Entry{Message: "audit write fails"})
+		// If the audit warning went through persistence, system.jsonl now
 		// exists as a file and cannot be blocked by this directory.
 		if err := os.Mkdir(systemPath, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		sys.Add(Entry{Message: "system write fails too"})
 		time.Sleep(time.Minute)
-		routes.Add(Entry{Host: "example.net"})
+		audit.Add(Entry{Message: "audit retry still fails"})
 		pending := sys.Add(Entry{Message: "system retry still fails"})
 		warnings := sys.Find(Query{Text: "journal persistence paused"}, nil).Entries
-		if len(warnings) != 2 || !strings.Contains(warnings[0].Message, systemPath) || !strings.Contains(warnings[1].Message, routePath) {
+		if len(warnings) != 2 || !strings.Contains(warnings[0].Message, systemPath) || !strings.Contains(warnings[1].Message, auditPath) {
 			t.Fatalf("expected one warning for each failed journal: %+v", warnings)
 		}
 		if err := os.Remove(systemPath); err != nil {

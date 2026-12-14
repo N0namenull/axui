@@ -10,8 +10,8 @@ unset AXUI_BOOTSTRAP_RETRY
 
 fail() { printf 'AxUI: %s\n' "$*" >&2; exit 1; }
 usage() {
-    printf '%s\n' 'Usage: sh -s -- [--version vX.Y.Z] [--require-guard]' \
-        '       sh -s -- --version vX.Y.Z --expect-current vX.Y.Z [--expect-variant micro] [--require-guard]' \
+    printf '%s\n' 'Usage: sh -s -- [--version vX.Y.Z] [--require-guard] [--no-pkg-install]' \
+        '       sh -s -- --version vX.Y.Z --expect-current vX.Y.Z [--expect-variant micro] [--require-guard] [--no-pkg-install]' \
         '       sh -s -- --uninstall'
 }
 
@@ -64,6 +64,7 @@ expected_current=
 expected_variant=
 uninstall=0
 require_guard=0
+no_pkg_install=0
 legacy_optout=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -74,6 +75,7 @@ while [ "$#" -gt 0 ]; do
             case "$2" in micro) expected_variant=$2 ;; *) fail 'invalid expected variant' ;; esac
             shift ;;
         --require-guard) require_guard=1 ;;
+        --no-pkg-install) no_pkg_install=1 ;;
         # Preserve the old updater/CLI input without installing a separate client.
         --without-trusttunnel) legacy_optout=1 ;;
         --uninstall) uninstall=1 ;;
@@ -82,7 +84,8 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-if [ "$uninstall" = 1 ] && { [ -n "$version$expected_current$expected_variant" ] || [ "$legacy_optout" = 1 ] || [ "$require_guard" = 1 ]; }; then
+if [ "$uninstall" = 1 ] && { [ -n "$version$expected_current$expected_variant" ] || [ "$legacy_optout" = 1 ] ||
+    [ "$require_guard" = 1 ] || [ "$no_pkg_install" = 1 ]; }; then
     fail '--uninstall cannot be combined with installation options'
 fi
 if [ -n "$expected_current" ] && [ -z "$version" ]; then
@@ -262,15 +265,28 @@ retry_release_bootstrap() {
     if [ -n "$expected_current" ]; then set -- "$@" --expect-current "$expected_current"; fi
     if [ -n "$expected_variant" ]; then set -- "$@" --expect-variant "$expected_variant"; fi
     if [ "$require_guard" = 1 ]; then set -- "$@" --require-guard; fi
+    if [ "$no_pkg_install" = 1 ]; then set -- "$@" --no-pkg-install; fi
     if [ "$legacy_optout" = 1 ]; then set -- "$@" --without-trusttunnel; fi
     # The fallback takes its own installer lock and revalidates installed state.
     unlock_installer || fail 'could not release installer lock for fallback'
     if AXUI_BOOTSTRAP_RETRY=1 sh -s -- "$@" < "$work/bootstrap.sh"; then exit 0; fi
+    if [ "$no_pkg_install" = 1 ]; then
+        echo 'AxUI: fallback requires --no-pkg-install support; install manually from the LAN if the release bootstrap does not recognize it' >&2
+    fi
     exit 1
 }
 
 # Only use package managers from the validated native OpenWrt root.
 install_openwrt_packages() (
+    if [ "$no_pkg_install" = 1 ]; then
+        if [ -x "$prefix/usr/bin/apk" ] || [ -x "$prefix/sbin/apk" ]; then
+            fail "missing OpenWrt package(s): $*; install manually with: apk update && apk add $*"
+        elif [ -x "$prefix/bin/opkg" ]; then
+            fail "missing OpenWrt package(s): $*; install manually with: opkg update && opkg install $*"
+        else
+            fail "missing OpenWrt package(s): $*; install them manually before retrying"
+        fi
+    fi
     if [ -x "$prefix/usr/bin/apk" ]; then
         manager="$prefix/usr/bin/apk"
         kind=apk
@@ -378,6 +394,9 @@ firewall_probe() {
 }
 
 install_entware_packages() {
+    if [ "$no_pkg_install" = 1 ]; then
+        fail "missing Entware package(s): $*; install manually with: opkg update && opkg install $*"
+    fi
     [ -x "$prefix/bin/opkg" ] || fail "opkg is required to install $*"
     "$prefix/bin/opkg" update && "$prefix/bin/opkg" install "$@" || fail "cannot install Entware $*"
 }

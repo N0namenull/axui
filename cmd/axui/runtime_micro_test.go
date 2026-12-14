@@ -89,7 +89,12 @@ func TestMicroRuntimeEnvironmentOverrides(t *testing.T) {
 // entries, 128 audit entries with a 256 KiB file, and 256 deduplicated system
 // entries with a 256 KiB file.
 func TestMicroJournals(t *testing.T) {
-	set := newJournals(t.TempDir())
+	set := journal.NewSet(t.TempDir())
+	for kind, j := range set {
+		if j.Options().MemoryBytes > 256<<10 {
+			t.Errorf("%s journal exceeded Micro memory budget", kind)
+		}
+	}
 	if set[journal.Routes].Options().Memory != 256 || set[journal.Routes].Options().File != "" {
 		t.Errorf("routes journal = %+v, want 256 memory-only", set[journal.Routes].Options())
 	}

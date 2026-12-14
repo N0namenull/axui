@@ -29,7 +29,7 @@ The DNS listener accepts UDP and TCP on the LAN. Upstreams can use UDP, DNS-over
 
 DNS can use Direct or the VLESS connection. Routing through the connection requires DoH/DoT. Strict failure policy does not silently retry through Direct. The explicit direct fallback option is separate from application routing and must be chosen deliberately.
 
-Block groups can reject DNS names. Clients using an independent resolver bypass that DNS policy even if their application traffic is intercepted.
+Block groups reject matching DNS names without turning their answers into IP block rules. Other sites on the same address remain reachable unless an explicit rule blocks them. Clients using an independent resolver bypass the DNS policy even if their application traffic is intercepted.
 
 If a trusted LAN resolver forwards queries back through this router, add its fixed source IPv4 address to `dns.bypass_sources`. Those UDP/TCP port-53 queries bypass AxUI interception and DNS blocks; other clients and ports are unchanged. Use a static address or DHCP reservation.
 

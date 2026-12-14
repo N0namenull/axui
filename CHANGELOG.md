@@ -1,10 +1,20 @@
 # Changelog
 
-## Unreleased
+## AxUI 0.1.2
 
-### Features
+Adapted security and reliability fixes from [KeenProxy v1.1.1](https://github.com/ordo-systems/keen-proxy/releases/tag/v1.1.1) for the VLESS-only Micro build.
 
-* **dns:** add opt-in [FakeIP](docs/en/routing.md#fake-ip) for explicit DNS names in manual routing groups and participating IPv4 clients on one ordinary TPROXY LAN. The mode reserves `198.18.0.0/15` and persists mappings across Apply and restart. Turning it off while clients still cache synthetic answers can interrupt their connections.
+- Verify DNS replies against the original question and keep blocked domains out of IP fallback rules.
+- Prevent interception loops on local addresses and limit simultaneous panel connections to 64.
+- Bound journal memory and reject invalid GeoIP search trees before using them.
+- Use `--no-pkg-install` to stop installation when router packages are missing instead of installing them automatically.
+- Build with Go 1.27.5 and avoid shared dependency caches for release binaries.
+
+## AxUI 0.1.1
+
+First AxUI Micro release for OpenWrt and Entware, with one VLESS connection and optional local GeoSite and GeoIP snapshots.
+
+# KeenProxy history before the fork
 
 ## [1.1.0](https://github.com/ordo-systems/keen-proxy/compare/v1.0.0...v1.1.0) (2026-12-06)
 

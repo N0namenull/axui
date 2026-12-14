@@ -33,7 +33,7 @@ The separate **Go coverage** workflow runs `make coverage` on pushes to `main` a
 
 Run `go mod download` after cloning; no Git submodules are required. Root `go.mod` keeps upstream import paths and pins the embedded engine and its dependency forks through versioned `replace` directives. Go does not inherit replacement directives from dependencies; keep the pins in the root module and review them together when updating the engine. Unused protocol dependencies are removed rather than retained for unsupported build variants.
 
-Makefile and CI select Go **1.27.4** from the root `go.mod` `go` directive, preserving main's language floor. For direct commands, use `GOTOOLCHAIN=go1.27.4 go …` when your PATH selects a different compiler. Do not copy the entire upstream `LX_TAGS`: AxUI owns a smaller VLESS-only feature set and does not enable the tags requiring `-checklinkname=0`.
+Makefile and CI select Go **1.27.5** from the root `go.mod` `go` directive. For direct commands, use `GOTOOLCHAIN=go1.27.5 go …` when your PATH selects a different compiler. Do not copy the entire upstream `LX_TAGS`: AxUI owns a smaller VLESS-only feature set and does not enable the tags requiring `-checklinkname=0`.
 
 Release source archives contain the module manifests and build scripts. Rebuilding fetches the exact versions verified by `go.sum`; it does not require Git submodule initialization. Do not replace pins with `@latest`.
 
