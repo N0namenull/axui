@@ -4,18 +4,14 @@
 set -eu
 
 MODE=micro
-REFERENCE=ed76b58023c621007ee2f5b6fab3f6e524b0cc00
 GEO_CONTROL=845a0381f729511300d9d24048a171b4d5ed093f
-reference=0
 geo_matrix=0
 if [ "$#" -ne 0 ]; then
-    if [ "$#" -eq 1 ] && [ "$1" = --reference ]; then
-        reference=1
-    elif [ "$#" -eq 1 ] && [ "$1" = --geo-matrix ]; then
+    if [ "$#" -eq 1 ] && [ "$1" = --geo-matrix ]; then
         geo_matrix=1
         MODE=geo
     else
-        echo "usage: sh test/memory/run.sh [--reference|--geo-matrix]" >&2
+        echo "usage: sh test/memory/run.sh [--geo-matrix]" >&2
         exit 1
     fi
 fi
@@ -592,27 +588,18 @@ cp -R "$ROOT/test/memory" "$OUT/fixture"
 BUILD_ROOT=$ROOT
 REVISION=$(git -C "$ROOT" rev-parse HEAD)
 MICRO_TAGS="$CANDIDATE_TAGS,ui"
-if [ "$reference" = 1 ] || [ "$geo_matrix" = 1 ]; then
-    checkpoint=$REFERENCE
-    if [ "$geo_matrix" = 1 ]; then
-        checkpoint=$GEO_CONTROL
-    fi
+if [ "$geo_matrix" = 1 ]; then
     BUILD_ROOT="$OUT/reference-source"
     mkdir "$BUILD_ROOT"
-    git -C "$ROOT" archive --output="$OUT/reference.tar" "$checkpoint"
+    git -C "$ROOT" archive --output="$OUT/reference.tar" "$GEO_CONTROL"
     tar -xf "$OUT/reference.tar" -C "$BUILD_ROOT"
     rm "$OUT/reference.tar"
-    web_target=web
-    if [ "$reference" = 1 ]; then
-        web_target=web-micro
-        MICRO_TAGS=axui_lite,axui_micro,with_utls,ui
-    fi
-    GOTOOLCHAIN="$TOOLCHAIN" make -C "$BUILD_ROOT" "$web_target" >"$OUT/reference-web.log" 2>&1
-    REVISION=$checkpoint
+    GOTOOLCHAIN="$TOOLCHAIN" make -C "$BUILD_ROOT" web >"$OUT/reference-web.log" 2>&1
+    REVISION=$GEO_CONTROL
 fi
 
 {
-    printf 'mode=%s\nreference=%s\nmeasured=%s\n' "$MODE" "$REFERENCE" "$REVISION"
+    printf 'mode=%s\nmeasured=%s\n' "$MODE" "$REVISION"
     printf 'toolchain=%s\nGOOS=linux\nGOARCH=%s\n' "$TOOLCHAIN" "$GOARCH"
     printf 'micro_tags=%s\nui_assets=dist-micro\n' "$MICRO_TAGS"
     printf 'engine_ncpu=%s\nrouter_memory_bytes=%s\nrouter_memory_swap_bytes=%s\n' "$NCPU" "$MICRO_MEMORY" "$MICRO_MEMORY"
