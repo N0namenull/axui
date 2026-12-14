@@ -1,0 +1,24 @@
+# Local UI demo for the micro build: one synthetic VLESS link (TCP, no TLS) and
+# a minimal routing draft. Edits are stored in memory only. The UUID and host
+# are deterministic synthetic values, never real credentials.
+api: {listen: "127.0.0.1:8086", token_file: "bin/demo/token"}
+lan: {interface: br0, wan: eth3}
+dns:
+  upstreams: ["https://1.1.1.1/dns-query"]
+# Keep the fixture compatible with earlier Micro binaries.
+geoip:
+  databases:
+    - {id: dbip, enabled: false}
+intercept: {mode: tproxy}
+connections:
+  - id: vless
+    name: VLESS demo
+    type: link
+    link: "vless://11111111-2222-3333-4444-555555555555@203.0.113.20:443?security=none&type=tcp#NL"
+groups:
+  - {name: Video and social media, target: vless, entries: ["youtube.com", "googlevideo.com", "instagram.com"]}
+  - {name: Banks direct, target: direct, entries: ["sberbank.ru", "tbank.ru"]}
+networks:
+  - {name: Main LAN, cidr: 192.168.7.0/24, mode: split}
+clients:
+  - {name: Phone, mac: "02:00:00:00:00:10", mode: full, target: vless}

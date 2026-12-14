@@ -1,0 +1,335 @@
+# Changelog
+
+## Unreleased
+
+### Features
+
+* **dns:** add opt-in [FakeIP](docs/en/routing.md#fake-ip) for explicit DNS names in manual routing groups and participating IPv4 clients on one ordinary TPROXY LAN. The mode reserves `198.18.0.0/15` and persists mappings across Apply and restart. Turning it off while clients still cache synthetic answers can interrupt their connections.
+
+## [1.1.0](https://github.com/ordo-systems/keen-proxy/compare/v1.0.0...v1.1.0) (2026-12-06)
+
+
+### Upgrade notes
+
+- **Rollback to 1.0.0:** Save a full YAML backup before upgrading. KeenProxy 1.0.0 cannot read `native_rule_sets`, `udp_ports` (even in disabled groups), or `ndms_inherit_unassigned`. If you used these options, restore and apply a 1.0.0-compatible configuration before rolling back. If a subscription refresh migrated member IDs, restore the pre-upgrade backup before starting 1.0.0, even without those fields. For unchanged feed URLs, turn off the affected subscriptions in the restored draft before Apply to prevent another migration. Wait for the save, roll back, then restore their original switches in 1.0.0. If a feed URL changed, Apply in 1.1.0 clears its members and manual selection even if the subscription is off.
+- **Native SRS backups ([#167](https://github.com/ordo-systems/keen-proxy/pull/167)):** Keep the exact `.srs` binaries with your YAML backup, including sets imported from URLs. YAML records the SHA-256 digest, not the binary, and an unpinned URL can return different bytes later. When restoring on a clean router, stage the matching files before Apply. See the [backup and recovery instructions](https://github.com/ordo-systems/keen-proxy/blob/9166b8e6caa3933044f6d7320e83b8f535036b82/docs/en/user-guide.md#L472-L484).
+
+### Features
+
+* **routing:** route UDP by destination port ([#165](https://github.com/ordo-systems/keen-proxy/issues/165)) ([b853d45](https://github.com/ordo-systems/keen-proxy/commit/b853d45d542a0587a961459c4e729a07eb17cc5d))
+* **routing:** show active SRS rule counts ([#172](https://github.com/ordo-systems/keen-proxy/issues/172)) ([d30b814](https://github.com/ordo-systems/keen-proxy/commit/d30b814803b2877e65b514a0a06e86a4f917fb6c))
+* **subscription:** import Clash and Mihomo proxy feeds ([#166](https://github.com/ordo-systems/keen-proxy/issues/166)) ([e4cd4e6](https://github.com/ordo-systems/keen-proxy/commit/e4cd4e66edab36ecaf3aad66fe5f7ce17c34b93a))
+* **web:** offer native SRS in resource import ([#170](https://github.com/ordo-systems/keen-proxy/issues/170)) ([b7ff990](https://github.com/ordo-systems/keen-proxy/commit/b7ff990b613d417ac796b0505acfe0491b530328)), closes [#155](https://github.com/ordo-systems/keen-proxy/issues/155)
+
+
+### Bug Fixes
+
+* **ndms:** allow subnet inheritance without an explicit policy ([#171](https://github.com/ordo-systems/keen-proxy/issues/171)) ([e5f932a](https://github.com/ordo-systems/keen-proxy/commit/e5f932ab706a5706669742b60768d26e6e67fdea))
+* **netfilter:** preserve IPv4 port forwards and hairpin NAT ([#164](https://github.com/ordo-systems/keen-proxy/issues/164)) ([c148e78](https://github.com/ordo-systems/keen-proxy/commit/c148e78510353bc7a221885ebdfa08978b904cd3))
+* **routing:** honor LAN rules for SOCKS server addresses ([#162](https://github.com/ordo-systems/keen-proxy/issues/162)) ([2532b0f](https://github.com/ordo-systems/keen-proxy/commit/2532b0fdebde693c0a8bcf75c5a97df195b55f41))
+* **subscription:** preserve unambiguous JSON member choices and disabled states from 1.0.0, and initially select the first server in a new manual feed
+* **web:** download the exact SRS revision referenced by a backup loaded into the draft; report missing SRS even if another check already blocked startup
+* **web:** accept spaces in connection link names ([#160](https://github.com/ordo-systems/keen-proxy/issues/160)) ([9e66f02](https://github.com/ordo-systems/keen-proxy/commit/9e66f02f6a4ed18d977196d037520ebd19172d1c))
+
+## [1.0.0](https://github.com/ordo-systems/keen-proxy/compare/v0.14.4...v1.0.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* Panel token cookies from 0.x must be replaced by a new login. After split storage migration, downgrade to 0.x requires the documented offline restore.
+* **config:** KeenProxy 1.0 uses split configuration storage. There is no reverse migration; downgrading to 0.x requires the pre-upgrade backup. Release-As: 1.0.0
+
+### Upgrade notes
+
+- The panel uses revocable sessions and supports optional HTTPS. After upgrading, sign in again with the existing panel token if prompted.
+- Scoped OpenWrt recovery preserves ordinary LAN interception when only the scoped DNS address is lost. Configuration recovery distinguishes a failed save from an unconfirmed durable write.
+- DNS diagnostics and subscription previews enforce destination and token policy before accessing the network. Text journal exports keep each event on one line.
+- Enabling client IP forwarding to a DNS-over-HTTPS resolver or changing its recipient requires the panel token or a session established with it.
+- `--dry-run` prints the firewall plan. Add `--show-sensitive` to include generated engine settings and rule sets.
+
+For upgrade instructions and known limits, see the [English documentation](docs/en/getting-started.md) or the [Russian documentation](docs/ru/getting-started.md).
+
+### Features
+
+* carry tunnel connections through router interfaces ([#132](https://github.com/ordo-systems/keen-proxy/issues/132)) ([dba1b40](https://github.com/ordo-systems/keen-proxy/commit/dba1b40c21ea54352f17b1a737c606c09dc9c824))
+* **config:** store routing groups separately ([#135](https://github.com/ordo-systems/keen-proxy/issues/135)) ([f08b3bb](https://github.com/ordo-systems/keen-proxy/commit/f08b3bb5221d0aee3ee2610a31df9411b3385780))
+* **dns:** forward client IP to trusted DoH ([#129](https://github.com/ordo-systems/keen-proxy/issues/129)) ([2034f9b](https://github.com/ordo-systems/keen-proxy/commit/2034f9b2d34c83de30d07e571994ac2939817bc5))
+* **openwrt:** manage scoped ingress and DNS ([#130](https://github.com/ordo-systems/keen-proxy/issues/130)) ([912597f](https://github.com/ordo-systems/keen-proxy/commit/912597f0b63d6de801458189c2a0ad163e4c9fdf))
+* route IP database downloads through selected connections ([#134](https://github.com/ordo-systems/keen-proxy/issues/134)) ([1dcdfbd](https://github.com/ordo-systems/keen-proxy/commit/1dcdfbd7bea2a3ab329b37223c2a6a367f59034f))
+* **subscriptions:** support an opt-in installation HWID ([#137](https://github.com/ordo-systems/keen-proxy/issues/137)) ([52f7156](https://github.com/ordo-systems/keen-proxy/commit/52f71565b311ac7859e06f042f6fec7a81acf6b2))
+
+
+### Bug Fixes
+
+* address post-146 DNS and AWG regressions ([#150](https://github.com/ordo-systems/keen-proxy/issues/150)) ([c4ce712](https://github.com/ordo-systems/keen-proxy/commit/c4ce71243c91a6f7cf818706abb91e2f7dc4cc65))
+* **deps:** bump insomniacslk/dhcp to the patched revision ([#140](https://github.com/ordo-systems/keen-proxy/issues/140)) ([ee0a183](https://github.com/ordo-systems/keen-proxy/commit/ee0a18350c2ef93c2db1caddd9949c6702b673ce))
+* **dns:** keep domain routing for aliases behind a shared ECH CDN ([#148](https://github.com/ordo-systems/keen-proxy/issues/148)) ([24d2916](https://github.com/ordo-systems/keen-proxy/commit/24d2916e63f3111038b869a841bf61ea690aff51))
+* **dns:** preserve domain routing when clients use ECH ([#138](https://github.com/ordo-systems/keen-proxy/issues/138)) ([bc30bbf](https://github.com/ordo-systems/keen-proxy/commit/bc30bbff8aa5e74bbcf33d8602648f35843934f2))
+* harden KeenProxy for the 1.0 release ([#146](https://github.com/ordo-systems/keen-proxy/issues/146)) ([50681b7](https://github.com/ordo-systems/keen-proxy/commit/50681b78a4869f5c134fadfd1c2179aefbbed4cf))
+* **installer:** clean up forwarding guards independently ([#151](https://github.com/ordo-systems/keen-proxy/issues/151)) ([32cedb5](https://github.com/ordo-systems/keen-proxy/commit/32cedb564d333e9282bda0bd2beb113cae837f63))
+* **ui:** restore advanced router interface selection ([#127](https://github.com/ordo-systems/keen-proxy/issues/127)) ([6ab61cb](https://github.com/ordo-systems/keen-proxy/commit/6ab61cb11580e81ea6d83cb2e345cfe1d7c07d59))
+
+
+### Miscellaneous Chores
+
+* **release:** target 1.0.0 ([#149](https://github.com/ordo-systems/keen-proxy/issues/149)) ([fa84bce](https://github.com/ordo-systems/keen-proxy/commit/fa84bce0b59fe3b894ef1d33c5717a7199ba02ba))
+
+## [0.14.4](https://github.com/ordo-systems/keen-proxy/compare/v0.14.3...v0.14.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* **installer:** retry the IPv4 NAT probe on xtables contention ([#124](https://github.com/ordo-systems/keen-proxy/issues/124)) ([d8da31a](https://github.com/ordo-systems/keen-proxy/commit/d8da31a5a3c72040da4074efe8ab250ffb3b44bf))
+
+## [0.14.3](https://github.com/ordo-systems/keen-proxy/compare/v0.14.2...v0.14.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **firewall:** retry recovery when a jump target disappears ([#121](https://github.com/ordo-systems/keen-proxy/issues/121)) ([d748f16](https://github.com/ordo-systems/keen-proxy/commit/d748f16d1bc428e26d801a5994f686f77dd99579)), closes [#120](https://github.com/ordo-systems/keen-proxy/issues/120)
+
+## [0.14.2](https://github.com/ordo-systems/keen-proxy/compare/v0.14.1...v0.14.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **connections:** support one-hop WireGuard and AmneziaWG detours ([#115](https://github.com/ordo-systems/keen-proxy/issues/115)) ([4823a87](https://github.com/ordo-systems/keen-proxy/commit/4823a87c0c23d9c9f893528faf19c8e0911740fb))
+* **web:** batch live journal rendering ([#117](https://github.com/ordo-systems/keen-proxy/issues/117)) ([a3281bf](https://github.com/ordo-systems/keen-proxy/commit/a3281bf861c13545716d3e873cfbb8e80c404787)), closes [#116](https://github.com/ordo-systems/keen-proxy/issues/116)
+
+## [0.14.1](https://github.com/ordo-systems/keen-proxy/compare/v0.14.0...v0.14.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **ndms:** scope participation to assigned rule groups ([#113](https://github.com/ordo-systems/keen-proxy/issues/113)) ([0782b9c](https://github.com/ordo-systems/keen-proxy/commit/0782b9c8e8a8524c4db174256f939cae65ff063d))
+
+## [0.14.0](https://github.com/ordo-systems/keen-proxy/compare/v0.13.0...v0.14.0) (2026-12-01)
+
+
+### Features
+
+* **release:** attest build provenance for release payload ([#103](https://github.com/ordo-systems/keen-proxy/issues/103)) ([fcfea69](https://github.com/ordo-systems/keen-proxy/commit/fcfea69a3e60186dc2c279e9b7cb1d291f379de3))
+* **security:** add vulnerability scans, CodeQL, and release SBOM ([#105](https://github.com/ordo-systems/keen-proxy/issues/105)) ([a3c42db](https://github.com/ordo-systems/keen-proxy/commit/a3c42db3ed438c33b7813ff24f4d3167e3fb63b5))
+* sync client participation from Keenetic NDMS policies ([#112](https://github.com/ordo-systems/keen-proxy/issues/112)) ([c170027](https://github.com/ordo-systems/keen-proxy/commit/c17002756e06c42f00c8e0c563f18905bd2d68e7))
+
+
+### Bug Fixes
+
+* **api:** block DNS rebinding and panel access escalation ([#107](https://github.com/ordo-systems/keen-proxy/issues/107)) ([7a4c186](https://github.com/ordo-systems/keen-proxy/commit/7a4c186b009b2f26b9280530768a515bb8480e63))
+* **openwrt:** install missing native firewall dependencies ([#111](https://github.com/ordo-systems/keen-proxy/issues/111)) ([aab1711](https://github.com/ordo-systems/keen-proxy/commit/aab171142ca7d991ed3c19093ce721820d266327))
+
+## [0.13.0](https://github.com/ordo-systems/keen-proxy/compare/v0.12.2...v0.13.0) (2026-11-30)
+
+
+### Features
+
+* **ci:** publish Go coverage to Codecov ([#96](https://github.com/ordo-systems/keen-proxy/issues/96)) ([4270edc](https://github.com/ordo-systems/keen-proxy/commit/4270edca7087013f7cd782eeb089450383685f3c))
+* connect VLESS through AmneziaWG and reduce DNS rebuild cost ([#99](https://github.com/ordo-systems/keen-proxy/issues/99)) ([65770d4](https://github.com/ordo-systems/keen-proxy/commit/65770d48ad29401489bcfd18ecdda17eacda7b66))
+
+
+### Bug Fixes
+
+* **installer:** detect effective UID with BusyBox fallback ([#95](https://github.com/ordo-systems/keen-proxy/issues/95)) ([e921c2f](https://github.com/ordo-systems/keen-proxy/commit/e921c2f54f5e78c5e0eba250ae1d277705704acf))
+* **presets:** apply bundled destination IP prefixes ([#98](https://github.com/ordo-systems/keen-proxy/issues/98)) ([43308c4](https://github.com/ordo-systems/keen-proxy/commit/43308c495b43864055090e7a060d490f84daa700))
+* **presets:** bundle catalog v0.5.1 and verify the embedded catalog before publishing ([#100](https://github.com/ordo-systems/keen-proxy/pull/100)).
+
+## [0.12.2](https://github.com/ordo-systems/keen-proxy/compare/v0.12.1...v0.12.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **dns:** retry collisions on ephemeral listener ports ([#92](https://github.com/ordo-systems/keen-proxy/issues/92)) ([54759a4](https://github.com/ordo-systems/keen-proxy/commit/54759a41065a388d0f81b9b3a47c61745fea882b))
+* **entware:** allow slow startup and log phase timings ([#93](https://github.com/ordo-systems/keen-proxy/issues/93)) ([cf58750](https://github.com/ordo-systems/keen-proxy/commit/cf58750506df686a76754c194a7da56dce8a86dc))
+* **rules:** place add buttons in their sections ([#91](https://github.com/ordo-systems/keen-proxy/issues/91)) ([6d9dec8](https://github.com/ordo-systems/keen-proxy/commit/6d9dec803bfbc48d78af7907de2a84311af2c712)), closes [#78](https://github.com/ordo-systems/keen-proxy/issues/78)
+
+## [0.12.1](https://github.com/ordo-systems/keen-proxy/compare/v0.12.0...v0.12.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **presets:** bundle catalog v0.3.0 ([#89](https://github.com/ordo-systems/keen-proxy/issues/89)) ([acdf9f8](https://github.com/ordo-systems/keen-proxy/commit/acdf9f84b55a39c4b7a326005ad205d2e4a0dea0))
+
+## [0.12.0](https://github.com/ordo-systems/keen-proxy/compare/v0.11.0...v0.12.0) (2026-11-29)
+
+
+### Features
+
+* add VPN subscription support with best-ping selection and idle-safe refresh ([#80](https://github.com/ordo-systems/keen-proxy/issues/80)) ([1539218](https://github.com/ordo-systems/keen-proxy/commit/1539218a396ff01609382dda31d42354cf11cc45))
+* filter remote QUIC cancellations in the system journal ([#77](https://github.com/ordo-systems/keen-proxy/issues/77)) ([2e39c2b](https://github.com/ordo-systems/keen-proxy/commit/2e39c2b91cbfa33520f3ab4ed15fc4819179811e))
+* **rules:** show and reorder routing group priorities ([#88](https://github.com/ordo-systems/keen-proxy/issues/88)) ([68f17b8](https://github.com/ordo-systems/keen-proxy/commit/68f17b843507a4a69c1045486e3427a95bb56835))
+* support multiple LAN ingress interfaces ([#74](https://github.com/ordo-systems/keen-proxy/issues/74)) ([2da9ccd](https://github.com/ordo-systems/keen-proxy/commit/2da9ccd2b0a69ce2f93df054dad5d60d26a68d46))
+
+
+### Bug Fixes
+
+* accept common WireGuard .conf exports ([#72](https://github.com/ordo-systems/keen-proxy/issues/72)) ([21f2085](https://github.com/ordo-systems/keen-proxy/commit/21f20851625142143f60a7ad5e2e6297c4331f01))
+* **dns:** refresh short-lived DNS fallback addresses before expiry without extending their TTL ([#79](https://github.com/ordo-systems/keen-proxy/pull/79)).
+
+## [0.11.0](https://github.com/ordo-systems/keen-proxy/compare/v0.10.2...v0.11.0) (2026-11-27)
+
+
+### Features
+
+* add router-interface connections ([#67](https://github.com/ordo-systems/keen-proxy/issues/67)) ([f7dd325](https://github.com/ordo-systems/keen-proxy/commit/f7dd32593e31c925a5702718255f2e803cf8105e))
+* opt in to Keenetic firmware module autoload ([#68](https://github.com/ordo-systems/keen-proxy/issues/68)) ([357b915](https://github.com/ordo-systems/keen-proxy/commit/357b9155c766c7087109b89fb184087919dc2f66))
+
+
+### Bug Fixes
+
+* harden routing, panel state, and update recovery ([#70](https://github.com/ordo-systems/keen-proxy/issues/70)) ([e595300](https://github.com/ordo-systems/keen-proxy/commit/e59530048ec6b7d3713bf21e0bea90017e3b7874))
+
+## [0.10.2](https://github.com/ordo-systems/keen-proxy/compare/v0.10.1...v0.10.2) (2026-11-26)
+
+
+### Bug Fixes
+
+* **installer:** retry with the verified release bootstrap ([#63](https://github.com/ordo-systems/keen-proxy/issues/63)) ([dd9b605](https://github.com/ordo-systems/keen-proxy/commit/dd9b6054ccffbbd72f305c9b4697afd83a5d422a))
+* **installer:** use the latest published stable release by default and verify the complete payload from a single tagged build before publishing ([#60](https://github.com/ordo-systems/keen-proxy/pull/60)).
+* **diagnostics:** check Keenetic firmware module availability and allow a token-confirmed temporary load ([#62](https://github.com/ordo-systems/keen-proxy/pull/62)).
+
+## [0.10.1](https://github.com/ordo-systems/keen-proxy/compare/v0.10.0...v0.10.1) (2026-11-25)
+
+
+### Bug Fixes
+
+* **updater:** continue when forwarding guards cannot be installed ([#58](https://github.com/ordo-systems/keen-proxy/issues/58)) ([bd2506a](https://github.com/ordo-systems/keen-proxy/commit/bd2506afce7a9f2689747345a0b9032fe6e2bd4d))
+
+## [0.10.0](https://github.com/ordo-systems/keen-proxy/compare/v0.9.3...v0.10.0) (2026-11-25)
+
+
+### Features
+
+* **presets:** embed the versioned catalog and automate updates ([#55](https://github.com/ordo-systems/keen-proxy/issues/55)) ([b3cdbc3](https://github.com/ordo-systems/keen-proxy/commit/b3cdbc3c87552455f5d91e85879080876ff4f31e))
+* support top-level domain routing suffixes ([#53](https://github.com/ordo-systems/keen-proxy/issues/53)) ([cb7a410](https://github.com/ordo-systems/keen-proxy/commit/cb7a4105c462afa3520a2c34a4b349e813050d0b))
+
+
+### Bug Fixes
+
+* **awg:** accept on and off in imported profiles ([#57](https://github.com/ordo-systems/keen-proxy/issues/57)) ([780c577](https://github.com/ordo-systems/keen-proxy/commit/780c5770fbb50135dec68dc1cc3094f32b274fcd))
+
+## [0.9.3](https://github.com/ordo-systems/keen-proxy/compare/v0.9.2...v0.9.3) (2026-11-20)
+
+
+### Bug Fixes
+
+* block forwarding during updates and limit the host preview ([#49](https://github.com/ordo-systems/keen-proxy/issues/49)) ([57b11c4](https://github.com/ordo-systems/keen-proxy/commit/57b11c494f40cc2d69d46062741d593084d58c70))
+* retry failed client rule-set writes ([#51](https://github.com/ordo-systems/keen-proxy/issues/51)) ([8215977](https://github.com/ordo-systems/keen-proxy/commit/8215977a993f68cf9d93024ce521fc47b688d9f3))
+
+## [0.9.2](https://github.com/ordo-systems/keen-proxy/compare/v0.9.1...v0.9.2) (2026-11-19)
+
+
+### Bug Fixes
+
+* **diagnostics:** retain firewall restore failure context ([#46](https://github.com/ordo-systems/keen-proxy/issues/46)) ([06ac458](https://github.com/ordo-systems/keen-proxy/commit/06ac4586dac7581416c51203b12a27e30249a60c))
+
+## [0.9.1](https://github.com/ordo-systems/keen-proxy/compare/v0.9.0...v0.9.1) (2026-11-18)
+
+
+### Bug Fixes
+
+* **ci:** scan pull requests and main history for committed credentials ([#34](https://github.com/ordo-systems/keen-proxy/pull/34)).
+* **dns:** allow a single upstream in Settings and YAML imports ([#42](https://github.com/ordo-systems/keen-proxy/issues/42)) ([e003c02](https://github.com/ordo-systems/keen-proxy/commit/e003c022ee8c6d680a689187abf6321d93641002))
+* **dns:** allow LAN resolvers to bypass DNS interception ([#43](https://github.com/ordo-systems/keen-proxy/issues/43)) ([43ae56e](https://github.com/ordo-systems/keen-proxy/commit/43ae56e3338d6a26bee35fc33d4e8ec55cddcadd))
+* **netfilter:** support legacy iptables-restore ([#44](https://github.com/ordo-systems/keen-proxy/issues/44)) ([b045b7c](https://github.com/ordo-systems/keen-proxy/commit/b045b7c4505546bfb80e45685ef4b58016e613f5))
+* **rules:** import and export resource lists ([#45](https://github.com/ordo-systems/keen-proxy/issues/45)) ([24a100b](https://github.com/ordo-systems/keen-proxy/commit/24a100b49f93d7747d3eb86dd81177d9eeb06b04))
+* **wireguard:** pin packet-sized receive buffers ([e63e7cc](https://github.com/ordo-systems/keen-proxy/commit/e63e7cccca0bd160a9d659f2b8b3821581e7d633))
+* **wireguard:** reduce queued receive buffer memory ([#40](https://github.com/ordo-systems/keen-proxy/issues/40)) ([e63e7cc](https://github.com/ordo-systems/keen-proxy/commit/e63e7cccca0bd160a9d659f2b8b3821581e7d633))
+
+## [0.9.0](https://github.com/ordo-systems/keen-proxy/compare/v0.8.0...v0.9.0) (2026-11-17)
+
+
+### Features
+
+* **activation:** disable connections without deleting profiles, credentials or routing references through shared Apply/Discard ([2d14086](https://github.com/ordo-systems/keen-proxy/commit/2d14086848310effe38b7388cb72eb06517fff5e))
+* **amneziawg:** import and edit complete native single-peer AWG 2/3 profiles through the shared draft/Apply workflow ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **amneziawg:** reject junk bursts exceeding 256 packets or 1 MiB of worst-case payload before engine activation ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **api:** remove the obsolete trusttunnel external-process status field; external status consumers must adapt ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **build:** add full and lite Linux x86-64 and x86/SSE2 release binaries ([e6a1a1d](https://github.com/ordo-systems/keen-proxy/commit/e6a1a1df2730418cf9edc2a71df4cec3e99be255))
+* **build:** require memory regression and 320 MiB AWG stress gates ([ad88975](https://github.com/ordo-systems/keen-proxy/commit/ad889758c933daac06aa085e6dba1af35e5ac8ee))
+* **build:** split memory regression, AWG stress, and router-build checks; use a 12 MiB absolute regression allowance ([#35](https://github.com/ordo-systems/keen-proxy/pull/35)).
+* **demo:** align static and local Go demo identities with the planned release without changing published installer metadata ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **engine:** keep lite XHTTP and native TrustTunnel on TCP/TLS and reject HTTP/3-only profiles; QUIC requires the full build ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **engine:** pin sing-box-lx v1.14.4-lx.35 and matching Go-module forks for native AWG in full and lite builds ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **failover:** route disabled connection references through enabled reserves or block; only use Direct when explicitly configured ([2d14086](https://github.com/ordo-systems/keen-proxy/commit/2d14086848310effe38b7388cb72eb06517fff5e))
+* **import:** bound decompression and profile sizes, reject executable hooks and unsupported exports, and preserve edits during asynchronous validation ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **import:** decode standalone Amnezia vpn:// exports offline without subscription activation, service calls or device registration ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **import:** require explicit selection for multi-profile exports and persist only the selected client configuration ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **installer:** print the panel URL after installation and updates and add read-only --url and --key access commands ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **openwrt:** add native installation and managed updates across six architectures with a 256 MiB router RAM minimum ([e6a1a1d](https://github.com/ordo-systems/keen-proxy/commit/e6a1a1df2730418cf9edc2a71df4cec3e99be255))
+* **presets:** preserve child activation choices across parent toggles and preset updates ([2d14086](https://github.com/ordo-systems/keen-proxy/commit/2d14086848310effe38b7388cb72eb06517fff5e))
+* **routing:** preserve raw detour references and keep all-disabled geo conditions inactive, including Except mode ([2d14086](https://github.com/ordo-systems/keen-proxy/commit/2d14086848310effe38b7388cb72eb06517fff5e))
+* **routing:** toggle groups and individual domain, IP, country and category conditions while retaining their configured values ([2d14086](https://github.com/ordo-systems/keen-proxy/commit/2d14086848310effe38b7388cb72eb06517fff5e))
+* **security:** keep native AWG credentials out of redacted support exports and mask header-protection keys in journal output ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+* **system:** add a process-wide soft Go memory recommendation in Settings &gt; System with a 768 MiB fallback and CPU/throughput warnings ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **system:** honor configuration and startup GOMEMLIMIT including off, apply memory-only changes without restart and restore limits on failure or shutdown ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **trusttunnel:** replace the external client with an embedded outbound and migrate legacy profiles to canonical tt:// links ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **trusttunnel:** select one exported endpoint without automatic address fallback and retain legacy client files for safe manual cleanup ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **ui:** show saved and pending activation state, active rule counts and selected fallbacks in responsive panels and demos ([2d14086](https://github.com/ordo-systems/keen-proxy/commit/2d14086848310effe38b7388cb72eb06517fff5e))
+* **vless:** preserve VLESS encryption and REALITY key-share and TLS-fragmentation link parameters ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **xhttp:** support XHTTP and splithttp links with mode, extra JSON and xmux options in full and lite builds ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+
+
+### Bug Fixes
+
+* **build:** select Go 1.27.3 consistently from go.mod for local, CI and release builds ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **installer:** preserve historical update and rollback compatibility without downloading the obsolete TrustTunnel client ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **links:** reject conflicting or unsupported options and XHTTP/Vision without VLESS encryption while retaining encrypted profiles ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **trusttunnel:** reject unrepresentable authentication, transport and TLS-identity options instead of weakening the imported profile ([a58c9e7](https://github.com/ordo-systems/keen-proxy/commit/a58c9e7b91fe41b5e1fa8947fcef1e414c3666e5))
+* **ui:** return an empty hosts array instead of null so Connections remains usable after disabling a profile ([2d14086](https://github.com/ordo-systems/keen-proxy/commit/2d14086848310effe38b7388cb72eb06517fff5e))
+* **wireguard:** accept validated DNS metadata in ordinary WireGuard imports without changing KeenProxy DNS policy ([c5c7a86](https://github.com/ordo-systems/keen-proxy/commit/c5c7a868b95cba5ad354b6b35959382f77b380bc))
+
+## [0.8.0](https://github.com/ordo-systems/keen-proxy/compare/v0.7.0...v0.8.0) (2026-11-10)
+
+
+### Features
+
+* recover firewall rules from optional NDM hooks ([#23](https://github.com/ordo-systems/keen-proxy/issues/23)) ([08a9a43](https://github.com/ordo-systems/keen-proxy/commit/08a9a43f6af89447fc7394f31b18b0618824ee2a))
+
+## [0.7.0](https://github.com/ordo-systems/keen-proxy/compare/v0.6.0...v0.7.0) (2026-11-08)
+
+
+### Features
+
+* show KeenProxy process resource usage ([#18](https://github.com/ordo-systems/keen-proxy/issues/18)) ([1f9f46f](https://github.com/ordo-systems/keen-proxy/commit/1f9f46fea1c90b1f8a32f182d6f12aafe84f2018))
+
+## [0.6.0](https://github.com/ordo-systems/keen-proxy/compare/v0.5.0...v0.6.0) (2026-11-08)
+
+
+### Features
+
+* expand router release builds for OpenWrt ([#15](https://github.com/ordo-systems/keen-proxy/issues/15)) ([afcb249](https://github.com/ordo-systems/keen-proxy/commit/afcb24932126ee4a60e862dcce6e53978f740f92))
+* organize settings and DNS resolver selection ([#16](https://github.com/ordo-systems/keen-proxy/issues/16)) ([e1ff11a](https://github.com/ordo-systems/keen-proxy/commit/e1ff11ab3eb9c703d58fbf8b9ce29e6c462fd05c))
+
+## [0.5.0](https://github.com/ordo-systems/keen-proxy/compare/v0.4.0...v0.5.0) (2026-11-07)
+
+
+### Features
+
+* show the running release and build identity ([#13](https://github.com/ordo-systems/keen-proxy/issues/13)) ([236a078](https://github.com/ordo-systems/keen-proxy/commit/236a078106f266026b2d85e01cda31aeac624628))
+
+## [0.4.0](https://github.com/ordo-systems/keen-proxy/compare/v0.3.0...v0.4.0) (2026-11-07)
+
+
+### Features
+
+* **geoip:** multiple country and category databases with auto-updates ([#6](https://github.com/ordo-systems/keen-proxy/issues/6)) ([868ddaf](https://github.com/ordo-systems/keen-proxy/commit/868ddafb2be21b2e89e44694497d019e998c9f78))
+* **updater:** add managed Entware updates and rollback from the panel, plus redacted diagnostic archives ([#7](https://github.com/ordo-systems/keen-proxy/pull/7)).
+
+
+### Bug Fixes
+
+* authenticate Release Please with a scoped GitHub App ([#8](https://github.com/ordo-systems/keen-proxy/issues/8)) ([fd3e50d](https://github.com/ordo-systems/keen-proxy/commit/fd3e50d6799d7964e0434443ce58034fbc8bb547))
+
+## [0.3.0](https://github.com/ordo-systems/keen-proxy/compare/v0.2.0...v0.3.0) (2026-11-07)
+
+
+### Features
+
+* add release installer and LAN hostname discovery ([#2](https://github.com/ordo-systems/keen-proxy/issues/2)) ([860d756](https://github.com/ordo-systems/keen-proxy/commit/860d756c8eb1094168dff5d7464696124dd241f4))
+
+## [0.2.0](https://github.com/ordo-systems/keen-proxy/releases/tag/v0.2.0) (2026-11-07)
+
+
+### Features
+
+* add bilingual documentation and standalone browser demo ([5d0c8e6](https://github.com/ordo-systems/keen-proxy/commit/5d0c8e665903ac1a756a4e5bfd4856c209609975))

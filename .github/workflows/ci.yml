@@ -1,0 +1,366 @@
+name: CI
+
+on:
+  push:
+    branches: [micro-128mb]
+  pull_request:
+  workflow_call:
+    inputs:
+      source_ref:
+        type: string
+        description: Exact commit to verify in a release run
+      skip_payload_builds:
+        type: boolean
+        default: false
+        description: The release workflow builds the frontend and router payload on the same commit
+      full_platform_matrix:
+        type: boolean
+        default: true
+        description: Run the expanded platform matrix when the verified revision contains it
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests and builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          # The first parent of the pull request merge commit is its base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Go and installer tests
+        run: make test
+      - name: Go vet
+        run: make vet
+      - name: Frontend tests
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Frontend production build
+        if: ${{ !inputs.skip_payload_builds }}
+        working-directory: web
+        run: npm run build:micro
+
+  race:
+    name: Go race detector
+    runs-on: ubuntu-24.04
+    # Independent of Tests and builds; make test-race enables cgo itself.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          # Full history is required for the fixed pre-target boundary.
+          fetch-depth: 0
+          persist-credentials: false
+      # A fresh release dispatch can verify a draft pinned before make test-race
+      # existed. Skip only revisions that are ancestors of, or equal to, the last
+      # main commit without the target. A missing target elsewhere stays fatal.
+      - name: Skip revisions before the race target
+        id: scope
+        env:
+          BOUNDARY: f6ade0aaa8875d7f75f8188c5a5fa0fca2af7b42
+        run: |
+          git cat-file -e "$BOUNDARY^{commit}"
+          if git merge-base --is-ancestor HEAD "$BOUNDARY"; then
+            echo "::notice::$(git rev-parse HEAD) predates make test-race; skipping the race detector."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Read pinned Go version
+        if: steps.scope.outputs.skip == 'false'
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: steps.scope.outputs.skip == 'false'
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
+      - name: Go tests with the race detector
+        if: steps.scope.outputs.skip == 'false'
+        run: make test-race
+
+  micro:
+    name: Micro 128 MiB
+    runs-on: ubuntu-24.04
+    # Real 128 MiB gate: production binary and fixed checkpoint, same fixture.
+    timeout-minutes: 60
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 128 MiB gate
+        run: make memory
+      - name: Remeasure the fixed Micro checkpoint
+        run: sh test/memory/run.sh --reference
+      - name: Preserve memory evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: micro-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            .agents-work/memory-regression/*/results/
+            .agents-work/memory-regression/*/container-tmp/
+            .agents-work/memory-regression/*/manifest.txt
+            .agents-work/memory-regression/*/*-build-info.txt
+            .agents-work/memory-regression/*/*-build.log
+            .agents-work/memory-regression/*/reference-web.log
+            .agents-work/memory-regression/*/cleanup.log
+            .agents-work/memory-regression/*/exit-code
+
+  router:
+    name: Router builds
+    if: ${{ !inputs.skip_payload_builds }}
+    runs-on: ubuntu-24.04
+    # Compilation only. Do not call memory gates or make -o in this job.
+    timeout-minutes: 60
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Router cross-builds
+        run: make build-router-ci
+
+  integration:
+    name: Network integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
+      - run: make integration
+
+  platform:
+    name: Platform matrix scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      expanded: ${{ steps.select.outputs.expanded }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: ${{ inputs.source_ref != '' && inputs.full_platform_matrix }}
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the platform matrix from the verified revision
+        id: select
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          FULL_PLATFORM_MATRIX: ${{ inputs.full_platform_matrix }}
+          # Last main commit before KP_OPENWRT_VERSION=24.10.6 and both Entware
+          # architectures. Revisions at or before it keep the old contract.
+          BOUNDARY: 52f71565b311ac7859e06f042f6fec7a81acf6b2
+        run: |
+          if [[ -z "$SOURCE_REF" ]]; then
+            # Direct CI runs the checked revision's own full workflow.
+            echo 'expanded=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$FULL_PLATFORM_MATRIX" == false ]]; then
+            # Published-release repair preserves its original reduced matrix.
+            echo 'expanded=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          git cat-file -e "$BOUNDARY^{commit}"
+          if git merge-base --is-ancestor HEAD "$BOUNDARY"; then
+            echo 'expanded=false' >> "$GITHUB_OUTPUT"
+          else
+            # Any status but "not an ancestor" is indeterminate and fails closed.
+            status=$?
+            test "$status" -eq 1
+            echo 'expanded=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  openwrt:
+    name: OpenWrt TPROXY integration
+    needs: platform
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version=$(awk '$1 == "go" {print $2}' go.mod)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: OpenWrt 24.10.5
+        run: make integration-openwrt
+      - name: OpenWrt 24.10.6
+        # Selected from the checked revision, so a resumed draft keeps it.
+        if: ${{ needs.platform.outputs.expanded == 'true' }}
+        env:
+          KP_OPENWRT_VERSION: '24.10.6'
+        run: make integration-openwrt
+
+  entware:
+    name: Entware integration (${{ matrix.arch }})
+    needs: platform
+    # Selected from the checked revision, so a resumed draft keeps it.
+    if: ${{ needs.platform.outputs.expanded == 'true' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Prepare legacy IPv6 Netfilter for the update guard
+        if: matrix.arch == 'arm64'
+        run: |
+          if ! sudo modprobe ip6table_filter; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe ip6table_filter
+          fi
+          sudo ip6tables-legacy -w -t filter -S
+      - env:
+          KP_ENTWARE_ARCH: ${{ matrix.arch }}
+        run: make integration-entware
+
+  # Pull requests scan only their own commits. main scans every commit
+  # reachable from main. tools/scan-secrets.sh pins the MIT gitleaks binary;
+  # gitleaks-action requires an organization license and stops after 30 commits.
+  # These scans catch accidental leaks. They are not a security gate: a pull
+  # request can change this workflow, the wrapper, and the scanner policy.
+  secrets-branch:
+    name: Secret scan (branch changes)
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The full-history checkout of the merge commit already contains the head
+      # commit as its second parent, so no extra pull request ref is fetched.
+      - name: Scan the commits introduced by this change
+        env:
+          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SCAN_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ "$SCAN_BASE" == 0000000000000000000000000000000000000000 ]]; then
+            bash tools/scan-secrets.sh history
+          else
+            bash tools/scan-secrets.sh range "$SCAN_BASE" "$SCAN_HEAD"
+          fi
+
+  secrets-history:
+    name: Secret scan (history)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan every commit reachable from main
+        run: tools/scan-secrets.sh history

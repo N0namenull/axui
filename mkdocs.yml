@@ -1,0 +1,59 @@
+INHERIT: locales/mkdocs.ru.yml
+site_name: AxUI
+site_description: Selective routing for your network
+site_url: !ENV [DOCS_SITE_URL, 'https://n0namenull.github.io/axui/']
+repo_url: https://github.com/n0namenull/axui
+repo_name: n0namenull/axui
+docs_dir: docs
+exclude_docs: |
+  /ru/readme-ru.md
+site_dir: site
+strict: true
+theme:
+  name: material
+  custom_dir: overrides
+  font: false
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark theme
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light theme
+extra:
+  demo_label: Demo
+  demo_title: Open the interactive browser demo
+extra_css:
+  - assets/axui.css
+nav:
+  - Home: index.md
+  - Overview: overview.md
+  - Getting started: getting-started.md
+  - User guide: user-guide.md
+  - Routing and DNS: routing.md
+  - How traffic flows: network-flow.md
+  - Troubleshooting: troubleshooting.md
+  - Threat model: threat-model.md
+  - Documentation development: development.md
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - toc:
+      permalink: true
+  - pymdownx.superfences

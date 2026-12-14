@@ -1,0 +1,406 @@
+"""Exercise release packaging and the publish transaction without GitHub writes."""
+import hashlib
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import textwrap
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / '.github/workflows/release.yml'
+PUBLISH = ROOT / 'tools/publish-release-assets.sh'
+
+
+def release_step(name):
+    """Run the workflow's shell payload, not a separate packaging implementation."""
+    lines = WORKFLOW.read_text().splitlines()
+    start = lines.index('        run: |', lines.index('      - name: ' + name)) + 1
+    end = start
+    while end < len(lines) and (lines[end].startswith('          ') or not lines[end]):
+        end += 1
+    return textwrap.dedent('\n'.join(lines[start:end]))
+
+
+@unittest.skipUnless(shutil.which('jq'), 'release identity pinning requires jq')
+class ReleaseIdentityTest(unittest.TestCase):
+    def test_explicit_request_rejects_release_renamed_after_lookup(self):
+        boundary = r'''
+gh() {
+    case "$2" in
+        repos/example/fixture/releases/42) echo '{"tag_name":"v1.2.4","draft":false}' ;;
+        repos/example/fixture/commits/refs/tags/v1.2.4) printf '%040d\n' 1 ;;
+        *) return 2 ;;
+    esac
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'outputs'
+            result = subprocess.run(['bash', '-ec', boundary + release_step('Pin release identity')],
+                                    env=dict(os.environ, GITHUB_REPOSITORY='example/fixture',
+                                             REQUESTED_TAG='v1.2.3', RELEASE_ID='42', CREATED='',
+                                             CREATED_SHA='', GITHUB_OUTPUT=str(output)),
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('no longer matches the requested tag', result.stderr)
+            self.assertFalse(output.exists())
+
+
+class ProvenanceSelectionTest(unittest.TestCase):
+    def test_only_a_new_draft_built_from_the_run_commit_is_attested(self):
+        tagged = 'a' * 40
+        cases = (
+            ('new draft', 'false', tagged, 'true', ''),
+            ('draft resumed from later main', 'false', 'b' * 40, 'false', '::warning::'),
+            ('published repair', 'true', tagged, 'false', ''),
+        )
+        step = release_step('Select build provenance attestation')
+        for name, recovery, run_sha, expected, warning in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'outputs'
+                result = subprocess.run(['bash', '-ec', step],
+                                        env=dict(os.environ, RELEASE_RECOVERY=recovery, GITHUB_SHA=run_sha,
+                                                 RELEASE_REVISION=tagged, RELEASE_TAG='v1.2.3',
+                                                 GITHUB_OUTPUT=str(output)),
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text().splitlines(), ['attest=' + expected])
+                if warning:
+                    self.assertIn(warning, result.stdout)
+                else:
+                    self.assertNotIn('::warning::', result.stdout)
+
+
+class ReleaseBootstrapContractTest(unittest.TestCase):
+    def test_first_tag_with_bootstrap_is_v0_10_2(self):
+        boundary = r'''
+git() {
+    case "$1" in
+        rev-parse) printf '%s\n' "$RELEASE_REVISION" ;;
+        cat-file) return 0 ;;
+        merge-base) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+'''
+        contract = release_step('Check version and select verification contract')
+        for tag, expected in (('v0.10.1', 'false'), ('v0.10.2', 'true'), ('v0.11.0', 'true')):
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'tools').mkdir()
+                for name in ('bootstrap.sh', 'S99axui', 'axui.openwrt'):
+                    (root / 'tools' / name).touch()
+                (root / 'version.txt').write_text(tag[1:] + '\n')
+                output = root / 'outputs'
+                result = subprocess.run(['bash', '-ec', boundary + contract], cwd=root,
+                                        env=dict(os.environ, RELEASE_TAG=tag, RELEASE_REVISION='a' * 40,
+                                                 RECOVERY='false', GITHUB_OUTPUT=str(output)),
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('bootstrap=' + expected, output.read_text().splitlines())
+
+    def test_sbom_follows_the_tagged_generator(self):
+        boundary = r'''
+git() {
+    case "$1" in
+        rev-parse) printf '%s\n' "$RELEASE_REVISION" ;;
+        cat-file) return 0 ;;
+        merge-base) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+'''
+        contract = release_step('Check version and select verification contract')
+        for generator, expected in ((False, 'false'), (True, 'true')):
+            with self.subTest(generator=generator), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'tools').mkdir()
+                names = ['bootstrap.sh', 'S99axui', 'axui.openwrt']
+                if generator:
+                    names.append('generate-sbom.sh')
+                for name in names:
+                    (root / 'tools' / name).touch()
+                (root / 'version.txt').write_text('1.2.3\n')
+                output = root / 'outputs'
+                result = subprocess.run(['bash', '-ec', boundary + contract], cwd=root,
+                                        env=dict(os.environ, RELEASE_TAG='v1.2.3', RELEASE_REVISION='a' * 40,
+                                                 RECOVERY='true', GITHUB_OUTPUT=str(output)),
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('sbom=' + expected, output.read_text().splitlines())
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'release packaging requires GNU tar')
+class ReleaseAssetsTest(unittest.TestCase):
+    def test_release_package_preserves_platform_asset_boundary(self):
+        for native, with_sources in ((False, False), (True, False), (True, True)):
+            with self.subTest(native=native, with_sources=with_sources), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                tools = root / 'tools'
+                dist = root / 'dist'
+                tools.mkdir()
+                dist.mkdir()
+                (root / 'LICENSES').mkdir()
+                for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+                    (root / name).write_text('fixture notice\n')
+                for name in ('install.sh', 'S99axui'):
+                    (tools / name).write_text('fixture controller\n')
+                if native:
+                    (tools / 'axui.openwrt').write_text('native controller\n')
+                else:
+                    # An old source tag must not publish a stale native output.
+                    (dist / 'axui.openwrt').write_text('stale output\n')
+                (tools / 'bootstrap.sh').write_text('tagged bootstrap\n')
+                if not with_sources:
+                    (dist / 'bootstrap.sh').write_text('stale output\n')
+                    (dist / 'axui.spdx.json').write_text('stale output\n')
+                # The generator is external tooling; its own output is checked separately.
+                generator = tools / 'generate-sbom.sh'
+                generator.write_text('#!/bin/sh\nprintf "sbom %s\\n" "$3" > "$2"\n')
+                generator.chmod(0o755)
+                binaries = {f'axui-micro-linux-{arch}'
+                            for arch in ('amd64', '386', 'armv5', 'arm64', 'mipsle', 'mipsbe')}
+                for name in binaries:
+                    (dist / name).write_text('fixture binary\n')
+                # Only external build tools are simulated; hashing and archives are real.
+                boundary = r'''
+set -eu
+export RELEASE_TAG=v1.2.3
+export RELEASE_ARCHITECTURES='amd64 386 armv5 arm64 mipsle mipsbe'
+export GH_REPO=example/fixture
+export TMPDIR="$PWD"
+git() {
+    case "$1" in
+        archive) tar -cf - --files-from /dev/null ;;
+        ls-tree) printf 'version.txt\0' ;;
+        show) printf '2026-01-01T00:00:00Z\n' ;;
+        rev-parse) printf '0000000000000000000000000000000000000000\n' ;;
+        *) return 2 ;;
+    esac
+}
+go() { printf 'fixture go identity\n'; }
+node() { printf 'fixture node identity\n'; }
+npm() { printf 'fixture npm identity\n'; }
+make() { printf 'fixture protocol tags\n'; }
+'''
+                package = release_step('Package source, notices, and build identity')
+                result = subprocess.run(['bash', '-ec', boundary + '\n' + package],
+                                        env=dict(os.environ, RELEASE_BOOTSTRAP=str(with_sources).lower(),
+                                                 RELEASE_SBOM=str(with_sources).lower(),
+                                                 RELEASE_PAYLOAD='micro'),
+                                        cwd=root, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with tarfile.open(dist / 'axui-notices.tar.gz') as notices:
+                    self.assertEqual(set(notices.getnames()),
+                                     {'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES'})
+                checksums = {}
+                for line in (dist / 'SHA256SUMS').read_text().splitlines():
+                    digest, name = line.split()
+                    checksums[name] = digest
+                    self.assertEqual(digest, hashlib.sha256((dist / name).read_bytes()).hexdigest())
+                expected = binaries | {'install.sh', 'S99axui', 'axui-source.tar.gz',
+                                       'axui-notices.tar.gz', 'BUILD_INFO.txt'}
+                if native:
+                    expected.add('axui.openwrt')
+                if with_sources:
+                    expected.add('bootstrap.sh')
+                    expected.add('axui.spdx.json')
+                    self.assertEqual((dist / 'bootstrap.sh').read_bytes(), (tools / 'bootstrap.sh').read_bytes())
+                    self.assertEqual((dist / 'axui.spdx.json').read_text(), 'sbom v1.2.3\n')
+                else:
+                    self.assertFalse((dist / 'bootstrap.sh').exists())
+                    self.assertFalse((dist / 'axui.spdx.json').exists())
+                self.assertEqual(set(checksums), expected)
+
+
+@unittest.skipUnless(sys.platform == 'linux' and shutil.which('jq'),
+                     'publication uses GNU sha256sum and jq')
+class ReleasePublicationTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.local = self.root / 'dist'
+        self.local.mkdir()
+        self.remote = self.root / 'remote'
+        self.remote.mkdir()
+        self.names = {
+            f'axui-micro-linux-{arch}'
+            for arch in ('amd64', '386', 'armv5', 'arm64', 'mipsle', 'mipsbe')
+        } | {'axui-source.tar.gz', 'axui-notices.tar.gz', 'install.sh',
+             'S99axui', 'axui.openwrt', 'bootstrap.sh', 'BUILD_INFO.txt',
+             'axui.spdx.json'}
+        self.revision = 'a' * 40
+        for name in self.names:
+            (self.local / name).write_text(name + '\n')
+        (self.local / 'BUILD_INFO.txt').write_text(f'Version: v1.2.3\nCommit: {self.revision}\n')
+        (self.local / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256((self.local / name).read_bytes()).hexdigest()}  {name}\n'
+            for name in sorted(self.names)))
+        self.names.add('SHA256SUMS')
+        (self.root / 'tools').mkdir()
+
+    def publish(self, *, recovery=False, failed_upload='', tag_moved=False,
+                tag_moved_on_verify=False, historical=False, native=True, latest='v1.2.2',
+                preflight=False):
+        boundary = r'''
+set -euo pipefail
+export RELEASE_ID=42 RELEASE_TAG=v1.2.3 GH_REPO=example/fixture GH_TOKEN=test
+endpoint="repos/$GH_REPO/releases/$RELEASE_ID"
+git() {
+    [[ "$PWD" == "$TEST_ROOT/release-source" && "$*" == 'rev-parse HEAD' ]] || return 2
+    echo "$RELEASE_REVISION"
+}
+gh() {
+    if [[ -n "$PUBLISH_MODE" ]]; then touch "$TEST_ROOT/gh-called"; return 2; fi
+    case "$2" in
+        "$endpoint")
+            jq -n --arg sha "$RELEASE_REVISION" --argjson recovery "$RELEASE_RECOVERY" \
+                '{tag_name:"v1.2.3",target_commitish:$sha,draft:($recovery|not),prerelease:false}' ;;
+        repos/*/commits/refs/tags/v1.2.3)
+            if [[ "$TAG_MOVED" == true || -f "$TEST_ROOT/tag-moved" ]]; then
+                echo different
+            else
+                echo "$RELEASE_REVISION"
+            fi ;;
+        --paginate)
+            if [[ "$4" == "repos/$GH_REPO/releases?per_page=100" ]]; then
+                jq -n --arg tag "$TEST_LATEST" '[[{tag_name:$tag, draft:false, prerelease:false}]]'
+                return
+            fi
+            [[ "$4" == "$endpoint/assets?per_page=100" ]]
+            if [[ "$TAG_MOVED_ON_VERIFY" == true && -f "$TEST_ROOT/remote/SHA256SUMS" ]]; then
+                touch "$TEST_ROOT/tag-moved"
+            fi
+            (
+                shopt -s nullglob
+                for path in "$TEST_ROOT"/remote/*; do
+                    hash=$(sha256sum "$path")
+                    jq -n --arg name "${path##*/}" --arg digest "sha256:${hash%% *}" \
+                        '{name:$name,digest:$digest,state:"uploaded"}'
+                done
+            ) | jq -s '[.]' ;;
+        --method)
+            [[ "$3" == PATCH && "$4" == "$endpoint" ]]
+            [[ "$RELEASE_RECOVERY" == false ]]
+            printf '%s\n' "$8" > "$TEST_ROOT/make-latest"
+            ls "$TEST_ROOT/remote" > "$TEST_ROOT/published" ;;
+        *) return 2 ;;
+    esac
+}
+curl() {
+    local arg name=
+    for arg in "$@"; do
+        case "$arg" in
+            https://uploads.github.com/"$endpoint"/assets\?name=*) name=${arg##*=} ;;
+        esac
+    done
+    [[ -n "$name" && ! -e "$TEST_ROOT/remote/$name" ]] || return 2
+    if [[ "$name" != "$FAILED_UPLOAD" ]]; then cp "$name" "$TEST_ROOT/remote/$name"; fi
+}
+source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
+'''
+        env = dict(os.environ, PUBLISH_SCRIPT=str(PUBLISH), TEST_ROOT=str(self.root),
+                   RELEASE_REVISION=self.revision, RELEASE_RECOVERY=str(recovery).lower(),
+                   RELEASE_NATIVE=str(native and not historical).lower(),
+                   RELEASE_BOOTSTRAP=str(not historical).lower(),
+                   RELEASE_SBOM=str(not historical).lower(),
+                   RELEASE_PAYLOAD='legacy' if historical else 'micro',
+                   RELEASE_ENTWARE_CONTROLLER=str(not historical).lower(),
+                   RELEASE_ARCHITECTURES='arm64 mipsle' if historical else 'amd64 386 armv5 arm64 mipsle mipsbe',
+                   FAILED_UPLOAD=failed_upload, TAG_MOVED=str(tag_moved).lower(),
+                   TAG_MOVED_ON_VERIFY=str(tag_moved_on_verify).lower(),
+                   TEST_LATEST=latest, PUBLISH_MODE='--preflight' if preflight else '')
+        return subprocess.run(['bash', '-c', boundary], env=env, cwd=self.root,
+                              capture_output=True, text=True, timeout=20)
+
+    def test_draft_stays_private_when_upload_incomplete_then_resumes(self):
+        result = self.publish(failed_upload='SHA256SUMS')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('SHA256SUMS is missing after upload', result.stderr)
+        self.assertFalse((self.root / 'published').exists())
+
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set((self.root / 'published').read_text().splitlines()), self.names)
+        self.assertEqual((self.root / 'make-latest').read_text().strip(), 'make_latest=true')
+
+    def test_older_draft_does_not_become_latest(self):
+        result = self.publish(latest='v1.10.0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'make-latest').read_text().strip(), 'make_latest=false')
+
+    def test_recovery_never_republishes_or_overwrites(self):
+        (self.remote / 'install.sh').write_text('different payload\n')
+        result = self.publish(recovery=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(set(path.name for path in self.remote.iterdir()), {'install.sh'})
+        self.assertEqual((self.remote / 'install.sh').read_text(), 'different payload\n')
+        self.assertFalse((self.root / 'published').exists())
+
+        (self.remote / 'install.sh').write_bytes((self.local / 'install.sh').read_bytes())
+        result = self.publish(recovery=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(path.name for path in self.remote.iterdir()), self.names)
+        self.assertFalse((self.root / 'published').exists())
+
+    def test_repair_rechecks_tag_after_remote_verification(self):
+        result = self.publish(recovery=True, tag_moved_on_verify=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('tag no longer points', result.stderr)
+        self.assertEqual({path.name for path in self.remote.iterdir()}, self.names)
+        self.assertFalse((self.root / 'published').exists())
+
+    def test_draft_rejects_payload_without_openwrt_controller(self):
+        (self.local / 'axui.openwrt').unlink()
+        checksums = self.local / 'SHA256SUMS'
+        checksums.write_text(''.join(line + '\n' for line in checksums.read_text().splitlines()
+                                     if line.split()[1] != 'axui.openwrt'))
+
+        result = self.publish(native=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('draft releases require axui.openwrt', result.stderr)
+        self.assertEqual(list(self.remote.iterdir()), [])
+        self.assertFalse((self.root / 'published').exists())
+
+    def test_repair_accepts_tagged_historical_layout(self):
+        historical = {name for name in self.names
+                      if not name.endswith(('-386', '-amd64', '-armv5', '-mipsbe', '.openwrt'))}
+        historical.remove('S99axui')
+        historical.remove('bootstrap.sh')
+        historical.remove('axui.spdx.json')
+        for arch in ('arm64', 'mipsle'):
+            old = f'axui-micro-linux-{arch}'
+            historical.remove(old)
+            for variant in ('', 'lite-'):
+                name = f'axui-{variant}linux-{arch}'
+                (self.local / name).write_bytes((self.local / old).read_bytes())
+                historical.add(name)
+        (self.local / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256((self.local / name).read_bytes()).hexdigest()}  {name}\n'
+            for name in sorted(historical - {'SHA256SUMS'})))
+
+        result = self.publish(recovery=True, historical=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({path.name for path in self.remote.iterdir()}, historical)
+        self.assertFalse((self.root / 'published').exists())
+
+    def test_preflight_checks_payload_without_github_calls(self):
+        result = self.publish(preflight=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        (self.local / 'axui-micro-linux-arm64').write_text('different payload\n')
+        result = self.publish(preflight=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('axui-micro-linux-arm64: FAILED', result.stdout)
+        self.assertFalse((self.root / 'gh-called').exists())
+        self.assertEqual(list(self.remote.iterdir()), [])
+
+    def test_moved_tag_blocks_upload(self):
+        result = self.publish(tag_moved=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('tag no longer points', result.stderr)
+        self.assertEqual(list(self.remote.iterdir()), [])

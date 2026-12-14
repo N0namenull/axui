@@ -1,0 +1,260 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/n0namenull/axui/internal/configstore"
+	"github.com/n0namenull/axui/internal/model"
+	"golang.org/x/sys/unix"
+)
+
+// retryPersistLocked retries only the deferred disk write; runtime state is
+// already applied and must not be restarted. d.mu serializes the attempt.
+func (d *Daemon) retryPersistLocked() {
+	if d.unsaved == nil {
+		return
+	}
+	if d.unsaved != d.cfg {
+		// A rollback or a newer Apply superseded the deferred write.
+		d.unsaved = nil
+		return
+	}
+	if err := d.persistConfig(d.unsaved, false); err != nil {
+		d.log.Debug("configuration still not saved", "reason", configstore.DiagnosticReason(err))
+		return
+	}
+	d.unsaved = nil
+	d.audit("system", "Configuration saved", "config", "ok", "deferred persistence succeeded")
+}
+
+func (d *Daemon) persistConfig(cfg *model.Config, recovery bool) error {
+	path := d.opt.ConfigPath
+	if recovery {
+		if _, err := os.Lstat(path); err != nil {
+			return fmt.Errorf("previous configuration could not be read: %w", err)
+		}
+	}
+	legacy, err := configstore.Legacy(path)
+	if err != nil {
+		return err
+	}
+	if legacy {
+		unlock, err := d.lockConfigUpgrade()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	err = d.saveConfig(path, cfg)
+	d.recordConfigDurability(err)
+	if recovery && errors.Is(err, configstore.ErrDurabilityUncertain) {
+		// The visible root may now be cfg while a blocked startup restores its
+		// previous retained configuration. Saved retry must not activate that
+		// stale snapshot; an explicit Apply re-establishes the saved root.
+		d.recoveryConfigStale = true
+	}
+	return err
+}
+
+// Keep uncertainty until a save or confirmation establishes a durable root.
+func (d *Daemon) recordConfigDurability(err error) {
+	if err == nil || errors.Is(err, configstore.ErrDurabilityUncertain) {
+		d.migrationPending = false // A managed root is now visible.
+		d.saveDurabilityUncertain = err != nil
+	}
+}
+
+// Seeing a managed root on restart does not prove its rename reached disk.
+// Check it before publishing the startup configuration or its status.
+func (d *Daemon) confirmConfigStorageLocked() error {
+	managed, err := d.confirmManagedConfig(d.opt.ConfigPath)
+	d.migrationPending = err == nil && !managed
+	d.saveDurabilityUncertain = err != nil
+	return err
+}
+
+// Keep the mkdir path occupied until migration completes, including for old
+// bootstraps that can roll back the binary but cannot restore a v2 config.
+func (d *Daemon) lockConfigUpgrade() (func(), error) {
+	path := filepath.Clean(d.opt.ConfigPath)
+	prefix := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	if path != filepath.Join(prefix, "etc", "axui", "config.yaml") {
+		return func() {}, nil
+	}
+	dir := filepath.Join(prefix, "var", "lock")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("prepare configuration upgrade lock: %w", err)
+	}
+	const marker = ".axui-install-v1" // Same gate as tools/bootstrap.sh.
+	gate := filepath.Join(dir, marker)
+	if err := os.Mkdir(gate, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("prepare configuration upgrade lock: %w", err)
+	}
+	fd, err := unix.Open(gate, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open configuration upgrade lock: %w", err)
+	}
+	lock := filepath.Join(dir, "axui-install.lock")
+	err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		err = os.ErrExist
+	}
+	if err == nil {
+		// Recover only our own marker. A retry of the installer, not the
+		// daemon, must resolve a release interrupted before possible rollback.
+		if target, _ := os.Readlink(lock); target != marker {
+			err = os.Symlink(marker, lock)
+		}
+	}
+	if err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("configuration migration pending: could not acquire installer lock: %w", err)
+	}
+	return func() {
+		if err := os.Remove(lock); err != nil {
+			d.log.Warn("could not release configuration upgrade lock", "err", err)
+		}
+		unix.Close(fd)
+	}, nil
+}
+
+// runConfigMigration retries storage confirmation even during a management-only
+// startup; only the conversion of a legacy root needs to wait for interception.
+func (d *Daemon) runConfigMigration(ctx context.Context, activated <-chan struct{}) {
+	var lastReason string
+	for {
+		d.mu.Lock()
+		if d.closed || ctx.Err() != nil || (!d.migrationPending && !d.saveDurabilityUncertain) {
+			d.mu.Unlock()
+			return
+		}
+		confirming := d.saveDurabilityUncertain
+		if !confirming && activated != nil {
+			d.mu.Unlock()
+			select {
+			case <-activated:
+				activated = nil
+				continue
+			case <-ctx.Done():
+				return
+			}
+		}
+		var reason string
+		lockHeld := false
+		if confirming {
+			if err := d.confirmConfigStorageLocked(); err != nil {
+				reason = "could not confirm the configuration write on disk"
+			}
+		} else if unlock, err := d.lockConfigUpgrade(); err == nil {
+			err := configstore.Migrate(d.opt.ConfigPath)
+			unlock()
+			d.recordConfigDurability(err)
+			switch {
+			case err == nil:
+				d.retryPersistLocked()
+			case errors.Is(err, configstore.ErrDurabilityUncertain):
+				reason = "could not confirm the configuration write on disk"
+			default:
+				reason = "could not validate or write the saved configuration"
+			}
+		} else if errors.Is(err, os.ErrExist) {
+			lockHeld = true
+			reason = "axui-install.lock is already held"
+		} else {
+			reason = "could not acquire axui-install.lock"
+		}
+		d.mu.Unlock()
+		if reason == "" {
+			if confirming {
+				d.log.Info("configuration storage check complete")
+			} else {
+				d.log.Info("configuration storage migration complete")
+			}
+			lastReason = ""
+			continue
+		}
+		// The system journal also renders slog attributes as plain text.
+		// Keep parser and filesystem error text out of this background log.
+		if reason != lastReason {
+			d.log.Warn("configuration storage pending", "reason", reason)
+			lastReason = reason
+		}
+		delay := 30 * time.Second
+		if lockHeld {
+			delay = time.Second
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// writeFile atomically replaces a direct child in the configured rule-set
+// directory. Identical regular files are left untouched for sing-box watchers.
+func writeFile(dir, name string, data []byte, perm os.FileMode) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+		return fmt.Errorf("rule-set name is not a child filename: %w", os.ErrInvalid)
+	}
+	dirFD, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open rule-set directory", Path: dir, Err: err}
+	}
+	defer unix.Close(dirFD)
+	if sameFileContentsAt(dirFD, name, data) {
+		return nil
+	}
+
+	tmp := ".rule-set-" + rand.Text()
+	fd, err := unix.Openat(dirFD, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(perm.Perm()))
+	if err == nil {
+		f := os.NewFile(uintptr(fd), tmp)
+		_, err = f.Write(data)
+		err = errors.Join(err, f.Close())
+		if err == nil {
+			err = unix.Renameat(dirFD, tmp, dirFD, name)
+		}
+		if err != nil {
+			unix.Unlinkat(dirFD, tmp, 0)
+		}
+	}
+	if err != nil {
+		return &os.PathError{Op: "publish rule set", Path: filepath.Join(dir, name), Err: err}
+	}
+	return nil
+}
+
+// sameFileContentsAt compares regular files without following links, blocking
+// on special files, or copying the potentially large rule set into memory.
+func sameFileContentsAt(dirFD int, name string, data []byte) bool {
+	fd, err := unix.Openat(dirFD, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(data)) {
+		return false
+	}
+	var buf [4096]byte
+	for len(data) > 0 {
+		n, err := f.Read(buf[:min(len(data), len(buf))])
+		if err != nil || n == 0 || !bytes.Equal(buf[:n], data[:n]) {
+			return false
+		}
+		data = data[n:]
+	}
+	return true
+}

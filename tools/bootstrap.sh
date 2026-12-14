@@ -1,0 +1,1072 @@
+#!/bin/sh
+# Manage a verified AxUI release on Entware or native OpenWrt.
+(
+set -eu
+umask 077
+
+# Consume this marker before a restarted service can inherit it.
+bootstrap_retry=${AXUI_BOOTSTRAP_RETRY:-0}
+unset AXUI_BOOTSTRAP_RETRY
+
+fail() { printf 'AxUI: %s\n' "$*" >&2; exit 1; }
+usage() {
+    printf '%s\n' 'Usage: sh -s -- [--version vX.Y.Z] [--require-guard]' \
+        '       sh -s -- --version vX.Y.Z --expect-current vX.Y.Z [--expect-variant micro] [--require-guard]' \
+        '       sh -s -- --uninstall'
+}
+
+platform=${AXUI_PLATFORM:-}
+if [ -z "$platform" ]; then
+    entware_root=${AXUI_PREFIX:-/opt}
+    native_root=${AXUI_PREFIX:-/}
+    if [ -f "$entware_root/etc/init.d/S99axui" ] &&
+        [ ! -L "$entware_root/etc/init.d/S99axui" ] &&
+        grep -Fxq '# AxUI Entware service' "$entware_root/etc/init.d/S99axui"; then
+        platform=entware
+    elif [ -f "$native_root/etc/openwrt_release" ]; then
+        platform=openwrt
+    else
+        platform=entware
+    fi
+fi
+case "$platform" in
+    entware)
+        prefix=${AXUI_PREFIX:-/opt}
+        binary_path=bin/axui
+        service_path=etc/init.d/S99axui
+        controller=S99axui
+        release_record=share/axui/release
+        firewall_path=sbin
+        marker='# AxUI Entware service' ;;
+    openwrt)
+        prefix=${AXUI_PREFIX:-/}
+        binary_path=usr/bin/axui
+        service_path=etc/init.d/axui
+        controller=axui.openwrt
+        release_record=usr/share/axui/release
+        firewall_path=usr/sbin
+        marker='# AxUI OpenWrt service' ;;
+    *) fail 'unknown AXUI_PLATFORM; use openwrt or entware' ;;
+esac
+prefix=${prefix%/}
+if [ -z "$prefix" ]; then prefix=/; fi
+export AXUI_PREFIX="$prefix" AXUI_PLATFORM="$platform"
+if [ "$platform" = openwrt ]; then
+    PATH="$prefix/usr/bin:$prefix/usr/sbin:$prefix/bin:$prefix/sbin:$PATH"
+else
+    PATH="$prefix/bin:$prefix/sbin:$PATH"
+fi
+export PATH
+release_page=https://github.com/n0namenull/axui/releases
+releases="$release_page/download"
+version=
+expected_current=
+expected_variant=
+uninstall=0
+require_guard=0
+legacy_optout=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --version) [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'missing --version value'; version=$2; shift ;;
+        --expect-current) [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'missing --expect-current value'; expected_current=$2; shift ;;
+        # Micro is the only supported variant; full/lite and unknown values fail closed.
+        --expect-variant) [ "$#" -ge 2 ] || fail 'missing --expect-variant value'
+            case "$2" in micro) expected_variant=$2 ;; *) fail 'invalid expected variant' ;; esac
+            shift ;;
+        --require-guard) require_guard=1 ;;
+        # Preserve the old updater/CLI input without installing a separate client.
+        --without-trusttunnel) legacy_optout=1 ;;
+        --uninstall) uninstall=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; fail "unknown option: $1" ;;
+    esac
+    shift
+done
+if [ "$uninstall" = 1 ] && { [ -n "$version$expected_current$expected_variant" ] || [ "$legacy_optout" = 1 ] || [ "$require_guard" = 1 ]; }; then
+    fail '--uninstall cannot be combined with installation options'
+fi
+if [ -n "$expected_current" ] && [ -z "$version" ]; then
+    fail '--expect-current requires an explicit --version'
+fi
+if [ -n "$expected_variant" ] && [ -z "$expected_current" ]; then
+    fail '--expect-variant requires --expect-current'
+fi
+
+case "$prefix" in /*) ;; *) fail 'installation prefix must be absolute' ;; esac
+if [ "$platform" = openwrt ]; then
+    for path in etc/openwrt_release sbin/procd etc/rc.common; do
+        [ ! -L "$prefix/$path" ] || fail "unsupported symlink prerequisite: $path"
+    done
+    [ -f "$prefix/etc/openwrt_release" ] &&
+        [ -f "$prefix/sbin/procd" ] && [ -x "$prefix/sbin/procd" ] &&
+        [ -f "$prefix/etc/rc.common" ] && [ -x "$prefix/etc/rc.common" ] ||
+        fail 'native OpenWrt requires openwrt_release, procd and rc.common'
+    grep -Fxq -e "DISTRIB_ID='OpenWrt'" -e 'DISTRIB_ID="OpenWrt"' "$prefix/etc/openwrt_release" ||
+        fail 'native installation requires OpenWrt'
+else
+    [ -x "$prefix/etc/init.d/rc.unslung" ] || fail 'install Entware before running this script'
+fi
+if [ "$prefix" = /opt ] || [ "$prefix" = / ]; then
+    # Some BusyBox installations expose the id applet without an id executable.
+    if ! uid=$(id -u 2>/dev/null) && ! uid=$(busybox id -u 2>/dev/null); then
+        fail 'cannot determine effective UID; install id or BusyBox with the id applet'
+    fi
+    case "$uid" in
+        0) ;;
+        ''|*[!0-9]*) fail 'cannot determine effective UID: invalid id output' ;;
+        *) fail 'run this script as root' ;;
+    esac
+fi
+command -v pidof >/dev/null 2>&1 || fail 'missing dependency: pidof'
+
+elf_header() {
+    if command -v hexdump >/dev/null 2>&1; then
+        head -c 6 /proc/self/exe | hexdump -v -e '1/1 "%02x"'
+    else
+        head -c 6 /proc/self/exe | od -An -v -tx1 | tr -d '[:space:]'
+    fi
+}
+
+architecture() {
+    cpu=$(uname -m)
+    case "$cpu" in
+        aarch64|arm64)
+            case "$(elf_header)" in
+                7f454c4602??) echo arm64 ;;
+                7f454c4601??) echo armv5 ;;
+                *) fail 'cannot determine ARM userspace ELF class' ;;
+            esac ;;
+        armv[5-8]*|arm) echo armv5 ;;
+        x86_64|amd64)
+            case "$(elf_header)" in
+                7f454c4602??) echo amd64; return ;;
+                7f454c4601??) ;;
+                *) fail 'cannot determine x86 userspace ELF class' ;;
+            esac
+            grep -Eq '(^|[[:space:]])sse2([[:space:]]|$)' /proc/cpuinfo ||
+                fail '32-bit x86 requires SSE2'
+            echo 386 ;;
+        i386|i486|i586|i686)
+            grep -Eq '(^|[[:space:]])sse2([[:space:]]|$)' /proc/cpuinfo ||
+                fail '32-bit x86 requires SSE2'
+            echo 386 ;;
+        mipsel|mipsle) echo mipsle ;;
+        mips|mipsbe)
+            case "$(elf_header)" in
+                7f454c46??01) echo mipsle ;;
+                7f454c46??02) echo mipsbe ;;
+                *) fail 'cannot determine MIPS ELF byte order' ;;
+            esac ;;
+        *) fail "unsupported CPU: $cpu" ;;
+    esac
+}
+
+fetch() {
+    curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 20 \
+        --max-time 240 --retry 2 "$1" -o "$2" || fail "download failed: $1"
+}
+
+checksum() {
+    sum=$(sha256sum "$1") || return 1
+    printf '%s\n' "${sum%% *}"
+}
+
+verify() {
+    expected=$(awk -v name="$1" '$2 == name {print $1}' "$work/SHA256SUMS")
+    case "$expected" in *[!0-9a-fA-F]*) fail "invalid SHA256 entry for $1" ;; esac
+    [ "${#expected}" -eq 64 ] || fail "missing or invalid SHA256 entry for $1"
+    [ "$(checksum "$work/$1")" = "$expected" ] || fail "SHA256 mismatch for $1"
+}
+
+# Preserve trailing newlines so foreign symlink targets cannot match our markers.
+lock_target() {
+    readlink -n "$1" 2>/dev/null && printf ':'
+}
+
+find_flock() {
+    flock_uses_busybox=0
+    if command -v flock >/dev/null 2>&1; then return 0; fi
+    busybox --list 2>/dev/null | grep -Fxq flock || return 1
+    flock_uses_busybox=1
+}
+
+try_flock() {
+    if [ "$flock_uses_busybox" = 1 ]; then busybox flock -n "$1"; else flock -n "$1"; fi
+}
+
+lock_installer() {
+    lock_root="$prefix/var/lock"
+    lock_namespace=.axui-install-v1
+    marker_target="$lock_namespace/axui-install.lock"
+    lock_path="$lock_root/axui-install.lock"
+    if ! find_flock; then
+        if [ "$uninstall" = 1 ]; then
+            # Keep offline uninstall compatible with older installers. mkdir
+            # excludes all owners, but cannot prove a newer marker is stale.
+            legacy_lock=1
+            mkdir -p "$lock_root"
+            mkdir "$lock_path" 2>/dev/null || fail 'installer lock is in use or unrecognized'
+            lock="$lock_path"
+            return
+        fi
+        # The package manager serializes its own writes. Do not start a
+        # release transaction or open its gate until flock is available.
+        if [ "$platform" = openwrt ]; then install_openwrt_packages flock; else install_entware_packages flock; fi
+        find_flock || fail 'flock is still unavailable after package setup'
+    fi
+    [ ! -L "$lock_root/$lock_namespace" ] && [ ! -L "$lock_root/$marker_target" ] ||
+        fail 'unsupported installer lock path'
+    mkdir -p "$lock_root/$marker_target"
+    # Never unlink the inode used by flock. The link at the old mkdir path
+    # keeps older installers and daemons out until this transaction is done.
+    exec 9< "$lock_root/$lock_namespace"
+    try_flock 9 || fail 'installer lock is in use or unavailable'
+    target=$(lock_target "$lock_path" || :)
+    if [ "$target" != "$marker_target:" ]; then
+        # A config migration points straight at the gate. If we hold flock,
+        # only an interrupted migration could have left this marker.
+        if [ "$target" = "$lock_namespace:" ]; then rm -f "$lock_path"; fi
+        ln -s "$marker_target" "$lock_root/" 2>/dev/null ||
+            fail 'installer lock is in use or unrecognized'
+    fi
+    lock="$lock_path"
+}
+
+unlock_installer() {
+    if [ "$legacy_lock" = 1 ]; then
+        rmdir "$lock" || return 1
+        lock=
+        return
+    fi
+    rm -f "$lock" || return 1
+    lock=
+    exec 9<&-
+}
+
+# Retry only from preflight, before touching service state or installed files.
+retry_release_bootstrap() {
+    printf 'AxUI: %s\n' "$1" >&2
+    [ "$bootstrap_retry" != 1 ] || exit 1
+    # Older releases do not ship a separately checksummed bootstrap.
+    awk '$2 == "bootstrap.sh" {found = 1} END {exit !found}' "$work/SHA256SUMS" || exit 1
+    printf 'AxUI: retrying with the bootstrap from release %s\n' "$tag" >&2
+    fetch "$base/bootstrap.sh" "$work/bootstrap.sh"
+    verify bootstrap.sh
+    # Free candidate space before the child downloads and stages its own files.
+    rm -rf "$work/payload" || fail 'could not remove the first staged payload'
+    if [ -n "$asset" ]; then
+        rm -f "$work/$asset" || fail 'could not remove the first candidate binary'
+    fi
+
+    set -- --version "$tag"
+    if [ -n "$expected_current" ]; then set -- "$@" --expect-current "$expected_current"; fi
+    if [ -n "$expected_variant" ]; then set -- "$@" --expect-variant "$expected_variant"; fi
+    if [ "$require_guard" = 1 ]; then set -- "$@" --require-guard; fi
+    if [ "$legacy_optout" = 1 ]; then set -- "$@" --without-trusttunnel; fi
+    # The fallback takes its own installer lock and revalidates installed state.
+    unlock_installer || fail 'could not release installer lock for fallback'
+    if AXUI_BOOTSTRAP_RETRY=1 sh -s -- "$@" < "$work/bootstrap.sh"; then exit 0; fi
+    exit 1
+}
+
+# Only use package managers from the validated native OpenWrt root.
+install_openwrt_packages() (
+    if [ -x "$prefix/usr/bin/apk" ]; then
+        manager="$prefix/usr/bin/apk"
+        kind=apk
+    elif [ -x "$prefix/sbin/apk" ]; then
+        manager="$prefix/sbin/apk"
+        kind=apk
+    elif [ -x "$prefix/bin/opkg" ]; then
+        manager="$prefix/bin/opkg"
+        kind=opkg
+    else
+        fail "missing OpenWrt dependencies ($*); no native apk or opkg found"
+    fi
+    # Never resolve an isolated installation's manager to the host via a symlink.
+    if [ "$prefix" != / ]; then
+        path=${manager#"$prefix"/}
+        while [ "$path" != . ]; do
+            [ ! -L "$prefix/$path" ] || fail "unsupported symlink package manager path: $path"
+            case "$path" in */*) path=${path%/*} ;; *) path=. ;; esac
+        done
+        if [ "$kind" = opkg ]; then
+            [ -f "$prefix/etc/opkg.conf" ] && [ ! -L "$prefix/etc/opkg.conf" ] ||
+                fail 'isolated OpenWrt opkg needs its own etc/opkg.conf'
+        fi
+    fi
+    package_command() {
+        if [ "$prefix" != / ]; then
+            case "$kind" in
+                apk) set -- --root "$prefix" "$@" ;;
+                # Offline opkg does not load the firmware's main config by default.
+                opkg) set -- --offline-root "$prefix" --conf-file "$prefix/etc/opkg.conf" "$@" ;;
+            esac
+        fi
+        "$manager" "$@"
+    }
+    missing=
+    for package do
+        if [ "$kind" = apk ]; then
+            package_command info -e "$package" >/dev/null 2>&1 && continue
+        else
+            installed=$(package_command list-installed "$package") || fail 'could not query OpenWrt opkg packages'
+            printf '%s\n' "$installed" | grep -q "^$package - " && continue
+        fi
+        missing="$missing $package"
+    done
+    [ -n "$missing" ] || return 0
+    package_command update || fail "could not refresh OpenWrt $kind package indexes"
+    # Package names come only from the fixed lists below.
+    set -- $missing
+    if [ "$kind" = apk ]; then
+        package_command add "$@" || fail "could not install OpenWrt packages: $*"
+    else
+        package_command install "$@" || fail "could not install OpenWrt packages: $*"
+    fi
+)
+
+native_tproxy_tools_ready() {
+    "$guard4" -t mangle -S >/dev/null 2>&1 &&
+        "$guard4" -t mangle -j TPROXY -h 2>&1 | grep -q -- '--on-port'
+}
+
+ensure_openwrt_firewall_tools() {
+    set --
+    restore="$prefix/$firewall_path/iptables-restore"
+    if [ ! -x "$guard4" ] || [ ! -x "$restore" ]; then
+        for tool in "$guard4" "$restore"; do
+            if [ -x "$tool" ] && ! "$tool" --version | grep -q '(nf_tables)'; then
+                fail 'OpenWrt iptables or iptables-restore is missing for the installed backend; repair that backend manually'
+            fi
+        done
+        set -- iptables-nft
+    fi
+    if ! "$guard4" -t nat -S >/dev/null 2>&1; then
+        if [ ! -x "$guard4" ] || "$guard4" --version | grep -q '(nf_tables)'; then
+            set -- "$@" kmod-nft-nat
+        fi
+    fi
+    if [ "$planned_udp" = 1 ] && ! native_tproxy_tools_ready; then
+        set -- "$@" iptables-mod-tproxy
+    fi
+    if [ "$#" -ne 0 ]; then install_openwrt_packages "$@"; fi
+    verify_openwrt_tproxy_tools
+}
+
+verify_openwrt_tproxy_tools() {
+    if [ "$planned_udp" = 1 ]; then
+        native_tproxy_tools_ready || fail 'OpenWrt TPROXY tools unavailable; check the firmware and its packet-filter modules'
+    fi
+}
+
+# Retry only lock contention. Reopen stdin for each try, including restore.
+firewall_probe() {
+    probe_input=$1
+    shift
+    probe_attempts=4
+    while ! firewall_error=$(LC_ALL=C "$@" < "$probe_input" 2>&1 >/dev/null); do
+        case "$firewall_error" in
+            *'Another app is currently holding the xtables lock.'*)
+                probe_attempts=$((probe_attempts - 1))
+                [ "$probe_attempts" -gt 0 ] || return 2
+                sleep 1
+                ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+install_entware_packages() {
+    [ -x "$prefix/bin/opkg" ] || fail "opkg is required to install $*"
+    "$prefix/bin/opkg" update && "$prefix/bin/opkg" install "$@" || fail "cannot install Entware $*"
+}
+
+ensure_firewall_tools() {
+    if [ "$platform" = openwrt ]; then
+        ensure_openwrt_firewall_tools
+    elif [ ! -x "$prefix/sbin/iptables" ] || [ ! -x "$prefix/sbin/iptables-restore" ]; then
+        install_entware_packages iptables
+    fi
+    [ -x "$prefix/$firewall_path/iptables" ] && [ -x "$prefix/$firewall_path/iptables-restore" ] || fail 'iptables tools are missing'
+    if firewall_probe /dev/null "$prefix/$firewall_path/iptables" -t nat -S; then
+        if [ -n "$firewall_error" ]; then printf '%s\n' "$firewall_error" >&2; fi
+    else
+        [ "$?" -ne 2 ] || fail 'xtables lock remained busy during the IPv4 NAT check; retry the update'
+        if [ -n "$firewall_error" ]; then printf '%s\n' "$firewall_error" >&2; fi
+        fail 'IPv4 NAT unavailable; check the firmware Netfilter component'
+    fi
+}
+
+lock_service_gate() {
+    [ ! -L "$state/$service_lock_namespace" ] && [ ! -L "$state/$service_marker_target" ] || return 1
+    mkdir -p "$state/$service_marker_target" || return 1
+    # Keep the flock inode in place, even when removing the compatibility marker.
+    exec 8< "$state/$service_lock_namespace"
+    try_flock 8
+}
+
+recover_current_service_lock() (
+    # Do not keep the service gate held while fetching or staging the release.
+    lock_service_gate || return 0
+    [ "$(lock_target "$service_lock_path" || :)" = "$service_marker_target:" ] || return 0
+    rm -f "$service_lock_path"
+)
+
+recover_service_lock() {
+    # Older installers published their marker from the staging directory while
+    # holding the installer gate. Leave their payload and backups alone.
+    service_lock_target=$(lock_target "$service_lock_path" || :)
+    case "$service_lock_target" in
+        "$service_marker_target:") recover_current_service_lock; return ;;
+        "$work_dir"/axui-release.??????/"$lock_namespace"/action.lock:) ;;
+        *) return 0 ;;
+    esac
+    staging_id=${service_lock_target#"$work_dir"/axui-release.}
+    staging_id=${staging_id%/"$lock_namespace"/action.lock:}
+    # Shell case wildcards also match slash; mktemp uses only alphanumerics.
+    case "$staging_id" in
+        *[!0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]*) return 0 ;;
+    esac
+    rm -f "$service_lock_path"
+}
+
+lock_service() {
+    if [ "$legacy_lock" = 1 ]; then
+        mkdir -p "$state"
+        mkdir "$service_lock_path" 2>/dev/null || fail 'service action already in progress'
+    else
+        lock_service_gate || fail 'service action already in progress or lock unavailable'
+        if [ "$(lock_target "$service_lock_path" || :)" != "$service_marker_target:" ]; then
+            ln -s "$service_marker_target" "$state/" 2>/dev/null || fail 'service action already in progress'
+        fi
+    fi
+    service_lock="$service_lock_path"
+    if [ "$legacy_lock" = 0 ]; then rm -f "$service_lock/owner"; fi
+    printf '%s\n' "$work" > "$service_lock/owner"
+}
+
+unlock_service() {
+    rm -f "$service_lock/owner" || return 1
+    if [ "$legacy_lock" = 1 ]; then
+        rmdir "$service_lock"
+    else
+        rm -f "$service_lock" && exec 8<&-
+    fi
+}
+
+# Each installed binary is controlled by the script installed alongside it.
+service_action() (
+    if [ "$platform" = openwrt ]; then
+        action=$1
+        if [ "$action" = check ]; then action=running; fi
+        set -- "$prefix/etc/rc.common" "$service" "$action"
+    else
+        set -- "$service" "$1"
+    fi
+    # The waiting shell retains both locks if the installer dies here, but
+    # the controller must not pass them on to a long-lived daemon.
+    status=0
+    AXUI_SERVICE_LOCK_TOKEN="$work" sh "$@" 8<&- 9<&- || status=$?
+    exit "$status"
+)
+
+# Match only the installer-owned rule. FORWARD leaves access to router services
+# and the replacement daemon's outbound connections available during startup.
+guard_rule() {
+    "$1" -w -t filter "$2" FORWARD -m comment --comment axui-release-guard -j DROP
+}
+
+# Try the checksum-verified candidate first. A downgrade without this flag can
+# use the installed release's snapshot. The actual guard policy still decides
+# whether an update may proceed.
+restore_autoload_guard() {
+    [ "$platform" = entware ] || return 0
+    [ -f "${config}.autoload-guard" ] && [ ! -L "${config}.autoload-guard" ] || return 0
+    module_status=0
+    module_output=$("$staged_binary" -autoload-update-guard -config "$config" -iptables "$guard4" 2>&1) || module_status=$?
+    [ "$module_status" = 0 ] && return 0
+    case "$module_status:$module_output" in
+        '2:flag provided but not defined: -autoload-update-guard'*)
+            if [ -x "$work/previous/$binary_path" ] &&
+                "$work/previous/$binary_path" -autoload-update-guard -config "$config" -iptables "$guard4" >/dev/null 2>&1; then
+                return 0
+            fi ;;
+    esac
+    echo 'AxUI: warning: could not restore the saved firmware module autoload guard; continuing with the forwarding guard policy' >&2
+    return 0
+}
+
+find_forwarding_guard() {
+    if [ -x "$guard4" ] && guard_rule "$guard4" -C >/dev/null 2>&1; then held4=1; fi
+    if [ ! -x "$guard6" ]; then
+        echo 'AxUI: warning: ip6tables unavailable; cannot check for an existing IPv6 forwarding guard. If an old guard remains, restore ip6tables and rerun the bootstrap.' >&2
+    elif guard_rule "$guard6" -C >/dev/null 2>&1; then
+        held6=1
+    fi
+}
+
+hold_forwarding() {
+    ipv6_forwarding=0
+    for control in /proc/sys/net/ipv6/conf/*/forwarding; do
+        if [ -r "$control" ] && [ "$(cat "$control")" = 1 ]; then
+            ipv6_forwarding=1
+            break
+        fi
+    done
+    if [ "$platform" = openwrt ]; then
+        for option in flow_offloading flow_offloading_hw; do
+            case "$(uci -q get "firewall.@defaults[0].$option" 2>/dev/null || :)" in
+                1|on|true|yes) fail 'disable OpenWrt flow offloading and reload the firewall before updating' ;;
+            esac
+        done
+        if nft list flowtable inet fw4 ft >/dev/null 2>&1; then
+            fail 'reload the OpenWrt firewall with flow offloading disabled before updating'
+        fi
+    fi
+    check_routing=1
+    added6=0
+    if [ "$ipv6_forwarding" = 1 ] && [ "$held6" = 0 ]; then
+        if [ -x "$guard6" ] && guard_rule "$guard6" -I; then
+            held6=1
+            added6=1
+        elif [ "$require_guard" = 1 ]; then
+            fail 'could not block IPv6 forwarding; service left unchanged'
+        else
+            echo 'AxUI: warning: could not block IPv6 forwarding; continuing without a confirmed IPv6 guard' >&2
+        fi
+    fi
+    if [ "$held4" = 0 ]; then
+        if guard_rule "$guard4" -I; then
+            held4=1
+        elif [ "$require_guard" = 1 ]; then
+            # Undo only the IPv6 guard installed by this attempt.
+            if [ "$added6" = 1 ]; then
+                release_forwarding || fail 'could not block IPv4 forwarding or remove the new IPv6 guard; service left unchanged'
+            fi
+            fail 'could not block IPv4 forwarding; service left unchanged'
+        else
+            echo 'AxUI: warning: could not block IPv4 forwarding; continuing without a confirmed IPv4 guard' >&2
+        fi
+    fi
+}
+
+# A failed deletion does not distinguish an absent rule from an xtables error.
+remove_forwarding_guard() {
+    delete_status=0
+    delete_error=$(LC_ALL=C guard_rule "$1" -D 2>&1) || delete_status=$?
+    if [ "$delete_status" = 0 ]; then return 0; fi
+    reason='could not verify that the rule is absent'
+    if rules=$("$1" -w -t filter -S FORWARD); then
+        if printf '%s\n' "$rules" | grep -Fxq \
+            -e '-A FORWARD -m comment --comment axui-release-guard -j DROP' \
+            -e '-A FORWARD -m comment --comment "axui-release-guard" -j DROP'; then
+            reason='rule is still present'
+        elif [ "$?" = 1 ] && [ "$delete_status" = 1 ]; then
+            # A listing can omit unsupported matches; only recover a missing-rule error.
+            case "$delete_error" in
+                *'Bad rule (does a matching rule exist in that chain?).') return 0 ;;
+            esac
+        fi
+    fi
+    printf 'AxUI: could not release IPv%s forwarding guard: %s\n' "$2" "$reason" >&2
+    if [ -n "$delete_error" ]; then printf '%s\n' "$delete_error" >&2; fi
+    return 1
+}
+
+release_forwarding() {
+    released4=0
+    release_result=0
+    if [ "$held4" = 1 ]; then
+        if remove_forwarding_guard "$guard4" 4; then
+            held4=0
+            released4=1
+        elif [ "${1:-}" = routed ]; then
+            # Routing is active; release the other family independently.
+            release_result=1
+        else
+            return 1
+        fi
+    fi
+    if [ "$held6" = 1 ]; then
+        if ! remove_forwarding_guard "$guard6" 6; then
+            # A failed uninstall will restart the old service. Reblock the
+            # family already released before that unprotected interval.
+            if [ "${1:-}" = uninstall ] && [ "$released4" = 1 ]; then
+                if guard_rule "$guard4" -I; then
+                    held4=1
+                else
+                    echo 'AxUI: could not restore the IPv4 forwarding guard before uninstall rollback' >&2
+                fi
+            fi
+            return 1
+        fi
+        held6=0
+    fi
+    return "$release_result"
+}
+
+start_release() {
+    service_action start || return 1
+    [ "$check_routing$held4$held6" != 000 ] || return 0
+    wait_for_interception "${1:-previous}"
+}
+
+wait_for_interception() {
+    attempts=5
+    while [ "$attempts" -gt 0 ]; do
+        # Apply can restore routing without rewriting the startup marker.
+        if [ "${1:-}" != running ] && [ -r "$state/startup-state" ]; then
+            case "$(cat "$state/startup-state")" in 'management-only '*) break ;; esac
+        fi
+        # Older controllers return at the DNS jump. The daemon restores the
+        # UDP chain before attaching any jumps, and attaches its jump last.
+        if "$guard4" -w -t nat -C PREROUTING -j AXUI_DNS >/dev/null 2>&1 &&
+            "$guard4" -w -t nat -C PREROUTING -j AXUI_TCP >/dev/null 2>&1; then
+            if [ "${1:-}" != previous ] && [ "$planned_udp" = 0 ]; then return 0; fi
+            if mangle=$("$guard4" -w -t mangle -S 2>/dev/null); then
+                if printf '%s\n' "$mangle" | grep -Fxq -- '-A PREROUTING -j AXUI_UDP'; then
+                    return 0
+                fi
+                if { [ "${1:-}" = previous ] || [ "$planned_udp" = unknown ]; } &&
+                    ! printf '%s\n' "$mangle" | grep -Fxq -- '-N AXUI_UDP'; then
+                    return 0
+                fi
+            fi
+        fi
+        attempts=$((attempts - 1))
+        if [ "$attempts" -gt 0 ]; then sleep 1; fi
+    done
+    echo 'AxUI: traffic interception is not active' >&2
+    return 1
+}
+
+managed_service() {
+    [ -f "$service" ] && [ ! -L "$service" ] && grep -Fxq "$marker" "$service"
+}
+
+valid_release_tag() {
+    case "$1" in ''|*[!0-9A-Za-z.-]*) return 1 ;; esac
+    printf '%s\n' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
+}
+
+release_field() {
+    [ -f "$prefix/$release_record" ] && [ ! -L "$prefix/$release_record" ] || return 0
+    awk -v field="$1" '$1 == field && NF == 2 {print $2}' "$prefix/$release_record"
+}
+
+# The installer lock protects the history read and the staged record moves with the binary.
+stage_release_record() {
+    previous_tag=$(release_field current)
+    previous_variant=$(release_field variant)
+    if [ "$previous_tag" = "$tag" ]; then
+        # Panel targets are tags; switching builds of one tag is a CLI action.
+        installed_variant=$previous_variant
+        previous_tag=$(release_field previous)
+        previous_variant=$(release_field previous_variant)
+        previous_variant=${previous_variant:-$installed_variant}
+    fi
+    if ! valid_release_tag "$previous_tag" || [ "$previous_variant" != micro ]; then previous_tag=; fi
+    mkdir -p "$work/payload/${release_record%/*}"
+    printf 'current %s\nprevious %s\nvariant micro\n' "$tag" "$previous_tag" > "$work/payload/$release_record"
+}
+
+backup_file() {
+    if [ -e "$prefix/$1" ] || [ -L "$prefix/$1" ]; then
+        [ -f "$prefix/$1" ] && [ ! -L "$prefix/$1" ] || fail "unsupported destination: $1"
+        mkdir -p "$work/previous/${1%/*}"
+        cp -p "$prefix/$1" "$work/previous/$1"
+    fi
+}
+
+install_payload() {
+    for path in $payload; do
+        mkdir -p "$prefix/${path%/*}" || return 1
+        mv -f "$work/payload/$path" "$prefix/$path" || return 1
+    done
+}
+
+restore_payload() {
+    for path in $payload; do
+        if [ -f "$work/previous/$path" ]; then
+            # Retain the original copy if a later path fails to restore.
+            staged="$work/payload/$path"
+            mkdir -p "${staged%/*}" && cp -p "$work/previous/$path" "$staged" &&
+                mv -f "$staged" "$prefix/$path" || return 1
+        else
+            rm -f "$prefix/$path" || return 1
+        fi
+    done
+}
+
+# Quote one shell word so a copy-pasted command keeps spaces and quotes.
+shell_quote() {
+    printf '%s\n' "$1" | awk 'BEGIN { q = sprintf("%c", 39) } {
+        gsub(q, q "\"" q "\"" q)
+        printf "%s%s%s", q, $0, q
+    }'
+}
+
+# The installed binary discovers the panel URL. A missing flag, empty result, or
+# undiscoverable interface must not undo the install or reveal command stderr.
+print_panel_access() {
+    url_status=0
+    url=$("$prefix/$binary_path" --url -config "$config" 2>/dev/null) || url_status=$?
+    if [ "$url_status" -eq 0 ]; then
+        case "$url" in
+            http://?*|https://?*) ;;
+            *) url_status=1 ;;
+        esac
+    fi
+    if [ "$url_status" -eq 0 ]; then
+        case "$url" in
+            *[[:space:]]*) url_status=1 ;;
+        esac
+    fi
+    if [ "$url_status" -eq 0 ]; then
+        printf 'Access URL: %s\n' "$url"
+    else
+        printf 'AxUI: could not determine the panel access URL; installation kept\n' >&2
+        url=
+    fi
+    printf 'Retrieve existing panel token: %s --key -config %s\n' \
+        "$(shell_quote "$prefix/$binary_path")" \
+        "$(shell_quote "$config")"
+    return 0
+}
+
+restore_autostart() {
+    [ "$platform" = openwrt ] && [ "$autostart_saved" = 1 ] || return 0
+    if [ "$was_enabled" = 1 ]; then service_action enable; else service_action disable; fi
+}
+
+save_autostart() {
+    [ "$platform" = openwrt ] || return 0
+    autostart_saved=1
+    if service_action enabled; then was_enabled=1; fi
+}
+
+finish() {
+    result=$?
+    trap - EXIT
+    keep_work=0
+    if [ "$replacing" = 1 ]; then
+        echo 'AxUI: restoring the previous installation' >&2
+        if [ "$platform" = openwrt ] && [ "$autostart_saved" = 0 ] && [ -f "$service" ]; then
+            service_action disable || { keep_work=1; result=1; }
+        fi
+        # Free the download before recreating staged files for rollback.
+        if [ -n "${asset:-}" ]; then rm -f "$work/$asset" || :; fi
+        if { [ "$start_attempted" = 1 ] && ! service_action stop; } || ! restore_payload; then
+            echo "AxUI: rollback failed; recovery files retained at $work" >&2
+            keep_work=1
+            result=1
+        fi
+    fi
+    if [ "$keep_work" = 0 ] && [ "$result" -ne 0 ] && [ -f "$service" ]; then
+        restore_autostart || { echo 'AxUI: could not restore service autostart state' >&2; result=1; }
+    fi
+    if [ "$restart_previous" = 1 ] && [ "$keep_work" = 0 ]; then
+        if start_release; then
+            release_forwarding routed || result=1
+        else
+            echo 'AxUI: previous service did not restore routing; check its status' >&2
+        fi
+    fi
+    if [ "$held4$held6" != 00 ]; then
+        echo 'AxUI: forwarding guard remains active; restore a working release from the LAN' >&2
+    fi
+    if [ -n "$service_lock" ]; then unlock_service || :; fi
+    if [ -n "$work" ] && [ "$keep_work" = 0 ]; then rm -rf "$work"; fi
+    if [ -n "$lock" ]; then unlock_installer || result=1; fi
+    exit "$result"
+}
+
+# The v1 marker is also used by the daemon to recognize stale owned hooks.
+owned_netfilter_hook() {
+    [ -f "$1" ] && [ ! -L "$1" ] && {
+        IFS= read -r hook_shebang && [ "$hook_shebang" = '#!/bin/sh' ] &&
+        IFS= read -r hook_marker && [ "$hook_marker" = '# axui-netfilter-hook-v1' ]
+    } < "$1"
+}
+
+uninstall_release() {
+    lock_service
+    hook=etc/ndm/netfilter.d/99-axui.sh
+    if [ ! -e "$service" ] && [ ! -L "$service" ] &&
+        [ ! -e "$prefix/$binary_path" ] && [ ! -L "$prefix/$binary_path" ]; then
+        if owned_netfilter_hook "$prefix/$hook"; then
+            if pidof axui >/dev/null 2>&1; then
+                fail 'unmanaged process is running; no files removed'
+            fi
+            rm -f "$prefix/$hook" || fail "could not remove $hook"
+        fi
+        echo 'AxUI: no managed installation found'
+        return
+    fi
+    managed_service || fail 'unmanaged installation; no files removed'
+    find_forwarding_guard
+    if [ "$platform" = entware ]; then
+        grep -Fq 'AXUI_SERVICE_LOCK_TOKEN' "$service" || fail 'init script does not support installer locking; no files removed'
+    fi
+    for path in $payload; do backup_file "$path"; done
+    save_autostart
+    if service_action check; then
+        restart_previous=1
+        service_action stop || fail 'service did not stop cleanly; no files removed'
+    elif pidof axui >/dev/null 2>&1; then
+        fail 'unmanaged process is running; no files removed'
+    fi
+    # Clean shutdown normally removed the hook. Include any owned leftover in
+    # the transaction so uninstall rollback also restores it.
+    if owned_netfilter_hook "$prefix/$hook"; then
+        backup_file "$hook"
+        payload="$payload $hook"
+    fi
+    if [ "$platform" = openwrt ]; then service_action disable || fail 'could not disable service autostart'; fi
+    replacing=1
+    for path in $payload; do rm -f "$prefix/$path" || fail "could not remove $path"; done
+    release_forwarding uninstall || fail 'could not release forwarding guard'
+    replacing=0
+    restart_previous=0
+    printf 'AxUI uninstalled. Settings retained in %s/etc/axui\n' "$prefix"
+}
+
+service="$prefix/$service_path"
+payload="$binary_path $service_path $release_record"
+# Reject linked ancestors too: an isolated root must never redirect writes.
+for path in $payload etc/axui/config.yaml; do
+    parent=$path
+    while [ "$parent" != . ]; do
+        [ ! -L "$prefix/$parent" ] || fail "unsupported symlink destination: $parent"
+        case "$parent" in */*) parent=${parent%/*} ;; *) parent=. ;; esac
+    done
+done
+if [ -e "$service" ] || [ -L "$service" ]; then
+    managed_service || fail 'existing init script is not managed by this installer'
+fi
+lock=
+legacy_lock=0
+work=
+service_lock=
+state="$prefix/var/run/axui"
+if [ "$prefix" = /opt ]; then state=/var/run/axui; fi
+service_lock_namespace=.axui-action-v1
+service_marker_target="$service_lock_namespace/action.lock"
+service_lock_path="$state/action.lock"
+replacing=0
+start_attempted=0
+was_running=0
+restart_previous=0
+autostart_saved=0
+was_enabled=0
+guard4="$prefix/$firewall_path/iptables"
+guard6="$prefix/$firewall_path/ip6tables"
+held4=0
+held6=0
+check_routing=0
+planned_udp=unknown
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+lock_installer
+if [ "$platform" = openwrt ]; then work_dir="$prefix/usr/share/axui"; else work_dir="$prefix/tmp"; fi
+mkdir -p "$work_dir"
+work_dir=$(cd "$work_dir" && pwd -P)
+if [ "$legacy_lock" = 0 ]; then recover_service_lock; fi
+work=$(mktemp -d "$work_dir/axui-release.XXXXXX")
+if [ "$uninstall" = 1 ]; then
+    uninstall_release
+    exit 0
+fi
+if [ -e "$prefix/$release_record" ] || [ -L "$prefix/$release_record" ]; then
+    valid_release_tag "$(release_field current)" && [ "$(release_field variant)" = micro ] ||
+        fail 'installed release record is not a supported Micro installation; no files replaced'
+fi
+if [ -n "$expected_current" ]; then
+    valid_release_tag "$expected_current" || fail 'invalid expected release version'
+    [ "$(release_field current)" = "$expected_current" ] || fail 'installed release changed or is not recorded'
+    if [ -n "$expected_variant" ]; then
+        [ "$(release_field variant)" = "$expected_variant" ] || fail 'installed variant changed or is not recorded'
+    fi
+fi
+
+for tool in curl sha256sum; do
+    command -v "$tool" >/dev/null 2>&1 || fail "missing dependency: $tool"
+done
+if [ -f "$prefix/etc/ssl/certs/ca-certificates.crt" ]; then
+    export CURL_CA_BUNDLE="$prefix/etc/ssl/certs/ca-certificates.crt"
+fi
+if [ -z "$version" ]; then
+    latest=$(curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 20 \
+        --max-time 30 --retry 2 "$release_page/latest" -o /dev/null -w '%{url_effective}') ||
+        fail 'could not find the latest published release'
+    case "$latest" in
+        "$release_page/tag/"*) version=${latest#"$release_page/tag/"} ;;
+        *) fail 'unexpected latest release URL' ;;
+    esac
+    printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+        fail 'latest release is not a stable version'
+fi
+tag="v${version#v}"
+valid_release_tag "$tag" || fail 'invalid release version'
+base="$releases/$tag"
+fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
+asset=
+arch=$(architecture) || retry_release_bootstrap 'could not select the release architecture'
+asset="axui-micro-linux-$arch"
+names="$asset $controller"
+if [ "$platform" = entware ]; then names="$names install.sh"; fi
+for name in $names; do
+    fetch "$base/$name" "$work/$name"
+    verify "$name"
+    case "$name" in
+        "$asset") binary_sha=$expected ;;
+        "$controller") controller_sha=$expected ;;
+    esac
+done
+grep -Fxq "$marker" "$work/$controller" || retry_release_bootstrap 'release controller is not managed by this installer'
+
+config="$prefix/etc/axui/config.yaml"
+config_source="$config"
+if [ ! -f "$config" ]; then
+    if [ "$platform" = openwrt ]; then
+        printf 'schema_version: 1\napi:\n  token_file: %s/etc/axui/token\nlan:\n  interface: br-lan\n' "${prefix%/}" > "$work/config.yaml"
+    else
+        printf 'schema_version: 1\n' > "$work/config.yaml"
+    fi
+    # Keep fresh configurations compatible with earlier Micro releases.
+    printf 'geoip:\n  databases:\n    - {id: dbip, enabled: false}\n' >> "$work/config.yaml"
+    config_source="$work/config.yaml"
+fi
+chmod 755 "$work/$asset"
+candidate_plan() {
+    # Older dry-runs can print credentials. Retain only the firewall section
+    # for candidates that require the DNAT conntrack match.
+    { "$1" -dry-run -config "$2" 2>/dev/null && printf '\n# AxUI validation complete\n'; } |
+        awk -v file="$work/candidate-firewall" '
+            BEGIN { printf "%s", "" > file }
+            $0 == "# iptables-restore --noflush" { firewall = 1; next }
+            $0 == "# jumps" { firewall = 0; jumps = 1 }
+            firewall && /^(\*(nat|mangle|filter)$|:|-A |COMMIT$)/ {
+                print > file
+                if ($0 ~ / --ctstate DNAT /) dnat = 1
+            }
+            jumps && /^iptables[[:space:]].*[[:space:]]-j[[:space:]]+AXUI_UDP[[:space:]]*$/ { udp = 1 }
+            END {
+                if ($0 != "# AxUI validation complete") exit 1
+                if (!dnat) {
+                    close(file)
+                    printf "%s", "" > file
+                }
+                if (jumps) print udp + 0
+                else print "unknown"
+            }'
+}
+
+verify_candidate_firewall() {
+    [ -s "$work/candidate-firewall" ] || return 0
+    firewall_probe "$work/candidate-firewall" "$prefix/$firewall_path/iptables-restore" --noflush --test && return 0
+    [ "$?" -ne 2 ] || fail 'xtables lock remained busy during candidate firewall preflight; retry the update'
+    fail 'candidate firewall preflight failed; check the IPv4 conntrack match and iptables-restore --test support'
+}
+
+refresh_candidate_plan() {
+    # A concurrent Apply may have changed the config before the old daemon stopped.
+    current_sha=$(checksum "$config") || return 1
+    if [ "$current_sha" != "$config_sha" ]; then
+        planned_udp=$(candidate_plan "$staged_binary" "$config") || return 1
+        config_sha=$current_sha
+    fi
+}
+
+config_sha=$(checksum "$config_source") || fail 'could not read configuration for validation'
+planned_udp=$(candidate_plan "$work/$asset" "$config_source") ||
+    retry_release_bootstrap 'candidate binary or configuration failed validation'
+
+if [ -e "$service" ] || [ -L "$service" ]; then
+    managed_service || fail 'existing init script is not managed by this installer'
+fi
+
+if [ "$platform" = entware ]; then
+    # Historical release installers default to fetching the external client.
+    sh "$work/install.sh" --prefix "$work/payload" --binary "$work/$asset" --without-trusttunnel ||
+        retry_release_bootstrap 'could not stage release files'
+else
+    mkdir -p "$work/payload/${binary_path%/*}"
+    cp "$work/$asset" "$work/payload/$binary_path"
+    chmod 755 "$work/payload/$binary_path"
+fi
+staged_binary="$work/payload/$binary_path"
+[ -f "$staged_binary" ] && [ ! -L "$staged_binary" ] && [ -x "$staged_binary" ] ||
+    retry_release_bootstrap 'installer did not stage an executable binary'
+[ "$(checksum "$staged_binary")" = "$binary_sha" ] || fail 'staged binary differs from the verified release'
+mkdir -p "$work/payload/etc/init.d"
+chmod 755 "$work/$controller"
+cp -p "$work/$controller" "$work/payload/$service_path"
+[ "$(checksum "$work/payload/$service_path")" = "$controller_sha" ] ||
+    fail 'staged controller differs from the verified release'
+
+ensure_firewall_tools
+lock_service
+if [ "$config_source" = "$config" ]; then
+    refresh_candidate_plan || fail 'configuration changed and failed candidate validation'
+    if [ "$platform" = openwrt ]; then verify_openwrt_tproxy_tools; fi
+fi
+verify_candidate_firewall
+if [ -f "$service" ]; then save_autostart; fi
+if [ -f "$service" ] && service_action check; then was_running=1; fi
+if [ "$was_running" = 0 ] && pidof axui >/dev/null 2>&1; then
+    fail 'stop the existing unmanaged AxUI process before installing'
+fi
+stage_release_record
+changed=0
+for path in $payload; do
+    backup_file "$path"
+    if ! cmp -s "$work/payload/$path" "$prefix/$path"; then changed=1; fi
+    case "$path" in
+        bin/*|usr/bin/*|etc/init.d/*) if [ ! -x "$prefix/$path" ]; then changed=1; fi ;;
+    esac
+done
+if [ "$config_source" != "$config" ]; then
+    mkdir -p "${config%/*}"
+    # Avoid overwriting a configuration created while the release was downloading.
+    (set -C; cat "$config_source" > "$config") || fail 'could not create initial configuration'
+fi
+if [ -f "$service" ]; then
+    # A previous failed transaction may have deliberately left these rules in place.
+    # Same-version healthy reruns stay no-ops and do not touch autoload.
+    guard_needed=0
+    if [ "$changed" = 1 ] || [ "$was_running" = 0 ]; then guard_needed=1; fi
+    if [ "$guard_needed" = 1 ]; then restore_autoload_guard; fi
+    find_forwarding_guard
+    if [ "$guard_needed" = 1 ]; then hold_forwarding; fi
+fi
+if [ "$changed" = 1 ] && [ "$was_running" = 1 ]; then
+    restart_previous=1
+    service_action stop || fail 'previous service did not stop cleanly'
+fi
+validated_sha=$config_sha
+refresh_candidate_plan || fail 'configuration changed and failed candidate validation'
+# Apply can still race the shutdown. Recheck without running a package manager
+# while the old service is stopped; failure restarts it without replacing files.
+if [ "$platform" = openwrt ]; then verify_openwrt_tproxy_tools; fi
+if [ "$validated_sha" != "$config_sha" ]; then verify_candidate_firewall; fi
+if [ "$changed" = 1 ]; then
+    replacing=1
+    install_payload || fail 'could not install staged files'
+    start_attempted=1
+    start_release candidate || fail 'new service failed to start with routing'
+    if [ "$platform" = openwrt ] && [ "$autostart_saved" = 0 ]; then
+        service_action enable || fail 'could not enable service autostart'
+    fi
+    restart_previous=0
+    replacing=0
+elif [ "$was_running" = 0 ]; then
+    start_release candidate || fail 'service failed to start with routing'
+else
+    wait_for_interception running || fail 'running service does not have active routing'
+fi
+release_forwarding routed || fail 'could not release forwarding guard'
+printf 'AxUI %s (%s) installed. Configuration: %s\n' "$tag" "$asset" "$config"
+print_panel_access
+)

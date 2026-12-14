@@ -1,0 +1,345 @@
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import { api } from './api'
+import { ApiError } from './apiError'
+import { dnsUpstreamsIncomplete } from './dnsSettings'
+import { t } from './i18n'
+import type { Config, Device, Status } from './types'
+
+// All screens edit this shared draft; Apply sends it in one daemon reload.
+const state = reactive({
+  config: null as Config | null,
+  saved: '',
+  status: null as Status | null,
+  statusError: '',
+  devices: [] as Device[],
+  applying: false,
+  error: '',
+  // Set when the daemon refused Apply because it changes panel access without the token.
+  tokenRequired: false,
+})
+const appliedConfig = computed(() => (state.saved ? (JSON.parse(state.saved) as Config) : null))
+let statusRequest = 0
+let statusSettled = 0
+let devicesRequest = 0
+let pendingConfig: Promise<void> | undefined
+let configGeneration = 0
+let pendingApply: Promise<void> | undefined
+let draftSession = 0
+
+const invalidDNSUpstreams = computed(() => state.config !== null && dnsUpstreamsIncomplete(
+  state.config.dns.upstreams,
+  state.saved ? (JSON.parse(state.saved) as Config).dns.upstreams : [],
+))
+
+export const authed = ref<boolean | null>(null)
+
+// The serialized draft and the local identities it held when it was sent.
+type DraftRequest = { sent: string }
+
+// The Apply refused for lack of the panel token, kept so a token confirmation
+// commits exactly what the user applied. Set together with state.tokenRequired.
+const refused = shallowRef<DraftRequest>()
+
+// Counts returns of the draft to its saved state. An Apply whose refusal
+// arrives after such a return no longer describes what the user wants to
+// confirm, even if newer edits made the draft dirty again.
+let cleanGeneration = 0
+
+function setRefused(request: DraftRequest | undefined) {
+  refused.value = request
+  state.tokenRequired = request !== undefined
+}
+
+// Remove a one-shot token from an error before the shell or a dialog shows it.
+function withoutToken(e: unknown, token: string | undefined): unknown {
+  if (!token || !(e instanceof Error) || !e.message.includes(token)) return e
+  const message = e.message.replaceAll(token, '[redacted]')
+  return e instanceof ApiError ? new ApiError(e.status, message, e.code) : new Error(message)
+}
+
+// Send one draft snapshot and reconcile the reply with edits made meanwhile.
+// oneShotToken authorizes only this write after a panel access refusal.
+function sendDraft(request: DraftRequest, oneShotToken?: string): Promise<void> {
+  const { sent } = request
+  const snapshot = JSON.parse(sent) as Config
+  const sessionAtApply = draftSession
+  const cleanAtSend = cleanGeneration
+  const applyingSaved = sent === state.saved
+  // A read started before this write cannot establish a post-Apply baseline.
+  configGeneration++
+  pendingConfig = undefined
+  state.applying = true
+  state.error = ''
+  // Send the same snapshot we use to check for edits when the response arrives.
+  pendingApply = api.saveConfig(snapshot, oneShotToken).then((result) => {
+    if (sessionAtApply !== draftSession) return
+    setRefused(undefined)
+    const cfg = normalize(result)
+    const unchanged = JSON.stringify(state.config) === sent
+    state.saved = JSON.stringify(cfg)
+    if (unchanged) {
+      state.config = cfg
+    } else if (state.config) {
+      rebaseDraft(state.config, snapshot, cfg)
+    }
+    void store.refreshStatus().catch(() => {}) // A failed refresh is not a failed save.
+  }).catch((raw) => {
+    const e = withoutToken(raw, oneShotToken)
+    if (sessionAtApply === draftSession) {
+      state.error = e instanceof ApiError && e.status === 409 ? t('settings.staleConfig') : (e as Error).message
+      // A token retry keeps the prompt and the refused snapshot whatever the outcome.
+      // Reverting a dirty draft leaves nothing to confirm; an explicit Apply of an
+      // unchanged configuration still needs confirmation if the daemon requests it.
+      const confirmable = panelTokenRefusal(e) && cleanGeneration === cleanAtSend && (applyingSaved || store.dirty.value)
+      if (oneShotToken === undefined) setRefused(confirmable ? request : undefined)
+    }
+    throw e
+  }).finally(() => {
+    if (sessionAtApply !== draftSession) return
+    pendingApply = undefined
+    state.applying = false
+  })
+  return pendingApply
+}
+
+// The daemon refused an Apply because it changes panel access without the token.
+// Other 403 responses, such as the address guard, cannot be fixed by a token.
+export function panelTokenRefusal(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 403 && e.code === 'panel_token_required'
+}
+
+// Records whether the current session entered from a trusted network.
+export const session = reactive({ trusted: false, network: '', ip: '' })
+
+// Fill optional collections in place so draft editors can mutate them safely.
+// Null is inherit, same as omission. Do not invent an empty system object: that
+// would make an untouched older config differ from the saved baseline.
+export function normalize(c: Config): Config {
+  c.connections ??= []
+  c.groups ??= []
+  c.networks ??= []
+  c.clients ??= []
+  c.dns.upstreams ??= []
+  for (const g of c.groups) g.entries ??= []
+  c.filters ??= { sources: [], exceptions: [] }
+  c.filters.sources ??= []
+  c.filters.exceptions ??= []
+  c.geoip ??= { databases: [] }
+  c.geoip.databases ??= []
+  if (c.system == null || c.system.memory_limit_mib == null) {
+    if (c.system) delete c.system.memory_limit_mib
+    if (!c.system || Object.keys(c.system).length === 0) delete c.system
+  }
+  return c
+}
+
+// Serialize config reads because opaque revisions can establish equality, not
+// order. Polls share outstanding work; an explicit load gets a fresh read.
+function readConfig(load: boolean): Promise<void> {
+  if (!load && pendingConfig) return pendingConfig
+  const sessionAtRead = draftSession
+  const generation = configGeneration
+  const current = () => sessionAtRead === draftSession && generation === configGeneration
+  const read = async () => {
+    if (!current()) return
+    let result: Config
+    try {
+      result = await api.config()
+    } catch (e) {
+      if (current()) throw e
+      return
+    }
+    if (!current()) return
+    const applied = appliedConfig.value
+    if (!load && result.revision !== undefined && result.revision === applied?.revision) return
+    const cfg = normalize(result)
+    const saved = JSON.stringify(cfg)
+    if (!load && saved === state.saved) return
+    // A dirty draft keeps its own base: only a successful Apply can rebase it.
+    if (!store.dirty.value) state.config = cfg
+    state.saved = saved
+    if (load) {
+      state.error = ''
+      authed.value = true
+      void store.refreshStatus().catch(() => {}) // refreshStatus exposes the warning.
+      void store.refreshDevices().catch(() => {})
+    }
+  }
+  // Do not sample config while a PUT is in flight. Its reply describes that
+  // particular commit, not necessarily the latest config a GET can observe.
+  const after = pendingConfig ?? pendingApply
+  const pending = (after ? after.then(read, read) : read()).finally(() => {
+    if (pendingConfig === pending) pendingConfig = undefined
+  })
+  return pendingConfig = pending
+}
+
+// Keep the canonical fields unless the user edited them after send. If both
+// sides changed a field differently, leave the whole draft on its old token.
+function rebaseDraft(draft: Config, sent: Config, canonical: Config) {
+  const keys = new Set([...Object.keys(sent), ...Object.keys(canonical)] as (keyof Config)[])
+  const adopt: (keyof Config)[] = []
+  for (const key of keys) {
+    if (key === 'revision') continue
+    const base = JSON.stringify(sent[key])
+    const saved = JSON.stringify(canonical[key])
+    if (saved === base) continue
+    const edited = JSON.stringify(draft[key])
+    if (edited === base) adopt.push(key)
+    else if (edited !== saved) return
+  }
+  for (const key of adopt) {
+    if (Object.hasOwn(canonical, key)) Reflect.set(draft, key, canonical[key])
+    else Reflect.deleteProperty(draft, key)
+  }
+  if (canonical.revision === undefined) delete draft.revision
+  else draft.revision = canonical.revision
+}
+
+// Owns the editable draft, last saved snapshot, and daemon status.
+export const store = {
+  state,
+  dirty: computed(() => state.config !== null && JSON.stringify(state.config) !== state.saved),
+  applied: appliedConfig,
+  invalidDNSUpstreams,
+
+  validateDraftEdit(candidate: Config) {
+    return api.validateConfig(candidate)
+  },
+
+  // Replace only the draft; the saved snapshot remains the dirty-state baseline.
+  setDraft(c: Config) {
+    if (state.applying) return
+    // Backup previews may omit the runtime token; staging one is still an edit
+    // to the current draft, not permission to overwrite a newer saved config.
+    const revision = state.config?.revision
+    if (revision !== undefined) c.revision = revision
+    state.config = normalize(c)
+    state.error = ''
+  },
+
+  // Explicit logout clears private snapshots and invalidates their pending replies.
+  resetDraft() {
+    draftSession++
+    pendingConfig = undefined
+    pendingApply = undefined
+    devicesRequest++
+    statusSettled = ++statusRequest
+    state.applying = false
+    state.config = null
+    state.saved = ''
+    state.error = ''
+    setRefused(undefined)
+    state.status = null
+    state.statusError = ''
+    state.devices = []
+  },
+
+  load() {
+    return readConfig(true)
+  },
+
+  async loadSession(open = false) {
+    const sessionAtLoad = draftSession
+    const s = await api.session(open)
+    if (sessionAtLoad !== draftSession) return s
+    session.trusted = s.trusted
+    session.network = s.network ?? ''
+    session.ip = s.ip
+    return s
+  },
+
+  async refreshStatus() {
+    const request = ++statusRequest
+    try {
+      const status = await api.status()
+      if (request < statusSettled) return
+      statusSettled = request
+      state.status = status
+      state.statusError = ''
+    } catch (e) {
+      if (request > statusSettled) {
+        statusSettled = request
+        state.statusError = e instanceof Error ? e.message : String(e)
+      }
+      throw e
+    }
+  },
+
+  async refreshDevices() {
+    const request = ++devicesRequest
+    const devices = await api.devices()
+    // A response that started earlier must not overwrite a newer snapshot.
+    if (request !== devicesRequest) return
+    state.devices = devices
+  },
+
+  // Pull background commits into the panel.
+  syncConfig() {
+    return readConfig(false)
+  },
+
+  // Advance the saved baseline on success, without overwriting edits made after send.
+  apply(): Promise<void> {
+    if (pendingApply) return pendingApply
+    if (!state.config || state.applying) return Promise.resolve()
+    if (invalidDNSUpstreams.value) return Promise.reject(new Error(t('settings.dnsUpstreamsRequired')))
+    return sendDraft({ sent: JSON.stringify(state.config) })
+  },
+
+  // Send the refused snapshot again with a one-shot token. Edits made after
+  // that Apply stay in the draft, and no session is created, so the next
+  // protected change asks again.
+  applyWithToken(token: string): Promise<void> {
+    if (pendingApply) return pendingApply
+    if (!refused.value) return Promise.reject(new Error('no refused Apply to confirm'))
+    return sendDraft(refused.value, token.trim())
+  },
+
+  // Close the token prompt; the draft stays for later Apply or Discard.
+  cancelTokenPrompt() {
+    setRefused(undefined)
+  },
+
+  // Restore a fresh copy of the last saved configuration.
+  discard() {
+    if (state.applying) return
+    if (state.saved) state.config = JSON.parse(state.saved)
+    state.error = ''
+    setRefused(undefined)
+  },
+}
+
+// A confirmation belongs to unsaved edits: once the draft matches the saved
+// configuration again, drop it so a later edit cannot revive it.
+watch(store.dirty, (dirty) => {
+  if (dirty) return
+  cleanGeneration++
+  setRefused(undefined)
+}, { flush: 'sync' })
+
+// Resolve built-in and configured targets, preserving unknown IDs for display.
+export function targetLabel(id: string | undefined): string {
+  if (!id) return '—'
+  if (id === 'direct') return t('target.direct')
+  if (id === 'block') return t('target.block')
+  const c = state.config?.connections?.find((x) => x.id === id)
+  return c ? c.name || c.id : id
+}
+
+// New choices exclude disabled profiles. The current reference stays visible.
+export function selectableConnections(current?: string | null) {
+  return (state.config?.connections ?? [])
+    .filter((connection) => !connection.disabled || connection.id === current)
+    .map((connection) => ({
+      value: connection.id,
+      label: connection.disabled ? t('groups.disabledChoice', { name: connection.name || connection.id }) : connection.name || connection.id,
+    }))
+}
+
+export function selectableTargets(current?: string | null, allowBlock = true) {
+  const options = selectableConnections(current)
+  options.push({ label: t('target.direct'), value: 'direct' })
+  if (allowBlock) options.push({ label: t('target.block'), value: 'block' })
+  return options
+}

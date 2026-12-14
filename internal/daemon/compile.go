@@ -1,0 +1,116 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+
+	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
+	"golang.org/x/sys/unix"
+)
+
+// compileLocked compiles configuration and writes local rule-sets while d.mu
+// is held. sing-box loads the files at startup and watches subsequent changes.
+func (d *Daemon) compileLocked(protected []netip.Prefix) (compile.Output, error) {
+	topology := d.topology
+	topology.ProtectedPrefixes = protected
+	out, err := d.compileRuntimeConfigLocked(d.cfg, topology, d.ndms.acceptedFor(d.cfg), d.currentScopeGuard())
+	if err != nil {
+		return out, err
+	}
+	return out, d.publishCompiledLocked(out)
+}
+
+func (d *Daemon) compileConfigLocked(cfg *model.Config, topology netfilter.Topology, routing ndmsRouting) (compile.Output, error) {
+	return d.compileWithTopologyLocked(cfg, topology, routing, nil, compile.ScopeGuardNone)
+}
+
+func (d *Daemon) compileRuntimeConfigLocked(cfg *model.Config, topology netfilter.Topology, routing ndmsRouting, guard compile.ScopeGuard) (compile.Output, error) {
+	return d.compileWithTopologyLocked(cfg, topology, routing, d.installedScope.OpenWrtScope, guard)
+}
+
+func (d *Daemon) compileWithTopologyLocked(cfg *model.Config, topology netfilter.Topology, routing ndmsRouting, acceptedScope *netfilter.OpenWrtScopePlan, guard compile.ScopeGuard) (compile.Output, error) {
+	ctx := d.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	geo, err := d.prepareGeoLocked(ctx, cfg)
+	if err != nil {
+		return compile.Output{}, err
+	}
+	return compile.Compile(compile.Input{
+		Config: cfg, Neighbors: d.neighbors, RuleSetDir: d.opt.RuleSetDir,
+		NDMSMembers:       routing.members,
+		ProtectedPrefixes: topology.ProtectedPrefixes, IngressInterfaces: topology.Ingress.Interfaces,
+		AcceptedScope: acceptedScope, ScopeGuard: guard, Micro: model.Micro, Geo: geo,
+	})
+}
+
+func (d *Daemon) publishCompiledLocked(out compile.Output) error {
+	if err := os.MkdirAll(d.opt.RuleSetDir, 0o755); err != nil {
+		return err
+	}
+	for name, raw := range out.RuleSets {
+		if compile.IsDNSRuleSetFilename(name) {
+			continue
+		}
+		if err := writeFile(d.opt.RuleSetDir, name, raw, 0o644); err != nil {
+			return err
+		}
+	}
+	d.writeDNSLocked()
+	if d.domainError != "" {
+		return fmt.Errorf("DNS rule-sets: %s", d.domainError)
+	}
+	d.serverHosts = out.ServerHosts
+	d.pruneClientClassFiles(out.RuleSets)
+	return nil
+}
+
+func (d *Daemon) pruneClientClassFiles(ruleSets map[string][]byte) {
+	d.pruneRuleSetFiles(func(dirFD int, name string) bool {
+		if _, active := ruleSets[name]; active {
+			return false
+		}
+		if compile.IsPrunableClientRuleSetFilename(name) {
+			return true
+		}
+		// Old class filenames accepted arbitrary IDs. Only remove a proven
+		// duplicate of a replacement that has already been published.
+		id, legacy := compile.LegacyFullClientRuleSetID(name)
+		if !legacy {
+			return false
+		}
+		raw, replaced := ruleSets[compile.FullClientRuleSetFilename(id)]
+		return replaced && sameFileContentsAt(dirFD, name, raw)
+	})
+}
+
+// pruneRuleSetFiles works relative to a pinned directory and only unlinks
+// regular, recognized children. Unlink cannot delete a directory.
+func (d *Daemon) pruneRuleSetFiles(remove func(dirFD int, name string) bool) {
+	path := d.opt.RuleSetDir
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	dir := os.NewFile(uintptr(fd), path)
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !remove(fd, name) {
+			continue
+		}
+		if err := unix.Unlinkat(fd, name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+			d.log.Warn("remove stale rule set", "file", name, "err", err)
+		}
+	}
+}

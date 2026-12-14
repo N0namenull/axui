@@ -1,0 +1,47 @@
+# Separate upstream checkout used for local reference
+/kvas/
+
+# Build artifacts
+/dist/
+/bin/
+tools/*/dist/
+.DS_Store
+*.test
+coverage.out
+/web/dist/
+/web/dist-demo/
+/web/dist-micro/
+/site/
+/.venv-docs/
+/web/node_modules/
+/.idea/
+
+# Local quality reports and mutation workspaces
+/.metrics/
+/target/
+/web/target/
+/web/.metrics/
+
+# Share only the reviewed Serena project memories
+/.serena/*
+!/.serena/memories/
+
+# Private agent worktrees, plans, investigations and verification logs
+/.agents-work/
+/.agents-worktree/
+/.cache/
+# Keep old private reports excluded from publication during workspace migration.
+/docs-reports/
+
+# Local JavaScript coverage reports
+/web/coverage/
+
+# Local binary build artifacts
+axui
+!cmd/axui
+# Private workspace plan for the micro profile work
+/AXUI_MICRO_PLAN.md
+
+# Python bytecode caches from local test runs
+__pycache__/
+*.pyc

@@ -1,0 +1,133 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/n0namenull/axui/internal/compile"
+)
+
+// watch refreshes topology and neighbor addresses and restores missing interception rules.
+func (d *Daemon) watch(ctx context.Context) {
+	snapshot, reason := d.pollNDMS(ctx)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	d.ndms.observe(snapshot, reason)
+	if d.startupBlocked != nil {
+		_ = d.retryInactiveScopeCleanupLocked(ctx)
+		return // discovery is still useful in management-only mode
+	}
+	d.retryPersistLocked()
+	d.pruneRetiredHistoryLocked()
+	if prev := d.rollbackPending; prev != nil {
+		// Restore the previous snapshot before allowing neighbor refresh
+		// or firewall-only repair to update the plan.
+		retryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		// Rollback may stay pending while the previous ingress is unavailable.
+		// Keep its detached guard alive without depending on an fw4 event.
+		d.ensureDetachedScopeGuard(retryCtx)
+		if err := d.restoreConfigurationLocked(retryCtx, prev); err != nil {
+			d.log.Error("retry previous configuration", "reason", configFailureReason(err))
+		}
+		return
+	}
+	topology, ok := d.refreshTopologyLocked(ctx)
+	if !ok {
+		return
+	}
+	n := d.readNeighbors(topology.Ingress.Interfaces, len(d.cfg.LAN.AdditionalInterfaces) != 0)
+	uniqueChanged := !maps.Equal(n.Unique, d.neighbors.Unique)
+	routing, ndmsChanged := d.ndms.candidate(d.cfg)
+	if !ndmsChanged {
+		// Raw host IDs may change without changing the installed projection.
+		d.ndms.accepted = routing
+	}
+	if ndmsChanged || d.neighborUpdatePending || uniqueChanged || !maps.EqualFunc(n.Multiple, d.neighbors.Multiple, slices.Equal) {
+		previous := d.neighbors
+		d.neighbors = n
+		// Compile and publish separately: a rejected compile leaves the
+		// accepted artifacts untouched, while a partial publication must stay
+		// detached until every rule-set is rewritten.
+		out, err := d.compileRuntimeConfigLocked(d.cfg, topology, routing, d.currentScopeGuard())
+		if err != nil {
+			d.neighbors = previous
+			d.neighborUpdatePending = true
+			d.log.Error("recompile", "err", err)
+			if errors.Is(err, compile.ErrIngressRuleBudget) {
+				// No files changed; the last accepted plan can still be repaired.
+				d.checkFirewall(ctx, "watchdog")
+			}
+			return
+		}
+		d.neighborUpdatePending = false
+		if err := d.publishCompiledLocked(out); err != nil {
+			d.neighbors = previous
+			d.dependenciesPending = true
+			d.log.Error("publish address update", "err", err)
+			d.discardUnsafePlanLocked(ctx)
+			return
+		}
+		previousPlan := d.plan
+		// Client addresses live in watched rule-set files, so sing-box can
+		// pick up changes without restarting.
+		if restarted, err := d.applyCoreLocked(ctx, out.SingBox); err != nil {
+			d.log.Error("restart sing-box", "err", err)
+			if ndmsChanged || out.Plan.OpenWrtScope != nil || out.Plan.FakeIP {
+				d.neighbors = previous
+				d.dependenciesPending = true
+				d.discardUnsafePlanLocked(ctx)
+				return
+			}
+		} else if restarted {
+			d.log.Warn("sing-box configuration changed after address updates, core restarted")
+		}
+		d.plan = out.Plan
+		if ndmsChanged {
+			// A firewall-only retry must never promote a rejected overlay.
+			// Rebuild the last accepted dependencies before admitting traffic.
+			if err := d.installFirewall(ctx); err != nil {
+				d.neighbors, d.plan = previous, previousPlan
+				d.dependenciesPending = true
+				d.log.Error("NDMS routing update could not be installed")
+				d.discardUnsafePlanLocked(ctx)
+				return
+			}
+			d.ndms.accepted = routing
+		}
+		if uniqueChanged {
+			if details := neighborsChange(previous.Unique, n.Unique); details != "" {
+				d.audit("watchdog", "Device addresses updated", "clients", "info", details)
+			}
+		}
+		if ndmsChanged {
+			return
+		}
+		if !d.planPending {
+			if err := d.installFirewall(ctx); err != nil && ctx.Err() == nil {
+				d.log.Error("rule update", "err", err)
+			}
+			return
+		}
+	}
+	d.checkFirewall(ctx, "watchdog")
+}
+
+// discardUnsafePlanLocked confirms removal of entry jumps after a failed
+// topology-driven update. Rules built from the previous snapshot may still
+// intercept traffic that is no longer eligible.
+func (d *Daemon) discardUnsafePlanLocked(ctx context.Context) {
+	d.planPending = true
+	if !d.planOn && !d.planDetachPending {
+		return
+	}
+	if err := d.detachFirewallLocked(ctx, firewallDetachTimeout); err != nil {
+		d.log.Warn("detach stale interception", "err", err)
+	}
+}

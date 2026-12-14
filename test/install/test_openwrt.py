@@ -1,0 +1,1072 @@
+"""Native release transactions against an isolated OpenWrt filesystem."""
+import fcntl
+import os
+import select
+import shlex
+import shutil
+import subprocess
+import unittest
+
+from test_bootstrap import BootstrapFixture, ROOT
+
+
+class NativeFixture(BootstrapFixture):
+    prefix_name = 'openwrt'
+
+    def setUp(self):
+        super().setUp()
+        self.env['AXUI_PLATFORM'] = 'openwrt'
+        (self.prefix / 'etc/init.d/rc.unslung').unlink()
+        for directory in ('usr/bin', 'usr/sbin', 'usr/share/axui', 'etc/rc.d'):
+            (self.prefix / directory).mkdir(parents=True, exist_ok=True)
+        (self.prefix / 'etc/opkg.conf').write_text('option check_signature\n')
+        (self.prefix / 'etc/openwrt_release').write_text("DISTRIB_ID='OpenWrt'\n")
+        self.executable(self.prefix / 'sbin/procd', 'exit 0')
+        for name in ('iptables', 'iptables-restore', 'ip6tables'):
+            self.executable(self.prefix / 'usr/sbin' / name, 'exit 0')
+        # rc.common is an external OpenWrt boundary, not an alternative installer.
+        self.executable(self.prefix / 'etc/rc.common', '''
+service=$1
+shift
+[ "$service" = "$AXUI_PREFIX/etc/init.d/axui" ] || exit 91
+printf '%s %s\\n' "$service" "$*" >> "$AXUI_PREFIX/actions"
+. "$service"
+case "$1" in
+    enabled) test -f "$AXUI_PREFIX/enabled" ;;
+    enable) touch "$AXUI_PREFIX/enabled" ;;
+    disable) rm -f "$AXUI_PREFIX/enabled" ;;
+    *) native_action "$1" ;;
+esac
+''')
+        self.command('grep', '''
+case "$*" in
+    *'/proc/cpuinfo'*) [ "${SSE2:-1}" = 1 ]; exit ;;
+    *) exec /usr/bin/grep "$@" ;;
+esac''')
+
+    @property
+    def binary(self):
+        return self.prefix / 'usr/bin/axui'
+
+    @property
+    def service(self):
+        return self.prefix / 'etc/init.d/axui'
+
+    @property
+    def release_record(self):
+        return self.prefix / 'usr/share/axui/release'
+
+    def release(self, tag, **kwargs):
+        binary = super().release(tag, **kwargs)
+        self.executable(binary.parent / 'axui.openwrt', '''# AxUI OpenWrt service
+native_action() {
+    state="$AXUI_PREFIX/running"
+    case "$1" in
+        start) "$AXUI_PREFIX/usr/bin/axui" --fixture-start && touch "$state" ;;
+        check|status|running) test -f "$state" ;;
+        stop) [ ! -f "$AXUI_PREFIX/fail-stop" ] || return 1
+              rm -f "$state" ;;
+        *) return 2 ;;
+    esac
+}''')
+        self.write_checksums(binary.parent)
+        return binary
+
+    def assert_clean(self):
+        self.assertFalse((self.prefix / 'var/lock/axui-install.lock').exists())
+        self.assertFalse((self.prefix / 'var/run/axui/action.lock').exists())
+        self.assertEqual(list((self.prefix / 'usr/share/axui').glob('axui-release.*')), [])
+
+    def assert_installed(self, binary, current='v1.2.3', previous=''):
+        self.assertEqual(self.binary.read_bytes(), binary.read_bytes())
+        self.assertEqual(self.release_record.read_text(),
+                         f'current {current}\nprevious {previous}\nvariant micro\n')
+        self.assertTrue((self.prefix / 'running').exists())
+        self.assert_clean()
+
+
+class OpenWrtTest(NativeFixture):
+    def test_interrupted_install_recovers_with_one_owner(self):
+        self.assert_interrupted_install_recovers('usr/share/axui')
+
+    def test_incompatible_controller_delegates_before_touching_service(self):
+        first = self.release('v1.2.3')
+        self.assert_panel_access(self.install())
+        actions = (self.prefix / 'actions').read_bytes()
+        folder = self.release('v0.10.2').parent
+        (folder / 'axui.openwrt').write_text('# Different controller format\n')
+        (folder / 'bootstrap.sh').write_text('''
+set -eu
+test "$AXUI_PLATFORM" = openwrt
+test "$*" = '--version v0.10.2 --expect-current v1.2.3'
+touch "$AXUI_PREFIX/fallback"
+''')
+        self.write_checksums(folder)
+        result = self.install('--version', 'v0.10.2', '--expect-current', 'v1.2.3')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.prefix / 'fallback').exists())
+        self.assertEqual((self.prefix / 'actions').read_bytes(), actions)
+        self.assert_installed(first)
+
+    def test_install_update_downgrade_uninstall_preserves_config_and_token(self):
+        first = self.release('v1.2.3')
+        self.assert_panel_access(self.install())
+        self.assert_installed(first)
+        self.assertTrue((self.prefix / 'enabled').exists())
+        self.assertFalse((self.prefix / 'bin/axui').exists())
+        self.assertIn('br-lan', self.config.read_text())
+        self.assertIn(f'token_file: {self.config.with_name("token")}', self.config.read_text())
+        self.config.write_text('schema_version: 1\n# operator configuration\n')
+        token = self.config.with_name('token')
+        token.write_text('private token\n')
+        second = self.release('v1.2.4')
+        self.assertEqual(self.install('--version', 'v1.2.4', '--expect-current', 'v1.2.3').returncode, 0)
+        self.assert_installed(second, 'v1.2.4', 'v1.2.3')
+        self.assertEqual(self.install('--version', 'v1.2.3', '--expect-current', 'v1.2.4').returncode, 0)
+        self.assert_installed(first, 'v1.2.3', 'v1.2.4')
+        before = self.requests.read_bytes()
+        self.command('curl', 'echo attempted >> "$REQUESTS"; exit 6')
+        for _ in range(2):
+            result = self.install_without_system_flock('--uninstall', packaged='usr/bin/flock')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(self.binary.exists())
+            self.assertFalse(self.service.exists())
+            self.assertFalse(self.release_record.exists())
+            self.assertFalse((self.prefix / 'enabled').exists())
+            self.assert_clean()
+        self.assertEqual(before, self.requests.read_bytes())
+        self.assertEqual(token.read_text(), 'private token\n')
+        self.assertEqual(self.config.read_text(), 'schema_version: 1\n# operator configuration\n')
+
+    def test_failed_start_restores_release_running_and_autostart_state(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        self.release('v1.2.4', start=False)
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                flag = self.prefix / 'enabled'
+                if enabled:
+                    flag.touch()
+                else:
+                    flag.unlink(missing_ok=True)
+                result = self.install('--version', 'v1.2.4')
+                self.assertNotEqual(result.returncode, 0)
+                self.assert_installed(first)
+                self.assertEqual(flag.exists(), enabled)
+
+    def test_disabled_autostart_stays_disabled_on_successful_update(self):
+        self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        (self.prefix / 'enabled').unlink()
+        self.release('v1.2.4')
+        result = self.install('--version', 'v1.2.4')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.prefix / 'enabled').exists())
+
+    def test_autoload_marker_does_not_change_native_updates(self):
+        self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        self.config.with_name('config.yaml.autoload-guard').touch()
+        candidate = self.release('v1.2.4')
+        script = candidate.read_text()
+        shebang = '#!/bin/sh\n'
+        self.assertTrue(script.startswith(shebang))
+        handler = (
+            'if [ "$1" = -autoload-update-guard ]; then\n'
+            '    touch "$AXUI_PREFIX/autoload-ran"\n'
+            '    exit 0\n'
+            'fi\n'
+        )
+        candidate.write_text(shebang + handler + script[len(shebang):])
+        self.write_checksums(candidate.parent)
+
+        result = self.install('--version', 'v1.2.4')
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.prefix / 'autoload-ran').exists())
+        self.assert_installed(candidate, 'v1.2.4', 'v1.2.3')
+
+    def test_missing_and_corrupt_native_asset_fail_before_replacement(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        candidate = self.release('v1.2.4')
+        service = candidate.parent / 'axui.openwrt'
+        service.write_text('corrupt download')
+        before = (self.prefix / 'actions').read_bytes()
+        result = self.install('--version', 'v1.2.4')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('SHA256', result.stderr)
+        service.unlink()
+        self.write_checksums(candidate.parent)
+        result = self.install('--version', 'v1.2.4')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.prefix / 'actions').read_bytes(), before)
+        self.assert_installed(first)
+
+    def test_native_prerequisites_are_required(self):
+        self.release('v1.2.3')
+        for name in ('etc/openwrt_release', 'sbin/procd', 'etc/rc.common'):
+            with self.subTest(name=name):
+                path = self.prefix / name
+                saved = path.with_name(path.name + '.saved')
+                path.rename(saved)
+                try:
+                    self.assertNotEqual(self.install().returncode, 0)
+                    self.assertFalse(self.binary.exists())
+                finally:
+                    saved.rename(path)
+
+    def test_native_identity_and_linked_prerequisites_are_rejected(self):
+        self.release('v1.2.3')
+        identity = self.prefix / 'etc/openwrt_release'
+        identity.write_text("DISTRIB_ID='OtherOS'\n")
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.binary.exists())
+        identity.write_text("DISTRIB_ID='OpenWrt'\n")
+        for name in ('etc/openwrt_release', 'sbin/procd', 'etc/rc.common'):
+            with self.subTest(name=name):
+                path = self.prefix / name
+                saved = path.with_name(path.name + '.saved')
+                path.rename(saved)
+                path.symlink_to(saved)
+                try:
+                    self.assertNotEqual(self.install().returncode, 0)
+                    self.assertFalse(self.binary.exists())
+                finally:
+                    path.unlink()
+                    saved.rename(path)
+
+    def test_prerequisite_directories_fail_before_download(self):
+        self.release('v1.2.3')
+        for name in ('sbin/procd', 'etc/rc.common'):
+            with self.subTest(name=name):
+                path = self.prefix / name
+                saved = path.with_name(path.name + '.saved')
+                path.rename(saved)
+                path.mkdir()
+                try:
+                    result = self.install()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(self.requests.exists())
+                    self.assertFalse(self.binary.exists())
+                finally:
+                    path.rmdir()
+                    saved.rename(path)
+
+    def test_foreign_and_symlink_service_are_never_replaced(self):
+        self.release('v1.2.3')
+        self.service.write_text('# operator service\n')
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.service.read_text(), '# operator service\n')
+        self.assertFalse(self.config.exists())
+        self.service.unlink()
+        target = self.root / 'foreign'
+        target.write_text('# AxUI OpenWrt service\n')
+        self.service.symlink_to(target)
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertTrue(self.service.is_symlink())
+        self.assertFalse(self.binary.exists())
+
+    def test_stop_failure_never_replaces_or_removes_running_release(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        self.release('v1.2.4')
+        (self.prefix / 'fail-stop').touch()
+        for args in (('--version', 'v1.2.4'), ('--uninstall',)):
+            result = self.install(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assert_installed(first)
+            self.assertTrue((self.prefix / 'enabled').exists())
+
+    def test_failed_uninstall_restores_payload_and_autostart(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        self.command('rm', '''
+for path in "$@"; do
+    [ "$path" != "$AXUI_PREFIX/etc/init.d/axui" ] || exit 1
+done
+exec /bin/rm "$@"''')
+        result = self.bootstrap('--uninstall')
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_installed(first)
+        self.assertTrue((self.prefix / 'enabled').exists())
+
+    def test_uninstall_retries_retained_guard_after_failed_deletion(self):
+        first = self.release('v1.2.3')
+        self.assert_panel_access(self.install())
+        blocked = self.prefix / 'forwarding-blocked'
+        failure = self.prefix / 'guard-deletion-fails'
+        blocked6 = self.prefix / 'forwarding-blocked6'
+        self.executable(self.prefix / 'usr/sbin/ip6tables', '''
+case "$*" in
+    *'-C FORWARD '*'-j DROP') test -f "$AXUI_PREFIX/forwarding-blocked6" ;;
+    *'-S FORWARD')
+        echo '-P FORWARD ACCEPT'
+        if [ -f "$AXUI_PREFIX/forwarding-blocked6" ]; then
+            echo '-A FORWARD -m comment --comment axui-release-guard -j DROP'
+        fi ;;
+    *'-D FORWARD '*'-j DROP')
+        [ "$(cat "$AXUI_PREFIX/guard-deletion-fails" 2>/dev/null)" != 6 ] || exit 1
+        rm -f "$AXUI_PREFIX/forwarding-blocked6" ;;
+    *) exit 2 ;;
+esac''')
+        self.executable(self.prefix / 'usr/sbin/iptables', '''
+case "$*" in
+    *'-C FORWARD '*'-j DROP') test -f "$AXUI_PREFIX/forwarding-blocked" ;;
+    *'-S FORWARD')
+        echo '-P FORWARD ACCEPT'
+        if [ -f "$AXUI_PREFIX/forwarding-blocked" ]; then
+            echo '-A FORWARD -m comment --comment axui-release-guard -j DROP'
+        fi ;;
+    *'-D FORWARD '*'-j DROP')
+        [ "$(cat "$AXUI_PREFIX/guard-deletion-fails" 2>/dev/null)" != 4 ] || exit 1
+        rm -f "$AXUI_PREFIX/forwarding-blocked" ;;
+    *'-I FORWARD '*'-j DROP')
+        touch "$AXUI_PREFIX/forwarding-blocked"
+        printf 'reblocked IPv4\\n' >> "$AXUI_PREFIX/actions" ;;
+    *'-t nat -C PREROUTING -j AXUI_DNS'|*'-t nat -C PREROUTING -j AXUI_TCP')
+        test -f "$AXUI_PREFIX/running" ;;
+    *'-t mangle -S') exit 0 ;;
+    *) exit 2 ;;
+esac''')
+        config = 'schema_version: 1\n# operator configuration\n'
+        self.config.write_text(config)
+        token = self.config.with_name('token')
+        token.write_text('private token\n')
+        requests = self.requests.read_bytes()
+
+        for family in ('4', '6'):
+            blocked.touch()
+            blocked6.touch()
+            failure.write_text(family)
+            actions = self.prefix / 'actions'
+            before = len(actions.read_text())
+            result = self.bootstrap('--uninstall')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f'could not release IPv{family} forwarding guard: rule is still present',
+                          result.stderr)
+            self.assertIn('forwarding guard remains active', result.stderr)
+            self.assertNotIn('uninstalled', result.stdout)
+            self.assertEqual(blocked.exists(), family == '4')
+            self.assertEqual(blocked6.exists(), family == '6')
+            if family == '6':
+                rollback = actions.read_text()[before:].splitlines()
+                self.assertLess(rollback.index('reblocked IPv4'),
+                                rollback.index(f'{self.service} start'))
+            self.assert_installed(first)
+            self.assertTrue((self.prefix / 'enabled').exists())
+            self.assertEqual(self.config.read_text(), config)
+            self.assertEqual(token.read_text(), 'private token\n')
+
+        failure.unlink()
+        result = self.bootstrap('--uninstall')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('AxUI uninstalled.', result.stdout)
+        for path in (blocked, blocked6, self.binary, self.service, self.release_record,
+                     self.prefix / 'running', self.prefix / 'enabled'):
+            self.assertFalse(path.exists(), path)
+        self.assertEqual(self.config.read_text(), config)
+        self.assertEqual(token.read_text(), 'private token\n')
+        self.assertEqual(self.requests.read_bytes(), requests)
+        self.assert_clean()
+
+    def test_transactions_never_stage_native_payload_on_tmpfs(self):
+        self.release('v1.2.3')
+        self.command('mktemp', '''
+case "$*" in
+    *"$AXUI_PREFIX/tmp/"*|*"$AXUI_PREFIX/var/"*) exit 93 ;;
+esac
+exec /usr/bin/mktemp "$@"''')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_clean()
+
+    def test_expected_current_is_checked_before_download(self):
+        self.release('v1.2.3')
+        result = self.install('--version', 'v1.2.3', '--expect-current', 'v1.2.2')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.requests.exists())
+
+
+class NativeSafetyTest(NativeFixture):
+    def test_auto_detection_selects_native_but_keeps_managed_entware(self):
+        self.release('v1.2.3')
+        del self.env['AXUI_PLATFORM']
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.binary.exists())
+        self.executable(self.prefix / 'etc/init.d/rc.unslung', 'exit 0')
+        self.executable(self.prefix / 'etc/init.d/S99axui',
+                        '# AxUI Entware service\nexit 1')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.prefix / 'bin/axui').exists())
+
+    def test_action_and_installer_locks_leave_existing_release_intact(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        self.release('v1.2.4')
+        for relative in ('var/run/axui/action.lock', 'var/lock/axui-install.lock'):
+            with self.subTest(lock=relative):
+                lock = self.prefix / relative
+                lock.mkdir(parents=True)
+                try:
+                    result = self.install('--version', 'v1.2.4')
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertTrue(lock.exists())
+                    self.assertEqual(self.binary.read_bytes(), first.read_bytes())
+                finally:
+                    lock.rmdir()
+
+    def test_native_candidate_validation_hides_credentials(self):
+        self.release('v1.2.3', dry_run='echo private-credential >&2; exit 1')
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('private-credential', result.stdout + result.stderr)
+        self.assertFalse(self.binary.exists())
+        self.assertFalse(self.config.exists())
+        self.assert_clean()
+
+    def test_symlink_binary_and_config_leave_target_untouched(self):
+        self.release('v1.2.3')
+        target = self.root / 'operator-file'
+        target.write_text('operator content\n')
+        for path in (self.binary, self.config):
+            with self.subTest(path=path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(target)
+                try:
+                    self.assertNotEqual(self.install().returncode, 0)
+                    self.assertTrue(path.is_symlink())
+                    self.assertEqual(target.read_text(), 'operator content\n')
+                finally:
+                    path.unlink()
+
+
+class ArchitectureTest(NativeFixture):
+    def test_all_native_and_entware_assets_use_the_single_payload(self):
+        cases = [('x86_64', 'amd64', '7f454c460201'),
+                 ('x86_64', '386', '7f454c460101'),
+                 ('i686', '386', '7f454c460101'),
+                 ('armv7l', 'armv5', '7f454c460101'),
+                 ('aarch64', 'arm64', '7f454c460201'),
+                 ('mipsel', 'mipsle', '7f454c460101'),
+                 ('mips', 'mipsle', '7f454c460101'),
+                 ('mips', 'mipsbe', '7f454c460102')]
+        for platform in ('openwrt', 'entware'):
+            self.env['AXUI_PLATFORM'] = platform
+            self.executable(self.prefix / 'etc/init.d/rc.unslung', 'exit 0')
+            for index, (cpu, suffix, header) in enumerate(cases):
+                with self.subTest(platform=platform, cpu=cpu, suffix=suffix):
+                    tag = f'v2.0.{index}'
+                    folder = self.mirror / tag
+                    if not folder.exists():
+                        self.release(tag, arch=suffix)
+                    self.env.update(CPU=cpu, ELF_HEADER=header)
+                    result = self.install('--version', tag)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f'/axui-micro-linux-{suffix}', self.requests.read_text())
+
+    def test_unknown_cpu_and_386_without_sse2_fail_closed(self):
+        for cpu, header, sse2 in [('riscv64', '7f454c460201', '1'),
+                                  ('i686', '7f454c460101', '0'),
+                                  ('x86_64', '7f454c460101', '0')]:
+            with self.subTest(cpu=cpu):
+                self.env.update(CPU=cpu, ELF_HEADER=header, SSE2=sse2)
+                self.assertNotEqual(self.install().returncode, 0)
+                self.assertFalse(self.binary.exists())
+
+
+class ProcdControllerTest(NativeFixture):
+    def setUp(self):
+        super().setUp()
+        self.env.pop('AXUI_SERVICE_LOCK_TOKEN', None)
+        self.state = self.prefix / 'var/run/axui'
+        self.lock = self.state / 'action.lock'
+        self.executable(self.binary, '''
+[ "$*" = -startup-state-protocol ] || exit 1
+case "$FIXTURE_PROTOCOL" in
+    legacy) echo 'flag provided but not defined: -startup-state-protocol' >&2; exit 2 ;;
+    *) echo 1 ;;
+esac
+''')
+        self.env['FIXTURE_PROTOCOL'] = 'current'
+        self.command('sleep', 'exit 0')
+        self.executable(self.prefix / 'usr/sbin/iptables',
+                        '[ "$FIXTURE_RESIDUAL_JUMP" = yes ]')
+        self.env['FIXTURE_RESIDUAL_JUMP'] = 'no'
+
+    def stop_command(self, body='service_stopped'):
+        return ['/bin/sh', '-c', 'action=stop\n. "$1"\n' + body,
+                'fixture', str(ROOT / 'tools/axui.openwrt')]
+
+    def stop_action(self, **env):
+        return subprocess.run(self.stop_command(), env=dict(self.env, **env),
+                              text=True, capture_output=True, timeout=5)
+
+    def test_controller_reclaims_an_interrupted_stop(self):
+        body = 'printf "%s\\n" locked\nread -r proceed\nservice_stopped'
+        self.state.mkdir(parents=True)
+        startup = self.state / 'startup-state'
+        startup.write_text('active 42\n')
+        with subprocess.Popen(self.stop_command(body), env=self.env, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as proc:
+            try:
+                self.assertTrue(select.select([proc.stdout], [], [], 5)[0],
+                                'controller did not reach the stop callback')
+                self.assertEqual(proc.stdout.readline(), 'locked\n')
+                blocked = self.stop_action()
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn('service action already in progress', blocked.stderr)
+                self.assertTrue(startup.exists())
+                with self.assertRaises(FileExistsError):
+                    self.lock.mkdir()
+            finally:
+                proc.kill()
+                proc.wait(timeout=5)
+
+        self.assertTrue(self.lock.exists())
+        stopped = self.stop_action()
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertFalse(startup.exists())
+        self.assertFalse(os.path.lexists(self.lock))
+
+    def test_controller_excludes_manual_stops_but_allows_installer_delegation(self):
+        gate = self.state / '.axui-action-v1'
+        marker = gate / 'action.lock'
+        marker.mkdir(parents=True)
+        owner = marker / 'owner'
+        owner.write_text('installer\nignored metadata\n')
+        self.lock.symlink_to(marker.relative_to(self.state))
+        fd = os.open(gate, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            blocked = self.stop_action()
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn('service action already in progress', blocked.stderr)
+            delegated = self.stop_action(AXUI_SERVICE_LOCK_TOKEN='installer')
+            self.assertEqual(delegated.returncode, 0, delegated.stderr)
+            self.assertEqual(owner.read_text(), 'installer\nignored metadata\n')
+            self.assertTrue(self.lock.is_symlink())
+        finally:
+            os.close(fd)
+
+        recovered = self.stop_action()
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertFalse(owner.exists())
+        self.assertFalse(os.path.lexists(self.lock))
+
+    def test_controller_preserves_unrecognized_markers(self):
+        self.lock.mkdir(parents=True)
+        owner = self.lock / 'owner'
+        owner.write_text('legacy installer\n')
+        result = self.stop_action()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(owner.read_text(), 'legacy installer\n')
+        owner.unlink()
+        self.lock.rmdir()
+
+        foreign = '.axui-action-v1/action.lock\n'
+        self.lock.symlink_to(foreign)
+        result = self.stop_action()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(os.readlink(self.lock), foreign)
+
+    def test_controller_preserves_token_on_unrecognized_marker(self):
+        target = './.axui-action-v1/action.lock'
+        marker = self.state / target
+        marker.mkdir(parents=True)
+        owner = marker / 'owner'
+        owner.write_text('installer\n')
+        self.lock.symlink_to(target)
+        result = self.stop_action()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('service action already in progress', result.stderr)
+        self.assertEqual(os.readlink(self.lock), target)
+        self.assertEqual(owner.read_text(), 'installer\n')
+
+    def test_controller_rejects_symlinked_lock_directories(self):
+        foreign = self.root / 'foreign'
+        foreign.mkdir()
+        owner = foreign / 'owner'
+        owner.write_text('leave intact\n')
+        gate = self.state / '.axui-action-v1'
+        for directory in (gate, gate / 'action.lock'):
+            with self.subTest(directory=directory.name):
+                directory.parent.mkdir(parents=True, exist_ok=True)
+                directory.symlink_to(foreign)
+                result = self.stop_action()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(owner.read_text(), 'leave intact\n')
+                self.assertTrue(directory.is_symlink())
+                directory.unlink()
+
+    def test_controller_without_flock_uses_legacy_mkdir(self):
+        path = self.root / 'no-flock'
+        path.mkdir()
+        for name in ('grep', 'mkdir', 'pidof', 'rm', 'rmdir'):
+            (path / name).symlink_to(shutil.which(name, path=self.env['PATH']))
+        result = subprocess.run(self.stop_command('''
+test -d "$axui_state/action.lock" &&
+    test ! -L "$axui_state/action.lock" && service_stopped
+'''), env=dict(self.env, PATH=str(path)), text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(os.path.lexists(self.lock))
+
+    def test_controller_startup_failure_cleans_up_without_recursive_rc_common(self):
+        controller = ROOT / 'tools/axui.openwrt'
+        self.assertTrue(controller.exists(), 'native procd release asset is required')
+        self.command('sleep', 'exit 0')
+        result = subprocess.run(
+            ['sh', '-c', '''
+action=start
+. "$1"
+procd_running() { return 1; }
+procd_open_instance() { :; }
+procd_set_param() { :; }
+procd_close_instance() { :; }
+procd_kill() { echo "killed $1"; }
+start_service || exit 94
+service_started
+''', 'fixture', str(controller)],
+            env=self.env, text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('startup failed', result.stderr)
+        self.assertIn('killed axui', result.stdout)
+        self.assertFalse((self.prefix / 'var/run/axui/action.lock').exists())
+
+    def test_controller_only_accepts_pid_markers_or_the_legacy_firewall_check(self):
+        controller = ROOT / 'tools/axui.openwrt'
+        marker = self.prefix / 'var/run/axui/startup-state'
+        for mode, pid, jump, legacy, ready in (
+            ('management-only', 42, False, False, True),
+            ('active', 42, False, False, True),
+            ('active', 43, True, False, False),
+            ('', 42, True, False, False),
+            ('', 42, True, True, True),
+        ):
+            with self.subTest(mode=mode, marker_pid=pid, jump=jump, legacy=legacy):
+                self.env['FIXTURE_RESIDUAL_JUMP'] = 'yes' if jump else 'no'
+                self.env['FIXTURE_PROTOCOL'] = 'legacy' if legacy else 'current'
+                result = subprocess.run(
+                    ['sh', '-c', '''
+action=start
+. "$1"
+started=no
+procd_running() { [ "$*" = 'axui instance1' ] && [ "$started" = yes ]; }
+procd_kill() { echo "killed $1"; }
+procd_open_instance() { [ "$1" = instance1 ] || exit 92; }
+procd_close_instance() { :; }
+procd_set_param() {
+    if [ "$1" = env ]; then
+        [ "$2" = "AXUI_STARTUP_STATE_FILE=$axui_startup_state" ] || exit 93
+    fi
+}
+ubus() {
+    [ "$*" = 'call service list {"name":"axui"}' ] || return 1
+    printf '%s\\n' '{"axui":{"instances":{"instance1":{"running":true,"pid":42}}}}'
+}
+jsonfilter() {
+    [ "$*" = '-e @.axui.instances.instance1.pid' ] || return 1
+    IFS= read -r input || return 1
+    printf '%s\\n' 42
+}
+readlink() {
+    case "$1" in /proc/42/exe|/proc/43/exe) printf '%s\\n' "$axui_binary" ;; esac
+}
+printf '%s\\n' 'management-only 42' > "$axui_startup_state"
+start_service || exit 94
+[ ! -e "$axui_startup_state" ] || exit 95
+if [ -n "$2" ]; then printf '%s %s\\n' "$2" "$3" > "$axui_startup_state"; fi
+started=yes
+service_started || exit $?
+start_service && service_started && service_stopped
+''', 'fixture', str(controller), mode, str(pid)],
+                    env=self.env, text=True, capture_output=True, timeout=5)
+                if ready:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn('killed axui', result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('startup failed', result.stderr)
+                    self.assertIn('killed axui', result.stdout)
+                self.assertFalse(marker.exists())
+                self.assertFalse(marker.with_name('action.lock').exists())
+
+
+class NativeDependenciesTest(NativeFixture):
+    firewall_tools = ('iptables', 'iptables-restore')
+
+    def remove_tools(self, *names):
+        for name in names:
+            (self.prefix / 'usr/sbin' / name).unlink()
+
+    def install_tool(self, name, script='exit 0'):
+        source = self.root / f'package-{name}'
+        source.write_text('#!/bin/sh\n' + script + '\n')
+        target = self.prefix / 'usr/sbin' / name
+        return (f'cp {shlex.quote(str(source))} {shlex.quote(str(target))} && '
+                f'chmod 755 {shlex.quote(str(target))}')
+
+    def package_manager(self, kind, packages, location=None, *, fail_at=None):
+        if location is None:
+            location = 'bin/opkg' if kind == 'opkg' else 'usr/bin/apk'
+        path = self.prefix / location
+        path.parent.mkdir(parents=True, exist_ok=True)
+        branches = ''.join(
+            f'                {package})\n'
+            f'                    {action}\n'
+            f'                    touch "$AXUI_PREFIX/installed-{package}" ;;\n'
+            for package, action in packages.items())
+        if kind == 'opkg':
+            script = f'''test "$1" = --offline-root && test "$2" = "$AXUI_PREFIX" &&
+    test "$3" = --conf-file && test "$4" = "$AXUI_PREFIX/etc/opkg.conf" || exit 99
+shift 4
+printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+case "$1" in
+    update) exit {int(fail_at == 'update')} ;;
+    list-installed)
+        test -f "$AXUI_PREFIX/installed-$2" || exit 0
+        printf '%s - 1.0\\n' "$2" ;;
+    install)
+        { 'exit 1' if fail_at == 'install' else ':' }
+        shift
+        for package do
+            case "$package" in
+{branches}                *) touch "$AXUI_PREFIX/installed-$package" ;;
+            esac
+        done ;;
+    *) exit 2 ;;
+esac'''
+        else:
+            script = f'''test "$1" = --root && test "$2" = "$AXUI_PREFIX" || exit 99
+shift 2
+printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+case "$1" in
+    update) exit {int(fail_at == 'update')} ;;
+    info)
+        test -f "$AXUI_PREFIX/installed-$3" ;;
+    add)
+        { 'exit 1' if fail_at == 'install' else ':' }
+        shift
+        for package do
+            case "$package" in
+{branches}                *) touch "$AXUI_PREFIX/installed-$package" ;;
+            esac
+        done ;;
+    *) exit 2 ;;
+esac'''
+        self.executable(path, script)
+        return path
+
+    def manager_transactions(self):
+        log = self.prefix / 'manager.log'
+        self.assertTrue(log.exists(), 'the package manager was not invoked')
+        return [line.split('|', 1) for line in log.read_text().splitlines()]
+
+    def assert_package_transaction(self, kind, manager, packages, allowed=()):
+        calls = self.manager_transactions()
+        self.assertEqual({program for program, _ in calls}, {str(manager)})
+        arguments = [arguments for _, arguments in calls]
+        self.assertEqual(arguments.count('update'), 1, arguments)
+        update = arguments.index('update')
+        for package in packages:
+            check = (f'list-installed {package}' if kind == 'opkg'
+                     else f'info -e {package}')
+            self.assertIn(check, arguments)
+            self.assertLess(arguments.index(check), update)
+        install = arguments[update + 1]
+        command = 'install' if kind == 'opkg' else 'add'
+        self.assertEqual(install.split()[0], command, arguments)
+        requested = install.split()[1:]
+        self.assertTrue(set(packages) <= set(requested), requested)
+        self.assertFalse(set(requested) - set(packages) - set(allowed), requested)
+
+    def assert_missing_firewall_tools_installed(self, kind, location=None):
+        self.remove_tools(*self.firewall_tools)
+        action = ' && '.join((self.install_tool('iptables'),
+                              self.install_tool('iptables-restore')))
+        manager = self.package_manager(
+            kind, {'iptables-nft': action, 'kmod-nft-nat': ':'}, location)
+        binary = self.release('v1.2.3')
+
+        result = self.install()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_installed(binary)
+        self.assert_package_transaction(
+            kind, manager, ['iptables-nft'], allowed=('kmod-nft-nat',))
+
+    def test_opkg_installs_missing_native_firewall_tools(self):
+        self.assert_missing_firewall_tools_installed('opkg')
+
+    def test_apk_installs_missing_native_firewall_tools(self):
+        self.assert_missing_firewall_tools_installed('apk')
+
+    def test_apk_at_sbin_installs_missing_native_firewall_tools(self):
+        self.assert_missing_firewall_tools_installed('apk', 'sbin/apk')
+
+    def test_provisions_flock_on_native_update(self):
+        self.release('v1.2.3')
+        self.assert_panel_access(self.install())
+        candidate = self.release('v1.2.4')
+        manager = self.package_manager('apk', {'flock': 'ln -s "$FIXTURE_FLOCK" "$PACKAGED_FLOCK"'})
+        result = self.install_without_system_flock(
+            '--version', 'v1.2.4', '--expect-current', 'v1.2.3',
+            packaged='usr/bin/flock')
+        self.assert_panel_access(result)
+        self.assert_installed(candidate, current='v1.2.4', previous='v1.2.3')
+        self.assert_package_transaction('apk', manager, ['flock'])
+
+    def test_package_managers_are_not_invoked_when_firewall_tools_work(self):
+        for kind in ('opkg', 'apk'):
+            path = self.prefix / ('bin/opkg' if kind == 'opkg' else 'usr/bin/apk')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.executable(path, '''
+printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+exit 1''')
+        binary = self.release('v1.2.3')
+
+        result = self.install()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_installed(binary)
+        self.assertFalse((self.prefix / 'manager.log').exists())
+
+    def test_failed_package_transaction_leaves_running_release_untouched(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        actions = (self.prefix / 'actions').read_bytes()
+        self.remove_tools(*self.firewall_tools)
+        first_record = self.release_record.read_bytes()
+        self.release('v1.2.4')
+
+        for kind, install in (('opkg', 'install'), ('apk', 'add')):
+            for stage in ('update', 'install'):
+                with self.subTest(manager=kind, stage=stage):
+                    manager = self.package_manager(kind, {}, fail_at=stage)
+                    log = self.prefix / 'manager.log'
+                    log.unlink(missing_ok=True)
+                    try:
+                        result = self.install('--version', 'v1.2.4', '--expect-current', 'v1.2.3')
+                    finally:
+                        manager.unlink()
+
+                    self.assertNotEqual(result.returncode, 0)
+                    message = ('could not refresh OpenWrt' if stage == 'update'
+                               else 'could not install OpenWrt packages')
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual((self.prefix / 'actions').read_bytes(), actions)
+                    self.assertEqual(self.release_record.read_bytes(), first_record)
+                    self.assertTrue((self.prefix / 'enabled').exists())
+                    self.assert_installed(first)
+                    arguments = [args for _, args in self.manager_transactions()]
+                    self.assertIn('update', arguments)
+                    transactions = [args for args in arguments if args.startswith(install + ' ')]
+                    if stage == 'update':
+                        self.assertEqual(transactions, [])
+                    else:
+                        self.assertEqual(len(transactions), 1)
+                        self.assertIn('iptables-nft', transactions[0].split())
+
+    def test_registered_package_with_missing_tool_fails_before_service_actions(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        actions = (self.prefix / 'actions').read_bytes()
+        self.remove_tools('iptables-restore')
+        self.executable(self.prefix / 'usr/sbin/iptables', '''
+case "$1" in --version) echo 'iptables v1.8.9 (nf_tables)' ;; esac
+''')
+        (self.prefix / 'installed-iptables-nft').touch()
+        self.package_manager('opkg', {})
+        self.release('v1.2.4')
+
+        result = self.install('--version', 'v1.2.4')
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('iptables tools are missing', result.stderr)
+        self.assertEqual((self.prefix / 'actions').read_bytes(), actions)
+        self.assertEqual([args for _, args in self.manager_transactions()],
+                         ['list-installed iptables-nft'])
+        self.assert_installed(first)
+
+    def test_nft_backend_without_restore_installs_the_tool_package(self):
+        self.executable(self.prefix / 'usr/sbin/iptables', '''
+case "$*" in
+    *'--version') echo 'iptables v1.8.9 (nf_tables)' ;;
+    *) exit 0 ;;
+esac''')
+        self.remove_tools('iptables-restore')
+        manager = self.package_manager(
+            'apk', {'iptables-nft': self.install_tool('iptables-restore')})
+        binary = self.release('v1.2.3')
+
+        result = self.install()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_installed(binary)
+        self.assert_package_transaction('apk', manager, ['iptables-nft'])
+
+    def test_legacy_backend_without_restore_fails_before_service_mutation(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        actions = (self.prefix / 'actions').read_bytes()
+        self.remove_tools('iptables-restore')
+        self.executable(self.prefix / 'bin/opkg', '''
+printf '%s|%s\\n' "$0" "$*" >> "$AXUI_PREFIX/manager.log"
+exit 0''')
+        self.release('v1.2.4')
+
+        result = self.install('--version', 'v1.2.4')
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('repair that backend manually', result.stderr)
+        self.assertFalse((self.prefix / 'manager.log').exists())
+        self.assertEqual((self.prefix / 'actions').read_bytes(), actions)
+        self.assertEqual(self.binary.read_bytes(), first.read_bytes())
+        self.assertTrue((self.prefix / 'running').exists())
+        self.assert_clean()
+
+    def test_legacy_backend_without_iptables_does_not_install_nft(self):
+        self.remove_tools('iptables')
+        self.executable(self.prefix / 'usr/sbin/iptables-restore', '''
+echo 'iptables-restore v1.8.9 (legacy)'
+''')
+        self.package_manager('opkg', {})
+        self.release('v1.2.3')
+
+        result = self.install()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('repair that backend manually', result.stderr)
+        self.assertFalse((self.prefix / 'manager.log').exists())
+        self.assertFalse((self.prefix / 'actions').exists())
+        self.assert_clean()
+
+    def test_new_udp_plan_fails_before_stopping_running_release(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        actions = (self.prefix / 'actions').read_bytes()
+        self.require_tproxy_package()
+        self.release('v1.2.4', dry_run='''
+echo '# jumps'
+if grep -q 'concurrent Apply' "$3"; then
+    echo 'iptables -t mangle -I PREROUTING 1 -j AXUI_UDP'
+else
+    printf '\\n# concurrent Apply\\n' >> "$3"
+fi
+''')
+
+        result = self.install('--version', 'v1.2.4')
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('OpenWrt TPROXY tools unavailable', result.stderr)
+        self.assertFalse((self.prefix / 'manager.log').exists())
+        self.assertEqual((self.prefix / 'actions').read_bytes(), actions)
+        self.assert_installed(first)
+
+    def test_dnat_preflight_keeps_running_release_and_retries_only_lock_contention(self):
+        first = self.release('v1.2.3')
+        self.assertEqual(self.install().returncode, 0)
+        actions = (self.prefix / 'actions').read_bytes()
+        candidate = self.release('v1.2.4', dry_run='''
+printf '%s\\n' 'synthetic-password' '# iptables-restore --noflush' '*filter' \\
+    ':AXUI_DNS_GUARD - [0:0]' \\
+    '-A AXUI_DNS_GUARD -p udp --dport 853 -m conntrack --ctdir ORIGINAL --ctorigdstport 53 --ctstate DNAT -j RETURN' \\
+    COMMIT '# jumps'
+''')
+        probe = self.prefix / 'restore-probe'
+        self.executable(self.prefix / 'usr/sbin/iptables-restore', '''
+[ "$*" = '--noflush --test' ] || exit 99
+cat > "$AXUI_PREFIX/restore-probe"
+exit 1
+''')
+
+        result = self.install('--version', 'v1.2.4')
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('candidate firewall preflight failed', result.stderr)
+        self.assertIn('--ctstate DNAT', probe.read_text())
+        self.assertNotIn('synthetic-password', probe.read_text())
+        self.assertEqual((self.prefix / 'actions').read_bytes(), actions)
+        self.assert_installed(first)
+
+        self.command('sleep', 'exit 0')
+        self.executable(self.prefix / 'usr/sbin/iptables-restore', '''
+[ "$*" = '--noflush --test' ] || exit 99
+if [ ! -f "$AXUI_PREFIX/lock-seen" ]; then
+    read -r first
+    touch "$AXUI_PREFIX/lock-seen"
+    printf '%s\\n' 'Another app is currently holding the xtables lock.' >&2
+    exit 1
+fi
+[ "$(head -n 1)" = '*filter' ]
+''')
+        result = self.install('--version', 'v1.2.4')
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_installed(candidate, current='v1.2.4', previous='v1.2.3')
+
+    def planned_tproxy_release(self, tag='v1.2.3'):
+        return self.release(tag, dry_run='''
+echo '# jumps'
+echo 'iptables -t mangle -I PREROUTING 1 -j AXUI_UDP'
+''')
+
+    def require_tproxy_package(self):
+        self.executable(self.prefix / 'usr/sbin/iptables', '''
+case "$*" in
+    *'-t mangle -S')
+        [ -f "$AXUI_PREFIX/tproxy-ready" ] || exit 0
+        echo '-A PREROUTING -j AXUI_UDP' ;;
+    *'-t mangle -j TPROXY -h')
+        [ -f "$AXUI_PREFIX/tproxy-ready" ] || exit 1
+        echo 'TPROXY target options: --on-port PORT' ;;
+    *) exit 0 ;;
+esac''')
+        return self.package_manager(
+            'opkg', {'iptables-mod-tproxy':
+                     'touch "$AXUI_PREFIX/tproxy-ready"'})
+
+    def test_planned_udp_installs_missing_tproxy_support_once(self):
+        manager = self.require_tproxy_package()
+        binary = self.planned_tproxy_release()
+
+        result = self.install()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_installed(binary)
+        self.assert_package_transaction('opkg', manager, ['iptables-mod-tproxy'])
+
+    def test_tproxy_package_not_requested_without_planned_udp(self):
+        self.require_tproxy_package()
+        binary = self.release('v1.2.3')
+
+        result = self.install()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_installed(binary)
+        self.assertFalse((self.prefix / 'manager.log').exists())
+
+    def test_missing_nat_with_nft_tools_requests_only_the_kernel_module(self):
+        iptables = self.prefix / 'usr/sbin/iptables'
+        self.executable(iptables, '''
+case "$*" in
+    *'-t nat -S') test -f "$AXUI_PREFIX/nat-ready" ;;
+    *'--version'|*'-V') echo 'iptables v1.8.9 (nf_tables)' ;;
+    *) exit 0 ;;
+esac''')
+        original = iptables.read_bytes()
+        manager = self.package_manager(
+            'opkg', {'kmod-nft-nat': 'touch "$AXUI_PREFIX/nat-ready"'})
+        binary = self.release('v1.2.3')
+
+        result = self.install()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_installed(binary)
+        self.assert_package_transaction('opkg', manager, ['kmod-nft-nat'])
+        self.assertEqual(iptables.read_bytes(), original)
