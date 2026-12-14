@@ -229,7 +229,7 @@ class SecretScanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, report)
         self.assertIn(name, report)
 
-    def test_ci_runs_a_branch_scan_and_a_main_history_scan(self):
+    def test_ci_runs_branch_and_history_scans(self):
         workflow = WORKFLOW.read_text()
         self.assertNotIn('uses: gitleaks/gitleaks-action', workflow)
         self.assertNotIn('GITLEAKS_LICENSE', workflow)
@@ -239,7 +239,6 @@ class SecretScanTest(unittest.TestCase):
         self.assertIn('tools/scan-secrets.sh range', branch)
         self.assertIn('fetch-depth: 0', branch)
         self.assertIn('persist-credentials: false', branch)
-        self.assertIn("github.ref == 'refs/heads/main'", history)
         self.assertIn('tools/scan-secrets.sh history', history)
         self.assertIn('fetch-depth: 0', history)
         self.assertIn('persist-credentials: false', history)

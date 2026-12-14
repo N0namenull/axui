@@ -4,3 +4,7 @@
 4580a2cfb073266d261c9ad664d09302f7c89864:internal/daemon/link_query_test.go:generic-api-key:25
 4580a2cfb073266d261c9ad664d09302f7c89864:internal/model/link_query_test.go:generic-api-key:11
 4580a2cfb073266d261c9ad664d09302f7c89864:internal/compile/link_query_test.go:generic-api-key:19
+# Same synthetic AmneziaWG rejection fixture (TEST-NET-3 peer) in three historical revisions.
+35a6c98740e17afc8f606f6cc7fa8a9bbf6ea192:internal/model/variant_test.go:generic-api-key:52
+eaca02a15d37330afa53f430fdfd6a8018c5c550:internal/model/variant_test.go:generic-api-key:15
+0269f136199398b3b1ace2272ece95517d36c915:internal/model/variant_test.go:generic-api-key:50
