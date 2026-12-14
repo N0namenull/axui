@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 func testScopePlan() Plan {
@@ -71,8 +71,8 @@ func TestOpenWrtScopeTransactions(t *testing.T) {
 	if !slices.Equal(r.calls, wantCalls) || len(r.batches) != len(wantCalls) {
 		t.Fatalf("each operation must apply exactly one batch: %v", r.calls)
 	}
-	const remove = "add table ip keenproxy_scope\ndelete table ip keenproxy_scope\n"
-	const replace = remove + "table ip keenproxy_scope {\n"
+	const remove = "add table ip axui_scope\ndelete table ip axui_scope\n"
+	const replace = remove + "table ip axui_scope {\n"
 	if r.batches[3] != remove || r.batches[4] != remove || !strings.HasPrefix(r.batches[0], replace) ||
 		r.batches[0] != r.batches[1] || !strings.HasPrefix(r.batches[2], replace) {
 		t.Fatalf("replacement or removal did not target the dedicated table idempotently: %v", r.batches)
@@ -186,7 +186,7 @@ func TestVerifyOpenWrtScope(t *testing.T) {
 			}
 			want := []string{"nft list table inet fw4"}
 			if tt.err == nil {
-				want = append(want, "nft -j list table ip keenproxy_scope")
+				want = append(want, "nft -j list table ip axui_scope")
 			}
 			if !slices.Equal(r.calls, want) || len(r.batches) != 0 {
 				t.Fatalf("unexpected verification commands: %v", r.calls)

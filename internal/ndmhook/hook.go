@@ -16,18 +16,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const marker = "#!/bin/sh\n# keenproxy-netfilter-hook-v1"
-const eventValue = "keenproxy-netfilter-event-v1\n"
+const marker = "#!/bin/sh\n# axui-netfilter-hook-v1"
+const eventValue = "axui-netfilter-event-v1\n"
 
 // paths separates host capability detection from the production installation.
 type paths struct{ Core, HookDir, StateDir, Binary, Config string }
 
 func managedPaths() paths {
-	return paths{Core: "/var/run/ndm.core.socket", HookDir: "/opt/etc/ndm/netfilter.d", StateDir: "/var/run/keenproxy/netfilter", Binary: "/opt/bin/keenproxy", Config: "/opt/etc/keenproxy/config.yaml"}
+	return paths{Core: "/var/run/ndm.core.socket", HookDir: "/opt/etc/ndm/netfilter.d", StateDir: "/var/run/axui/netfilter", Binary: "/opt/bin/axui", Config: "/opt/etc/axui/config.yaml"}
 }
 
 func (p paths) event() string { return filepath.Join(p.StateDir, "changed") }
-func (p paths) hook() string  { return filepath.Join(p.HookDir, "99-keenproxy.sh") }
+func (p paths) hook() string  { return filepath.Join(p.HookDir, "99-axui.sh") }
 
 // Start enables callbacks only on a managed Linux instance with NDM present.
 // Unsupported platforms return nil; setup errors leave polling as the fallback.
@@ -210,7 +210,7 @@ func hookScript(event string) []byte {
     *) exit 0 ;;
 esac
 ` + "event=" + quoted + "\n" + `[ -f "$event" ] && [ ! -L "$event" ] || exit 0
-printf 'keenproxy-netfilter-event-v1\n' 1<> "$event" 2>/dev/null || :
+printf 'axui-netfilter-event-v1\n' 1<> "$event" 2>/dev/null || :
 `)
 }
 
@@ -219,7 +219,7 @@ func installHook(path string, body []byte) (os.FileInfo, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".keenproxy-hook-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".axui-hook-*")
 	if err != nil {
 		return nil, err
 	}

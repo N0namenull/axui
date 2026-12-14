@@ -25,7 +25,7 @@ case "$RELEASE_PAYLOAD" in
 esac
 
 [[ "$RELEASE_RECOVERY" == true || "$RELEASE_NATIVE" == true ]] ||
-    fail 'draft releases require keenproxy.openwrt'
+    fail 'draft releases require axui.openwrt'
 
 check_identity() {
     local release revision
@@ -39,18 +39,18 @@ check_identity() {
     [[ "$revision" == "$RELEASE_REVISION" ]] || fail 'tag no longer points to the built commit'
 }
 
-assets=(keenproxy-source.tar.gz keenproxy-notices.tar.gz install.sh BUILD_INFO.txt)
+assets=(axui-source.tar.gz axui-notices.tar.gz install.sh BUILD_INFO.txt)
 if [[ "$RELEASE_BOOTSTRAP" == true ]]; then assets+=(bootstrap.sh); fi
-if [[ "$RELEASE_ENTWARE_CONTROLLER" == true ]]; then assets+=(S99keenproxy); fi
-if [[ "$RELEASE_SBOM" == true ]]; then assets+=(keenproxy.spdx.json); fi
+if [[ "$RELEASE_ENTWARE_CONTROLLER" == true ]]; then assets+=(S99axui); fi
+if [[ "$RELEASE_SBOM" == true ]]; then assets+=(axui.spdx.json); fi
 read -ra architectures <<< "$RELEASE_ARCHITECTURES"
 for arch in "${architectures[@]}"; do
     [[ "$arch" =~ ^(amd64|386|armv5|arm64|mipsle|mipsbe)$ ]]
     for variant in "${variants[@]}"; do
-        assets+=("keenproxy-${variant}linux-$arch")
+        assets+=("axui-${variant}linux-$arch")
     done
 done
-if [[ "$RELEASE_NATIVE" == true ]]; then assets+=(keenproxy.openwrt); fi
+if [[ "$RELEASE_NATIVE" == true ]]; then assets+=(axui.openwrt); fi
 [[ "$(awk '{ print $2 }' SHA256SUMS | LC_ALL=C sort)" == "$(printf '%s\n' "${assets[@]}" | LC_ALL=C sort)" ]] ||
     fail 'checksum manifest does not list exactly the expected files'
 sha256sum --check --strict SHA256SUMS

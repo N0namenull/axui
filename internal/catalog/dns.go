@@ -4,7 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // DNSProfile describes provider endpoints and their bootstrap address.

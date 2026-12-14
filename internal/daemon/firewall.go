@@ -7,9 +7,9 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/journal"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/journal"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 const firewallVerifyRetryDelay = 250 * time.Millisecond
@@ -289,14 +289,14 @@ func (d *Daemon) retryInactiveScopeCleanupLocked(ctx context.Context) error {
 	}
 	if d.startupScopeCleanupPending {
 		d.startupScopeCleanupPending = false
-		d.log.Warn("keenProxy started without interception after residual OpenWrt scope firewall cleanup")
+		d.log.Warn("axUI started without interception after residual OpenWrt scope firewall cleanup")
 		d.reportManagementOnlyLocked("residual OpenWrt scope firewall removed")
 	}
 	return nil
 }
 
 func (d *Daemon) reportManagementOnlyLocked(details string) {
-	d.audit("system", "Start keenProxy without interception", "core", "warn", details)
+	d.audit("system", "Start axUI without interception", "core", "warn", details)
 	if d.opt.OnStartupBlocked != nil {
 		d.opt.OnStartupBlocked()
 	}

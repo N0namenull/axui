@@ -1,5 +1,5 @@
 ---
-title: KeenProxy
+title: AxUI
 hide:
   - navigation
   - toc
@@ -10,7 +10,7 @@ hide:
 <section class="kp-hero" markdown>
 <div class="kp-hero__text" markdown>
 
-![Логотип KeenProxy](../assets/logo.png){ .kp-hero__logo width="72" }
+![Логотип AxUI](../assets/logo.png){ .kp-hero__logo width="72" }
 
 # Ваша сеть — ваши маршруты
 
@@ -21,9 +21,6 @@ hide:
 </div>
 
 </div>
-
-[![Обзор веб-панели KeenProxy с синтетическим трафиком](../assets/screenshots/ru-landing-overview.png){ .kp-hero__shot }](overview.md)
-
 </section>
 
 <section class="kp-section" markdown>
@@ -110,7 +107,7 @@ hide:
 
 </div>
 
-KeenProxy также следит за своими правилами перехвата. На совместимых прошивках Keenetic/Netcraze хук netfilter запускает проверку после изменений firewall; периодический сторож работает везде, включая OpenWrt. [Как устроено восстановление правил](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
+AxUI также следит за своими правилами перехвата. На совместимых прошивках Keenetic/Netcraze хук netfilter запускает проверку после изменений firewall; периодический сторож работает везде, включая OpenWrt. [Как устроено восстановление правил](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
 
 </section>
 
@@ -121,12 +118,10 @@ KeenProxy также следит за своими правилами пере�
 <div class="kp-gallery" markdown>
 
 <figure markdown>
-[![Группы доменов, маршруты и наблюдаемые адреса](../assets/screenshots/ru-rules.png)](user-guide.md)
 <figcaption>Правила</figcaption>
 </figure>
 
 <figure markdown>
-[![Профили соединений и маршруты](../assets/screenshots/ru-connections.png)](user-guide.md)
 <figcaption>Соединение</figcaption>
 </figure>
 
@@ -144,9 +139,8 @@ KeenProxy также следит за своими правилами пере�
 [Читать обзор](overview.md){ .md-button .md-button--primary }
 </div>
 
-<p class="kp-note">KeenProxy — экспериментальный проект. Совместимость зависит от архитектуры роутера, прошивки, возможностей ядра и состава сборки.</p>
+<p class="kp-note">AxUI — экспериментальный проект. Совместимость зависит от архитектуры роутера, прошивки, возможностей ядра и состава сборки.</p>
 
-Если KeenProxy вам пригодился, можно [поддержать проект на Boosty](https://boosty.to/ordosystems/donate).
 { .kp-note }
 
 </section>

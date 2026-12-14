@@ -12,38 +12,38 @@ class UpdateGuardTest(BootstrapFixture):
         self.running = self.prefix / 'running'
         firewall = '''
 case "${0##*/}" in iptables) family=4 ;; ip6tables) family=6 ;; esac
-blocked="$KEENPROXY_PREFIX/forwarding-blocked-$family"
-running="$KEENPROXY_PREFIX/running"
+blocked="$AXUI_PREFIX/forwarding-blocked-$family"
+running="$AXUI_PREFIX/running"
 case "$*" in
     *'-t nat -S') exit 0 ;;
-    *'-t nat -C PREROUTING -j KEENPROXY_DNS'|*'-t nat -C PREROUTING -j KEENPROXY_TCP')
-        [ -f "$running" ] && ! grep -Fxq '# parked' "$KEENPROXY_PREFIX/bin/keenproxy" ;;
+    *'-t nat -C PREROUTING -j AXUI_DNS'|*'-t nat -C PREROUTING -j AXUI_TCP')
+        [ -f "$running" ] && ! grep -Fxq '# parked' "$AXUI_PREFIX/bin/axui" ;;
     *'-t mangle -S')
-        if grep -Fxq '# unreadable mangle' "$KEENPROXY_PREFIX/bin/keenproxy"; then exit 4; fi
-        if [ -f "$KEENPROXY_PREFIX/tproxy" ] || [ -f "$KEENPROXY_PREFIX/detached-udp" ]; then
-            echo '-N KEENPROXY_UDP'
-            if [ -f "$KEENPROXY_PREFIX/udp-ready" ]; then echo '-A PREROUTING -j KEENPROXY_UDP'; fi
+        if grep -Fxq '# unreadable mangle' "$AXUI_PREFIX/bin/axui"; then exit 4; fi
+        if [ -f "$AXUI_PREFIX/tproxy" ] || [ -f "$AXUI_PREFIX/detached-udp" ]; then
+            echo '-N AXUI_UDP'
+            if [ -f "$AXUI_PREFIX/udp-ready" ]; then echo '-A PREROUTING -j AXUI_UDP'; fi
         fi ;;
     *'-S FORWARD')
         echo '-P FORWARD ACCEPT'
-        [ ! -f "$KEENPROXY_PREFIX/filter-unreadable-$family" ] || exit 4
-        echo '-A FORWARD -i br-guest -m comment --comment keenproxy-release-guard -j DROP'
+        [ ! -f "$AXUI_PREFIX/filter-unreadable-$family" ] || exit 4
+        echo '-A FORWARD -i br-guest -m comment --comment axui-release-guard -j DROP'
         if [ -f "$blocked" ]; then
-            if [ "$(cat "$KEENPROXY_PREFIX/deletion-failure-$family" 2>/dev/null)" = bad-match ]; then
+            if [ "$(cat "$AXUI_PREFIX/deletion-failure-$family" 2>/dev/null)" = bad-match ]; then
                 echo '-A FORWARD -j DROP'  # The backend could not render the comment match.
                 exit 0
             fi
-            echo '-A FORWARD -m comment --comment "keenproxy-release-guard" -j DROP'
+            echo '-A FORWARD -m comment --comment "axui-release-guard" -j DROP'
         fi ;;
     *'-C FORWARD '*'-j DROP')
-        [ ! -f "$KEENPROXY_PREFIX/filter-unreadable-$family" ] || exit 1
+        [ ! -f "$AXUI_PREFIX/filter-unreadable-$family" ] || exit 1
         test -f "$blocked" ;;
     *'-I FORWARD '*'-j DROP')
-        [ ! -f "$KEENPROXY_PREFIX/firewall-failure-$family" ] || exit 1
+        [ ! -f "$AXUI_PREFIX/firewall-failure-$family" ] || exit 1
         touch "$blocked" ;;
     *'-D FORWARD '*'-j DROP')
-        case "$(cat "$KEENPROXY_PREFIX/deletion-failure-$family" 2>/dev/null)" in
-            unreadable) touch "$KEENPROXY_PREFIX/filter-unreadable-$family"; exit 4 ;;
+        case "$(cat "$AXUI_PREFIX/deletion-failure-$family" 2>/dev/null)" in
+            unreadable) touch "$AXUI_PREFIX/filter-unreadable-$family"; exit 4 ;;
             present) exit 1 ;;
             bad-match) echo 'unknown option "--comment"' >&2; exit 2 ;;
         esac
@@ -52,10 +52,10 @@ case "$*" in
             exit 1
         fi
         if [ ! -f "$running" ] ||
-            { [ -f "$KEENPROXY_PREFIX/tproxy" ] && [ ! -f "$KEENPROXY_PREFIX/udp-ready" ]; }; then
+            { [ -f "$AXUI_PREFIX/tproxy" ] && [ ! -f "$AXUI_PREFIX/udp-ready" ]; }; then
             case "$family" in
-                4) touch "$KEENPROXY_PREFIX/forwarding-exposed" ;;
-                6) touch "$KEENPROXY_PREFIX/forwarding-exposed-6" ;;
+                4) touch "$AXUI_PREFIX/forwarding-exposed" ;;
+                6) touch "$AXUI_PREFIX/forwarding-exposed-6" ;;
             esac
         fi
         rm -f "$blocked" ;;
@@ -64,19 +64,19 @@ esac
 '''
         for name in ('iptables', 'ip6tables'):
             self.executable(self.prefix / 'sbin' / name, firewall)
-        self.command('sleep', 'touch "$KEENPROXY_PREFIX/udp-ready"')
+        self.command('sleep', 'touch "$AXUI_PREFIX/udp-ready"')
         self.old_asset = self.release('v1.2.3', dry_run='''
         echo '# jumps'
-        if [ -f "$KEENPROXY_PREFIX/planned-tproxy" ]; then
-            echo 'iptables -t mangle -I PREROUTING 1 -j KEENPROXY_UDP'
+        if [ -f "$AXUI_PREFIX/planned-tproxy" ]; then
+            echo 'iptables -t mangle -I PREROUTING 1 -j AXUI_UDP'
         fi
         ''', stop='''
-        [ -f "$KEENPROXY_PREFIX/forwarding-blocked-4" ] ||
-            touch "$KEENPROXY_PREFIX/forwarding-exposed"
-        [ -f "$KEENPROXY_PREFIX/forwarding-blocked-6" ] ||
-            touch "$KEENPROXY_PREFIX/forwarding-exposed-6"
-        if [ -f "$KEENPROXY_PREFIX/redirect-on-stop" ]; then
-            printf 'schema_version: 1\\n# redirect\\n' > "$KEENPROXY_PREFIX/etc/keenproxy/config.yaml"
+        [ -f "$AXUI_PREFIX/forwarding-blocked-4" ] ||
+            touch "$AXUI_PREFIX/forwarding-exposed"
+        [ -f "$AXUI_PREFIX/forwarding-blocked-6" ] ||
+            touch "$AXUI_PREFIX/forwarding-exposed-6"
+        if [ -f "$AXUI_PREFIX/redirect-on-stop" ]; then
+            printf 'schema_version: 1\\n# redirect\\n' > "$AXUI_PREFIX/etc/axui/config.yaml"
         fi
         rm -f "$state"
         ''')
@@ -88,7 +88,7 @@ esac
         tag = asset.parent.name
         script = asset.read_text().replace(
             'if [ "$1" = --fixture-start ]; then exit ',
-            f'if [ "$1" = --fixture-start ]; then echo {tag} >> "$KEENPROXY_PREFIX/starts"; exit ',
+            f'if [ "$1" = --fixture-start ]; then echo {tag} >> "$AXUI_PREFIX/starts"; exit ',
         )
         asset.write_text(script)
         self.write_checksums(asset.parent)
@@ -110,9 +110,9 @@ esac
         self.blocked[6].touch()  # A previous transaction left IPv6 guarded.
         (self.prefix / 'tproxy').touch()
         self.command('sleep', '''
-[ -f "$KEENPROXY_PREFIX/forwarding-blocked-6" ] || exit 1
-rm "$KEENPROXY_PREFIX/forwarding-blocked-4" || exit 1
-touch "$KEENPROXY_PREFIX/udp-ready"''')
+[ -f "$AXUI_PREFIX/forwarding-blocked-6" ] || exit 1
+rm "$AXUI_PREFIX/forwarding-blocked-4" || exit 1
+touch "$AXUI_PREFIX/udp-ready"''')
 
         self.assert_panel_access(self.install('--version', 'v1.2.4'))
 
@@ -187,7 +187,7 @@ touch "$KEENPROXY_PREFIX/udp-ready"''')
     def test_candidate_that_requires_udp_cannot_start_without_its_jump(self) -> None:
         self.record_starts(self.release('v1.2.4', dry_run='''
 echo '# jumps'
-echo 'iptables -t mangle -I PREROUTING 1 -j KEENPROXY_UDP'
+echo 'iptables -t mangle -I PREROUTING 1 -j AXUI_UDP'
 '''))
 
         result = self.install('--version', 'v1.2.4')
@@ -204,7 +204,7 @@ echo 'iptables -t mangle -I PREROUTING 1 -j KEENPROXY_UDP'
         self.record_starts(self.release('v1.2.4', dry_run='''
 echo '# jumps'
 if ! grep -Fxq '# redirect' "$3"; then
-    echo 'iptables -t mangle -I PREROUTING 1 -j KEENPROXY_UDP'
+    echo 'iptables -t mangle -I PREROUTING 1 -j AXUI_UDP'
 fi
 '''))
         (self.prefix / 'redirect-on-stop').touch()
@@ -255,8 +255,8 @@ fi
 
     def test_fallback_update_still_obeys_forwarding_guard_policy(self) -> None:
         candidate = self.release('v0.10.2', dry_run='''
-if [ -f "$KEENPROXY_PREFIX/preflight-tried" ]; then exit 0; fi
-touch "$KEENPROXY_PREFIX/preflight-tried"
+if [ -f "$AXUI_PREFIX/preflight-tried" ]; then exit 0; fi
+touch "$AXUI_PREFIX/preflight-tried"
 exit 1
 ''')
         (candidate.parent / 'bootstrap.sh').write_bytes(self.bootstrap_script.read_bytes())
@@ -409,7 +409,7 @@ exit 1
                          ['v1.2.3', 'v1.2.3'])
 
     def test_same_version_retry_accepts_routing_restored_after_startup(self) -> None:
-        state = self.prefix / 'var/run/keenproxy/startup-state'
+        state = self.prefix / 'var/run/axui/startup-state'
         state.write_text('management-only 1234\n')
         (self.prefix / 'detached-udp').touch()
         self.command('sleep', 'exit 0')

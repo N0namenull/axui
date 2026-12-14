@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // NDMSPolicy identifies one router-owned policy by its opaque ID.

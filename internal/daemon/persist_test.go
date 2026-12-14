@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/configstore"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/configstore"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,7 +29,7 @@ func (l *cancelAfterLog) Write(p []byte) (int, error) {
 
 func TestPersistConfigRespectsInstallerLockDuringMigration(t *testing.T) {
 	prefix := t.TempDir()
-	path := filepath.Join(prefix, "etc", "keenproxy", "config.yaml")
+	path := filepath.Join(prefix, "etc", "axui", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestPersistConfigRespectsInstallerLockDuringMigration(t *testing.T) {
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lock := filepath.Join(prefix, "var", "lock", "keenproxy-install.lock")
+	lock := filepath.Join(prefix, "var", "lock", "axui-install.lock")
 	if err := os.MkdirAll(lock, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestPersistConfigRespectsInstallerLockDuringMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.runConfigMigration(ctx, nil)
-	if !bytes.Contains(log.Bytes(), []byte("keenproxy-install.lock is already held")) {
+	if !bytes.Contains(log.Bytes(), []byte("axui-install.lock is already held")) {
 		t.Fatalf("migration warning does not identify the held lock: %s", log.String())
 	}
 
@@ -89,13 +89,13 @@ func TestConfigMigrationRecoversOnlyItsOwnLock(t *testing.T) {
 		name, marker  string
 		blocked, held bool
 	}{
-		{name: "interrupted release", marker: ".keenproxy-install-v1/keenproxy-install.lock", blocked: true},
-		{name: "interrupted migration", marker: ".keenproxy-install-v1"},
-		{name: "live installer before marker replacement", marker: ".keenproxy-install-v1", blocked: true, held: true},
+		{name: "interrupted release", marker: ".axui-install-v1/axui-install.lock", blocked: true},
+		{name: "interrupted migration", marker: ".axui-install-v1"},
+		{name: "live installer before marker replacement", marker: ".axui-install-v1", blocked: true, held: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			prefix := t.TempDir()
-			path := filepath.Join(prefix, "etc", "keenproxy", "config.yaml")
+			path := filepath.Join(prefix, "etc", "axui", "config.yaml")
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -107,12 +107,12 @@ func TestConfigMigrationRecoversOnlyItsOwnLock(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(lockDir, tt.marker), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			lock := filepath.Join(lockDir, "keenproxy-install.lock")
+			lock := filepath.Join(lockDir, "axui-install.lock")
 			if err := os.Symlink(tt.marker, lock); err != nil {
 				t.Fatal(err)
 			}
 			if tt.held {
-				gate, err := os.Open(filepath.Join(lockDir, ".keenproxy-install-v1"))
+				gate, err := os.Open(filepath.Join(lockDir, ".axui-install-v1"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -149,7 +149,7 @@ func TestConfigMigrationRecoversOnlyItsOwnLock(t *testing.T) {
 
 func TestManagedStartupRetriesDurabilityWithoutChangingPrevious(t *testing.T) {
 	prefix := t.TempDir()
-	path := filepath.Join(prefix, "etc", "keenproxy", "config.yaml")
+	path := filepath.Join(prefix, "etc", "axui", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestManagedStartupRetriesDurabilityWithoutChangingPrevious(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Confirming a managed root must not wait for an installer or interception.
-	lock := filepath.Join(prefix, "var", "lock", "keenproxy-install.lock")
+	lock := filepath.Join(prefix, "var", "lock", "axui-install.lock")
 	if err := os.MkdirAll(lock, 0o700); err != nil {
 		t.Fatal(err)
 	}

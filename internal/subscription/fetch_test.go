@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/publicip"
+	"github.com/n0namenull/axui/internal/publicip"
 )
 
 // Provider tokens live in the feed URL; a redirect must not hand them to

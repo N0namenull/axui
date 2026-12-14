@@ -43,10 +43,10 @@ async function submit() {
 <template>
   <div class="login">
     <NCard class="box" :bordered="false">
-      <div class="brand"><span class="logo">K</span><b>keenProxy</b></div>
+      <div class="brand"><span class="logo">K</span><b>axUI</b></div>
       <h2>{{ t('login.title') }}</h2>
       <i18n-t keypath="login.hint" tag="p" class="muted">
-        <template #file><span class="mono">/opt/etc/keenproxy/token</span></template>
+        <template #file><span class="mono">/opt/etc/axui/token</span></template>
       </i18n-t>
       <form @submit.prevent="submit">
         <NInput v-model:value="token" type="password" show-password-on="click" :placeholder="t('login.token')" size="large" autofocus>

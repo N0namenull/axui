@@ -18,7 +18,7 @@ export const router = createRouter({ history: createWebHistory(), routes })
 // meta.title is a translation key; update the tab title when the locale changes.
 const title = () => {
   const key = router.currentRoute.value.meta.title as string | undefined
-  document.title = `${key ? t(key) : ''} · KeenProxy`
+  document.title = `${key ? t(key) : ''} · AxUI`
 }
 router.afterEach(title)
 watch(locale, title)

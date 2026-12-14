@@ -12,8 +12,8 @@ import (
 
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/geoip"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 var countries = [...]string{"US", "CA", "GB", "DE", "JP", "AU", "BR", "ZA"}
@@ -24,7 +24,7 @@ const refreshIP = "203.0.113.85"
 func generate(path string, codes []string, perCountry int, matched string) error {
 	tree, err := mmdbwriter.New(mmdbwriter.Options{
 		BuildEpoch:   1767225600, // 2026-01-01 UTC
-		DatabaseType: "KeenProxy-Synthetic-Country-v1", RecordSize: 24,
+		DatabaseType: "AxUI-Synthetic-Country-v1", RecordSize: 24,
 		IPVersion: 4, IncludeReservedNetworks: true,
 	})
 	if err != nil {

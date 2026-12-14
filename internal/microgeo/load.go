@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/resourceexchange"
+	"github.com/n0namenull/axui/internal/geoip"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/resourceexchange"
 )
 
 // Rules is an immutable selection from the two validated snapshots. Shared

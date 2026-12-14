@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Scan a KeenProxy source tree for known vulnerabilities in what its release
+# Scan a AxUI source tree for known vulnerabilities in what its release
 # binaries ship: Go modules and the standard library of the pinned toolchain
-# reachable from cmd/keenproxy (govulncheck, symbol-level, linux/amd64 with
+# reachable from cmd/axui (govulncheck, symbol-level, linux/amd64 with
 # cgo disabled like the router builds) and the production frontend packages
 # embedded in the panel (npm audit). Exits non-zero when any reachable finding
 # remains. The scanned tree is only read; older release tags are scanned with
@@ -31,7 +31,7 @@ govulncheck() {
 status=0
 echo "govulncheck $GOVULNCHECK_VERSION with $toolchain, production tags: $prod_tags"
 # Root at the shipped daemon; test tooling and library exports are not shipped.
-govulncheck -tags "$prod_tags" ./cmd/keenproxy || status=1
+govulncheck -tags "$prod_tags" ./cmd/axui || status=1
 # Only production dependencies are embedded in the shipped panel.
 echo 'npm audit of production frontend dependencies'
 npm audit --prefix "$src/web" --omit=dev --audit-level=low || status=1

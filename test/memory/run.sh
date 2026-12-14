@@ -24,8 +24,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 mkdir -p "$ROOT/.agents-work/memory-regression"
 OUT=$(mktemp -d "$ROOT/.agents-work/memory-regression/run.XXXXXX")
 OWNER="$(basename "$OUT" | tr '[:upper:]' '[:lower:]')-$$"
-IMAGE=keenproxy-memory-${OWNER}
-CONTAINER=keenproxy-memory-${OWNER}
+IMAGE=axui-memory-${OWNER}
+CONTAINER=axui-memory-${OWNER}
 IMAGE_OWNED=0
 CONTAINER_OWNED=0
 IMAGE_ID=
@@ -111,7 +111,7 @@ remove_owned_handoff() {
     if [ "$HANDOFF_OWNED" != 1 ]; then
         return 0
     fi
-    if ! handoff_owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$HANDOFF_CONTAINER" 2>/dev/null); then
+    if ! handoff_owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$HANDOFF_CONTAINER" 2>/dev/null); then
         confirm_absent "$HANDOFF_CONTAINER" container ls -a --filter "name=^/$HANDOFF_CONTAINER$" || return 1
     else
         if [ "$handoff_owner" != "$OWNER" ]; then
@@ -133,7 +133,7 @@ remove_protocol_containers() {
         return 0
     fi
     for name in $(docker container ls -a --filter "name=^${ROUTER_CONTAINER}" --format '{{.Names}}'); do
-        if owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$name" 2>/dev/null); then
+        if owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$name" 2>/dev/null); then
             if [ "$owner" != "$OWNER" ]; then
                 echo "ERROR: refusing to remove container owned by another run: $name" >&2
                 protocol_status=1
@@ -179,7 +179,7 @@ normalize_evidence() {
     done
     HANDOFF_OWNED=1
     handoff_status=0
-    docker create --name "$HANDOFF_CONTAINER" --label "keenproxy.memory.owner=$OWNER" \
+    docker create --name "$HANDOFF_CONTAINER" --label "axui.memory.owner=$OWNER" \
         --network none --read-only --user 0:0 --pids-limit 32 --memory 128m --memory-swap 128m \
         --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
         --security-opt no-new-privileges --entrypoint python3 \
@@ -219,7 +219,7 @@ PY
 # a failed /tmp copy is reported and does not keep the container alive.
 remove_owned_container() {
     EVIDENCE_QUIESCENT=0
-    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
+    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
         if confirm_absent "$CONTAINER" container ls -a --filter "name=^/$CONTAINER$"; then
             CONTAINER_OWNED=0
             EVIDENCE_QUIESCENT=1
@@ -255,7 +255,7 @@ remove_owned_image() {
         confirm_absent "$IMAGE" image ls --filter "reference=$IMAGE:latest" || cleanup_status=1
         return 0
     fi
-    owner=$(docker image inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$IMAGE" 2>/dev/null) || owner=
+    owner=$(docker image inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$IMAGE" 2>/dev/null) || owner=
     id=$(docker image inspect --format '{{.Id}}' "$IMAGE" 2>/dev/null) || id=
     if [ "$owner" != "$OWNER" ]; then
         echo "ERROR: refusing to remove image without our owner label: $IMAGE" >&2
@@ -301,7 +301,7 @@ build() {
     output=$3
     (cd "$source" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOTOOLCHAIN="$TOOLCHAIN" \
         go build -buildvcs=false -trimpath -tags "$tags" -ldflags '-s -w -buildid=' \
-        -o "$output" ./cmd/keenproxy)
+        -o "$output" ./cmd/axui)
 }
 
 claim_container() {
@@ -328,7 +328,7 @@ confirm_workload_exited() {
 }
 
 release_container() {
-    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
+    if ! owner=$(docker container inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$CONTAINER" 2>/dev/null); then
         echo "ERROR: cannot confirm owner before removal: $CONTAINER" >&2
         exit 1
     fi
@@ -404,7 +404,7 @@ start_router() {
     daemon=$2
     run_case=
     [ "$MODE" = geo ] && run_case=${router#${ROUTER_CONTAINER}-}
-    docker create --name "$router" --label "keenproxy.memory.owner=$OWNER" \
+    docker create --name "$router" --label "axui.memory.owner=$OWNER" \
         --network none --privileged --pid=host -e "RUN_CASE=$run_case" \
         --memory "$ROUTER_MEMORY" --memory-swap "$ROUTER_MEMORY" \
         --cpus 2 --cpuset-cpus 0-1 \
@@ -501,7 +501,7 @@ PY
     if [ "$geo_matrix" = 1 ] && { [ "$geo_mode" = ip ] || [ "$geo_mode" = both ]; }; then
         geo_inputs_env="-e KP_GEO_FIXTURE_INPUTS=/results/$case_name/geo-inputs"
     fi
-    docker run --rm --label "keenproxy.memory.owner=$OWNER" \
+    docker run --rm --label "axui.memory.owner=$OWNER" \
         --network none --privileged \
         --cpus 2 --cpuset-cpus 0-1 \
         --pid=host $cgroup_flag $geo_inputs_env \
@@ -605,7 +605,7 @@ if [ "$reference" = 1 ] || [ "$geo_matrix" = 1 ]; then
     web_target=web
     if [ "$reference" = 1 ]; then
         web_target=web-micro
-        MICRO_TAGS=keenproxy_lite,keenproxy_micro,with_utls,ui
+        MICRO_TAGS=axui_lite,axui_micro,with_utls,ui
     fi
     GOTOOLCHAIN="$TOOLCHAIN" make -C "$BUILD_ROOT" "$web_target" >"$OUT/reference-web.log" 2>&1
     REVISION=$checkpoint
@@ -654,9 +654,9 @@ if docker image inspect "$IMAGE" >/dev/null 2>&1; then
     fail "image tag collision: $IMAGE"
 fi
 IMAGE_OWNED=1
-docker build --label "keenproxy.memory.owner=$OWNER" -t "$IMAGE" "$OUT/fixture" >"$OUT/image-build.log" 2>&1
+docker build --label "axui.memory.owner=$OWNER" -t "$IMAGE" "$OUT/fixture" >"$OUT/image-build.log" 2>&1
 IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE") || fail "built image is not inspectable: $IMAGE"
-image_owner=$(docker image inspect --format '{{ index .Config.Labels "keenproxy.memory.owner" }}' "$IMAGE") || fail "built image label is not inspectable: $IMAGE"
+image_owner=$(docker image inspect --format '{{ index .Config.Labels "axui.memory.owner" }}' "$IMAGE") || fail "built image label is not inspectable: $IMAGE"
 if [ "$image_owner" != "$OWNER" ]; then
     fail "built image owner label mismatch: $IMAGE"
 fi

@@ -1,4 +1,4 @@
-// Package model defines the canonical keenProxy configuration. internal/compile
+// Package model defines the canonical axUI configuration. internal/compile
 // derives sing-box configuration and firewall rules from this model.
 package model
 
@@ -19,8 +19,8 @@ import (
 	N "github.com/sagernet/sing/common/network"
 	"gopkg.in/yaml.v3"
 
-	"github.com/ordo-systems/keen-proxy/internal/awg"
-	"github.com/ordo-systems/keen-proxy/internal/links"
+	"github.com/n0namenull/axui/internal/awg"
+	"github.com/n0namenull/axui/internal/links"
 )
 
 // Built-in route targets may be used instead of a connection ID.
@@ -36,7 +36,7 @@ const (
 	ModeInherit Mode = ""      // client inherits its network mode
 	ModeSplit   Mode = "split" // only matching groups use tunnels
 	ModeFull    Mode = "full"  // all traffic uses the selected connection
-	ModeOff     Mode = "off"   // kernel routing bypasses keenProxy
+	ModeOff     Mode = "off"   // kernel routing bypasses axUI
 )
 
 // InterceptMode selects kernel interception mechanisms for TCP and UDP.
@@ -536,7 +536,7 @@ func (c *Config) Defaults() {
 		c.API.Listen = "0.0.0.0:8086"
 	}
 	if c.API.TokenFile == "" {
-		c.API.TokenFile = "/opt/etc/keenproxy/token"
+		c.API.TokenFile = "/opt/etc/axui/token"
 	}
 	if c.LAN.Interface == "" {
 		c.LAN.Interface = "br0"

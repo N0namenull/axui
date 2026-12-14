@@ -20,32 +20,32 @@ url=https://downloads.openwrt.org/releases/$version/targets/armsr/armv8/$rootfs
 echo "OpenWrt userspace: $version"
 
 legacy=v0.14.4
-legacy_url=https://github.com/ordo-systems/keen-proxy/releases/download/$legacy
+legacy_url=https://github.com/n0namenull/axui/releases/download/$legacy
 legacy_sha=762699fe294bce0cf301964b7caf6c4f1fd6de775f380e3eba8f217e076f7f59
 work=$(mktemp -d)
-owner=keenproxy-openwrt-$(basename "$work" | tr '[:upper:]' '[:lower:]')
+owner=axui-openwrt-$(basename "$work" | tr '[:upper:]' '[:lower:]')
 image=$owner:$version
 cleanup() {
     rc=$?
     trap - EXIT
-    if [ "$(docker inspect --format '{{index .Config.Labels "keenproxy.openwrt.owner"}}' "$owner" 2>/dev/null || :)" = "$owner" ]; then
+    if [ "$(docker inspect --format '{{index .Config.Labels "axui.openwrt.owner"}}' "$owner" 2>/dev/null || :)" = "$owner" ]; then
         docker rm -f "$owner" >/dev/null || rc=1
     fi
-    if [ "$(docker image inspect --format '{{index .Config.Labels "keenproxy.openwrt.owner"}}' "$image" 2>/dev/null || :)" = "$owner" ]; then
+    if [ "$(docker image inspect --format '{{index .Config.Labels "axui.openwrt.owner"}}' "$image" 2>/dev/null || :)" = "$owner" ]; then
         docker image rm "$image" >/dev/null || rc=1
     fi
-    if ! containers=$(docker ps -aq --filter "label=keenproxy.openwrt.owner=$owner") ||
-        ! images=$(docker images -q --filter "label=keenproxy.openwrt.owner=$owner") ||
+    if ! containers=$(docker ps -aq --filter "label=axui.openwrt.owner=$owner") ||
+        ! images=$(docker images -q --filter "label=axui.openwrt.owner=$owner") ||
         [ -n "$containers$images" ]; then
         echo "Could not verify Docker cleanup for $owner" >&2
         rc=1
     fi
     if [ -d "$work/$legacy" ]; then
         rm -f "$work/$legacy/SHA256SUMS" "$work/$legacy/bootstrap.sh" \
-            "$work/$legacy/keenproxy-linux-arm64" "$work/$legacy/keenproxy.openwrt" &&
+            "$work/$legacy/axui-linux-arm64" "$work/$legacy/axui.openwrt" &&
             rmdir "$work/$legacy" || rc=1
     fi
-    rm -f "$work/$rootfs" "$work/keenproxy" "$work/keenproxy-detour-test" "$work/udp-probe" "$work/probe" "$work/peer" &&
+    rm -f "$work/$rootfs" "$work/axui" "$work/axui-detour-test" "$work/udp-probe" "$work/probe" "$work/peer" &&
         rm -rf "$work/geo-inputs" &&
         rmdir "$work" || rc=1
     exit "$rc"
@@ -58,15 +58,15 @@ curl -fsSL --retry 3 --max-time 90 -o "$work/$rootfs" "$url"
 (cd "$work" && printf '%s  %s\n' "$sha" "$rootfs" | shasum -a 256 -c -)
 # Fetch the pinned old release outside the container; upgrades use the local mirror.
 mkdir "$work/$legacy"
-for asset in SHA256SUMS bootstrap.sh keenproxy-linux-arm64 keenproxy.openwrt; do
+for asset in SHA256SUMS bootstrap.sh axui-linux-arm64 axui.openwrt; do
     curl -fsSL --retry 3 --max-time 90 -o "$work/$legacy/$asset" "$legacy_url/$asset"
 done
 (
     cd "$work/$legacy"
     printf '%s  %s\n' "$legacy_sha" SHA256SUMS | shasum -a 256 -c -
-    awk '$2 ~ /^(bootstrap\.sh|keenproxy\.openwrt|keenproxy-linux-arm64)$/' SHA256SUMS | shasum -a 256 -c -
+    awk '$2 ~ /^(bootstrap\.sh|axui\.openwrt|axui-linux-arm64)$/' SHA256SUMS | shasum -a 256 -c -
 )
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -tags "$tags" -o "$work/keenproxy" ./cmd/keenproxy
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -tags "$tags" -o "$work/axui" ./cmd/axui
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/probe" ./test/netns/microprobe
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/peer" ./test/netns/sbserver
 "$@" run ./test/memory/testdata/geoip "$work/geo-inputs"
@@ -75,10 +75,10 @@ geo_sums=$PWD/test/memory/testdata/geoip/SHA256SUMS
     cd "$work/geo-inputs"
     shasum -a 256 -c "$geo_sums"
 )
-docker import --platform linux/arm64 --change "LABEL keenproxy.openwrt.owner=$owner" "$work/$rootfs" "$image" >/dev/null
-docker run --rm --init --privileged --name "$owner" --label "keenproxy.openwrt.owner=$owner" \
+docker import --platform linux/arm64 --change "LABEL axui.openwrt.owner=$owner" "$work/$rootfs" "$image" >/dev/null
+docker run --rm --init --privileged --name "$owner" --label "axui.openwrt.owner=$owner" \
     -e "KP_OPENWRT_VERSION=$version" -v "$work:/binaries:ro" \
     -v "$PWD/test/netns/micro.sh:/micro.sh:ro" \
     -v "$PWD/test/openwrt/geo-service.sh:/platform-service.sh:ro" \
-    -v "$PWD/tools/keenproxy.openwrt:/platform-controller:ro" \
+    -v "$PWD/tools/axui.openwrt:/platform-controller:ro" \
     "$image" /bin/sh /micro.sh openwrt

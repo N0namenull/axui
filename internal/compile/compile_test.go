@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/devices"
-	"github.com/ordo-systems/keen-proxy/internal/engine"
+	"github.com/n0namenull/axui/internal/devices"
+	"github.com/n0namenull/axui/internal/engine"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/option"
 	sjson "github.com/sagernet/sing/common/json"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 const testYAML = `
@@ -42,7 +42,7 @@ clients:
 
 func compileWith(t *testing.T, phone string) Output {
 	t.Helper()
-	return compileAt(t, phone, "/var/keenproxy")
+	return compileAt(t, phone, "/var/axui")
 }
 
 func compileAt(t *testing.T, phone, ruleSetDir string) Output {
@@ -69,7 +69,7 @@ func TestLocalPresetIsNotARoutingRule(t *testing.T) {
 	}
 	const name = "local-preset-only.example"
 	cfg.LocalPresets = []model.LocalPreset{{ID: "local-list", Name: "Local", Entries: []string{name}}}
-	in := Input{Config: cfg, RuleSetDir: "/var/keenproxy"}
+	in := Input{Config: cfg, RuleSetDir: "/var/axui"}
 	local, err := Compile(in)
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestCompileNoEligibleIngressInstallsNothing(t *testing.T) {
 		t.Fatalf("plan must keep source policy but no ingress: %+v", out.Plan)
 	}
 	rules := out.Plan.Render()
-	for _, forbidden := range []string{"-i ", "KEENPROXY_DNS -i", "REDIRECT --to-ports 7901", "TPROXY"} {
+	for _, forbidden := range []string{"-i ", "AXUI_DNS -i", "REDIRECT --to-ports 7901", "TPROXY"} {
 		if strings.Contains(rules, forbidden) {
 			t.Fatalf("empty eligible ingress rendered %q:\n%s", forbidden, rules)
 		}
@@ -574,10 +574,10 @@ func TestVLESSFirewallBypassUsesOnlyIPv4(t *testing.T) {
 				}
 			}
 			rules := out.Plan.Render()
-			if !strings.Contains(rules, "-A KEENPROXY_TCP -i br0 -s 192.168.7.0/24 -p tcp -j REDIRECT") {
+			if !strings.Contains(rules, "-A AXUI_TCP -i br0 -s 192.168.7.0/24 -p tcp -j REDIRECT") {
 				t.Fatal("fixture must render interception for the IPv4 network")
 			}
-			if tc.bypass != "" && !strings.Contains(rules, "-A KEENPROXY_TCP -d "+tc.bypass+" -j RETURN\n") {
+			if tc.bypass != "" && !strings.Contains(rules, "-A AXUI_TCP -d "+tc.bypass+" -j RETURN\n") {
 				t.Errorf("IPv4 firewall missing peer bypass for %s", tc.bypass)
 			}
 		})
@@ -589,7 +589,7 @@ func TestPlanFromModelDNSBypassSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := Compile(Input{Config: cfg, RuleSetDir: "/var/keenproxy"})
+	out, err := Compile(Input{Config: cfg, RuleSetDir: "/var/axui"})
 	if err != nil {
 		t.Fatal(err)
 	}

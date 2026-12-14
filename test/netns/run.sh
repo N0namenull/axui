@@ -49,7 +49,7 @@ ip netns exec wan /work/sbserver /tmp/micro/peer.json >/tmp/micro/peer.log 2>&1 
 peer=$!
 ip netns exec wan /work/microprobe serve >/tmp/micro/probe.log 2>&1 &
 server=$!
-/work/keenproxy -config /tmp/micro/config.yaml -rule-sets /tmp/micro/rules -watch 1s \
+/work/axui -config /tmp/micro/config.yaml -rule-sets /tmp/micro/rules -watch 1s \
     -iptables /usr/sbin/iptables -iptables-restore /usr/sbin/iptables-restore >/tmp/micro/daemon.log 2>&1 &
 daemon=$!
 cleanup() {
@@ -65,7 +65,7 @@ api() {
 }
 ready() {
     api status | python3 -c 'import json,sys; assert json.load(sys.stdin)["firewall"]' 2>/dev/null &&
-        iptables -w -t mangle -C PREROUTING -j KEENPROXY_UDP 2>/dev/null && test -s /tmp/leaf.der
+        iptables -w -t mangle -C PREROUTING -j AXUI_UDP 2>/dev/null && test -s /tmp/leaf.der
 }
 wait_ready() {
     for i in $(seq 1 40); do
@@ -93,10 +93,10 @@ wait_ready
 ip netns exec lan /work/microprobe
 
 # Removing a jump simulates firmware interference; the watchdog must restore it.
-iptables -w -t mangle -D PREROUTING -j KEENPROXY_UDP
+iptables -w -t mangle -D PREROUTING -j AXUI_UDP
 wait_ready
 ip netns exec lan /work/microprobe
-iptables -w -t nat -nvxL KEENPROXY_TCP | awk '$1+0>0 && $3=="REDIRECT" {hit=1} END {exit !hit}' || fail "TCP REDIRECT counters"
-iptables -w -t mangle -nvxL KEENPROXY_UDP | awk '$1+0>0 && $3=="TPROXY" {hit=1} END {exit !hit}' || fail "UDP TPROXY counters"
+iptables -w -t nat -nvxL AXUI_TCP | awk '$1+0>0 && $3=="REDIRECT" {hit=1} END {exit !hit}' || fail "TCP REDIRECT counters"
+iptables -w -t mangle -nvxL AXUI_UDP | awk '$1+0>0 && $3=="TPROXY" {hit=1} END {exit !hit}' || fail "UDP TPROXY counters"
 
 echo 'PASS: Micro VLESS domain/IP routing, DNS, Apply, verified TCP/UDP traffic and firewall recovery'

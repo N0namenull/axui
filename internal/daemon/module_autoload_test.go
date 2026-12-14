@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/journal"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/journal"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 func TestKernelModuleAutoloadEnrollmentLeavesConfigUntouched(t *testing.T) {

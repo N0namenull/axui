@@ -17,7 +17,7 @@ import { authed, session, store } from '../store'
 import { LOCALES, locale, setLocale, type Locale } from '../i18n'
 import { themeName, themePreference, type ThemePreference } from '../theme'
 import { formatBuild } from '../buildIdentity'
-import mark from '../assets/keenproxy-mark.png'
+import mark from '../assets/axui-mark.png'
 import DraftActions from './DraftActions.vue'
 const route = useRoute(),
   router = useRouter(),
@@ -100,8 +100,8 @@ async function logout() {
   <router-view v-if="bare" />
   <div v-else class="shell">
     <header class="topbar">
-      <router-link to="/" class="brand" aria-label="KeenProxy"
-        ><img :src="mark" alt="" /><b>KeenProxy</b></router-link
+      <router-link to="/" class="brand" aria-label="AxUI"
+        ><img :src="mark" alt="" /><b>AxUI</b></router-link
       >
       <nav class="desktop-nav" :aria-label="t('shell.menu')">
         <router-link
@@ -198,7 +198,7 @@ async function logout() {
         <div v-if="build" class="footer-identity">
           <span class="footer-product">
             <img :src="mark" alt="" width="16" height="16" />
-            <b>KeenProxy</b>
+            <b>AxUI</b>
             <code v-if="build.version" class="footer-version">{{ build.version }}</code>
           </span>
           <code class="footer-build">{{ formatBuild(build) }}</code>

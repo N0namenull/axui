@@ -6,10 +6,10 @@ Look for pending changes and choose **Apply**. Confirm that the network/client u
 
 ## I cannot retrieve the panel token
 
-`keenproxy --key` validates the configuration before reading `api.token_file`. Fix or restore an invalid configuration instead of rotating the token. On Entware the default file is `/opt/etc/keenproxy/token`; native OpenWrt commonly uses `/etc/keenproxy/token`.
+`axui --key` validates the configuration before reading `api.token_file`. Fix or restore an invalid configuration instead of rotating the token. On Entware the default file is `/opt/etc/axui/token`; native OpenWrt commonly uses `/etc/axui/token`.
 
 ```sh
-cat /opt/etc/keenproxy/token
+cat /opt/etc/axui/token
 ```
 
 Keep token output private.
@@ -30,7 +30,7 @@ With `flock`, current controllers recover their own abandoned service locks afte
 
 ## Startup fails or interception stays inactive { #entware-startup }
 
-Entware waits about 90 seconds for readiness, then terminates a failed process and allows time for shutdown. A responding web port alone does not mean interception is active. Read the service's stderr/system log and run the same configuration with `keenproxy --dry-run --config /path/to/config.yaml` to expose validation errors.
+Entware waits about 90 seconds for readiness, then terminates a failed process and allows time for shutdown. A responding web port alone does not mean interception is active. Read the service's stderr/system log and run the same configuration with `axui --dry-run --config /path/to/config.yaml` to expose validation errors.
 
 A panel in `management-only` mode is intentional after startup cannot safely activate routing. Correct the reported interface, port, DNS, TPROXY or connection error and Apply.
 
@@ -55,7 +55,7 @@ uname -rm
 cat /proc/net/ip_tables_targets
 cat /proc/modules
 /opt/sbin/iptables -w --version
-/opt/sbin/iptables -w -t mangle -S KEENPROXY_UDP
+/opt/sbin/iptables -w -t mangle -S AXUI_UDP
 ```
 
 `TPROXY` in `ip_tables_targets` confirms registration; absence from `/proc/modules` alone does not rule out built-in support. If transparent UDP is unnecessary, select compatible REDIRECT mode instead. Changing mode requires Apply and fresh client traffic tests.

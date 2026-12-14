@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 
-	"github.com/ordo-systems/keen-proxy/internal/microgeo"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/microgeo"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // preparedGeo holds the immutable expansion used by an activation transaction.

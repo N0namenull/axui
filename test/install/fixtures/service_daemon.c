@@ -46,7 +46,7 @@ int main(int argc, char **argv)
         const char *gate = getenv("FIXTURE_STARTUP_GATE");
         while (gate != NULL && access(gate, F_OK) != 0)
             usleep(10000);
-        const char *path = getenv("KEENPROXY_STARTUP_STATE_FILE");
+        const char *path = getenv("AXUI_STARTUP_STATE_FILE");
         if (path == NULL)
             return 1;
         FILE *state = fopen(path, "w");

@@ -1,6 +1,6 @@
 // Package netfilter renders and applies kernel traffic interception rules.
 //
-// Rules use dedicated KEENPROXY_* chains loaded with iptables-restore --noflush
+// Rules use dedicated AXUI_* chains loaded with iptables-restore --noflush
 // atomically per table. Built-in chain jumps are installed idempotently, so
 // Apply can restore rules after NDM rebuilds without touching unrelated rules.
 package netfilter
@@ -11,15 +11,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 const (
-	ChainDNSGuard = "KEENPROXY_DNS_GUARD"
-	ChainDNS      = "KEENPROXY_DNS"  // nat: LAN client DNS to the keenProxy frontend
-	ChainTCP      = "KEENPROXY_TCP"  // nat: participating TCP to sing-box redirect inbound
-	ChainUDP      = "KEENPROXY_UDP"  // mangle: participating UDP to sing-box TPROXY inbound
-	ChainQUIC     = "KEENPROXY_QUIC" // filter: reject QUIC to encourage TCP fallback
+	ChainDNSGuard = "AXUI_DNS_GUARD"
+	ChainDNS      = "AXUI_DNS"  // nat: LAN client DNS to the axUI frontend
+	ChainTCP      = "AXUI_TCP"  // nat: participating TCP to sing-box redirect inbound
+	ChainUDP      = "AXUI_UDP"  // mangle: participating UDP to sing-box TPROXY inbound
+	ChainQUIC     = "AXUI_QUIC" // filter: reject QUIC to encourage TCP fallback
 )
 
 // Plan contains interception inputs produced by internal/compile.

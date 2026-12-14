@@ -31,7 +31,7 @@ DNS can use Direct or the VLESS connection. Routing through the connection requi
 
 Block groups can reject DNS names. Clients using an independent resolver bypass that DNS policy even if their application traffic is intercepted.
 
-If a trusted LAN resolver forwards queries back through this router, add its fixed source IPv4 address to `dns.bypass_sources`. Those UDP/TCP port-53 queries bypass KeenProxy interception and DNS blocks; other clients and ports are unchanged. Use a static address or DHCP reservation.
+If a trusted LAN resolver forwards queries back through this router, add its fixed source IPv4 address to `dns.bypass_sources`. Those UDP/TCP port-53 queries bypass AxUI interception and DNS blocks; other clients and ports are unchanged. Use a static address or DHCP reservation.
 
 During Apply and rollback, DNS can temporarily return `SERVFAIL`. Verify both UDP and TCP DNS from a client after the applied state becomes ready. A successful DNS response alone does not prove application routing or DNS-leak protection.
 

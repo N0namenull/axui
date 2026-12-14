@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/configstore"
-	"github.com/ordo-systems/keen-proxy/internal/devices"
-	"github.com/ordo-systems/keen-proxy/internal/journal"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/configstore"
+	"github.com/n0namenull/axui/internal/devices"
+	"github.com/n0namenull/axui/internal/journal"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 const memoryMiB = 1024 * 1024
@@ -331,7 +331,7 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 		remaining = rest
 	}
 	if !strings.Contains(logs.String(), `"startup phase started" phase=firewall`) ||
-		strings.Contains(logs.String(), `msg="keenProxy started"`) {
+		strings.Contains(logs.String(), `msg="axUI started"`) {
 		t.Fatalf("failed firewall phase must record its start but not report readiness:\n%s", &logs)
 	}
 	requireLimit(t, baseline)
@@ -339,9 +339,9 @@ func TestMemoryLimitStartFailureRestoresBaseline(t *testing.T) {
 
 // GOMEMLIMIT is captured at daemon initialization and restored when the override is cleared.
 func TestMemoryLimitInheritsExternalGOMEMLIMIT(t *testing.T) {
-	if os.Getenv("KEENPROXY_MEMORY_CHILD") != "1" {
+	if os.Getenv("AXUI_MEMORY_CHILD") != "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestMemoryLimitInheritsExternalGOMEMLIMIT$")
-		cmd.Env = append(os.Environ(), "KEENPROXY_MEMORY_CHILD=1", "GOMEMLIMIT=293601280")
+		cmd.Env = append(os.Environ(), "AXUI_MEMORY_CHILD=1", "GOMEMLIMIT=293601280")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("child: %v\n%s", err, out)

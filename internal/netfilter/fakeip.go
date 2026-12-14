@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/ordo-systems/keen-proxy/internal/fakeip"
+	"github.com/n0namenull/axui/internal/fakeip"
 )
 
 var forwardToQUIC = Jump{"filter", "FORWARD", ChainQUIC}

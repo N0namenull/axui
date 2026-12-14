@@ -557,7 +557,7 @@ def run(args, result, fixture_type=ProtocolFixture, check_sample=None, verify_ro
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     cleanup = scenario.Cleanup()
-    directory = Path("/tmp") / ("keenproxy-protocol-" + uuid.uuid4().hex)
+    directory = Path("/tmp") / ("axui-protocol-" + uuid.uuid4().hex)
     # The router reads configuration through a shared mount, not the controller's /tmp.
     handshake = Path(args.handshake).resolve()
     state = {"cleanup": cleanup, "directory": directory, "handshake": handshake}
@@ -696,7 +696,7 @@ def wait_drained(fixture):
 def wait_port(fixture, tcp_port):
     def applied():
         fixture.healthy()
-        output = fixture.execute(fixture.router, "iptables", "-t", "nat", "-S", "KEENPROXY_TCP")
+        output = fixture.execute(fixture.router, "iptables", "-t", "nat", "-S", "AXUI_TCP")
         # The REDIRECT target emits --to-ports, not --dport.
         return f"--to-ports {tcp_port}" in output
     scenario.wait_for(applied, 15, "interception on the freshly applied TCP port " + str(tcp_port))

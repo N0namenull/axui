@@ -33,7 +33,7 @@ type GuardModuleStatus struct {
 	GuardFamilies
 }
 
-// KernelModules reports only the two firmware modules used by KeenProxy.
+// KernelModules reports only the two firmware modules used by AxUI.
 type KernelModules struct {
 	Guard  GuardModuleStatus  `json:"guard"`
 	TProxy KernelModuleStatus `json:"tproxy"`

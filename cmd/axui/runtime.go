@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"runtime/debug"
 
-	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/n0namenull/axui/internal/journal"
 )
 
 // configureRuntime installs the micro runtime defaults for a 128 MiB router.

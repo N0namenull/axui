@@ -1,4 +1,4 @@
-// Package engine manages sing-box inside the keenproxy process.
+// Package engine manages sing-box inside the axui process.
 package engine
 
 import (

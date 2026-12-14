@@ -38,8 +38,8 @@ func TestScheduledInstallRefreshesReleaseAndPersistsAttempt(t *testing.T) {
 			t.Fatalf("unexpected release source: %s", r.URL)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
-			`{"tag_name":"v0.5.0","assets":[{"name":"keenproxy-micro-linux-arm64","state":"uploaded"},` +
-				`{"name":"S99keenproxy","state":"uploaded"},{"name":"install.sh","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"}]}`))}, nil
+			`{"tag_name":"v0.5.0","assets":[{"name":"axui-micro-linux-arm64","state":"uploaded"},` +
+				`{"name":"S99axui","state":"uploaded"},{"name":"install.sh","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"}]}`))}, nil
 	})}
 	m.start = func(current installState, target releaseIdentity) error {
 		starts++
@@ -79,7 +79,7 @@ func TestScheduledInstallDoesNotStartAfterMinute(t *testing.T) {
 	}
 	m.client = &http.Client{Transport: releaseTransport(func(_ *http.Request) (*http.Response, error) {
 		now = now.Add(10 * time.Second)
-		body := releaseAssetBody("v0.5.0", "keenproxy-linux-arm64", "SHA256SUMS", "S99keenproxy", "install.sh")
+		body := releaseAssetBody("v0.5.0", "axui-linux-arm64", "SHA256SUMS", "S99axui", "install.sh")
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	m.start = func(installState, releaseIdentity) error {
@@ -150,7 +150,7 @@ func TestSchedulerRetriesBusyAfterStartupCheckCrossesMinute(t *testing.T) {
 		}
 		m.client = &http.Client{Transport: releaseTransport(func(_ *http.Request) (*http.Response, error) {
 			time.Sleep(10 * time.Second)
-			body := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-arm64", "SHA256SUMS", "S99keenproxy", "install.sh")
+			body := releaseAssetBody("v0.5.0", "axui-micro-linux-arm64", "SHA256SUMS", "S99axui", "install.sh")
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -186,7 +186,7 @@ func TestReleaseCheckRejectsMalformedAndIncompleteResponses(t *testing.T) {
 }
 
 func TestReleaseMustBeStableAndComplete(t *testing.T) {
-	assets := []string{"keenproxy-micro-linux-arm64", "install.sh", "S99keenproxy", "SHA256SUMS"}
+	assets := []string{"axui-micro-linux-arm64", "install.sh", "S99axui", "SHA256SUMS"}
 	if !releaseReady("v0.4.0", assets, "arm64", "entware") {
 		t.Fatal("complete stable release was rejected")
 	}
@@ -249,11 +249,11 @@ func TestParseInstallMetadataToleratesLegacyVariantFields(t *testing.T) {
 // counts as the supported build.
 func TestReleaseReadyRejectsRetiredVariantAssets(t *testing.T) {
 	for _, arch := range []string{"amd64", "386", "armv5", "arm64", "mipsle", "mipsbe"} {
-		if !releaseReady("v0.4.0", []string{"keenproxy-micro-linux-" + arch, "SHA256SUMS", "keenproxy.openwrt"}, arch, "openwrt") {
+		if !releaseReady("v0.4.0", []string{"axui-micro-linux-" + arch, "SHA256SUMS", "axui.openwrt"}, arch, "openwrt") {
 			t.Fatalf("supported asset selection failed for %s", arch)
 		}
-		for _, name := range []string{"keenproxy-linux-" + arch, "keenproxy-lite-linux-" + arch} {
-			if releaseReady("v0.4.0", []string{name, "SHA256SUMS", "keenproxy.openwrt"}, arch, "openwrt") {
+		for _, name := range []string{"axui-linux-" + arch, "axui-lite-linux-" + arch} {
+			if releaseReady("v0.4.0", []string{name, "SHA256SUMS", "axui.openwrt"}, arch, "openwrt") {
 				t.Fatalf("retired variant asset %s was accepted for %s", name, arch)
 			}
 		}
@@ -262,44 +262,44 @@ func TestReleaseReadyRejectsRetiredVariantAssets(t *testing.T) {
 
 func TestNativeReleaseDecodeRequiresOpenWrtAsset(t *testing.T) {
 	for _, arch := range []string{"amd64", "386", "armv5", "arm64", "mipsle", "mipsbe"} {
-		entware := []string{"keenproxy-micro-linux-" + arch, "install.sh", "S99keenproxy", "SHA256SUMS"}
+		entware := []string{"axui-micro-linux-" + arch, "install.sh", "S99axui", "SHA256SUMS"}
 		if !releaseReady("v0.4.0", entware, arch, "entware") {
 			t.Fatalf("complete Entware %s release was rejected", arch)
 		}
 		if releaseReady("v0.4.0", entware, arch, "openwrt") {
-			t.Fatalf("native %s release without keenproxy.openwrt was accepted", arch)
+			t.Fatalf("native %s release without axui.openwrt was accepted", arch)
 		}
-		native := []string{"keenproxy-micro-linux-" + arch, "SHA256SUMS", "keenproxy.openwrt"}
+		native := []string{"axui-micro-linux-" + arch, "SHA256SUMS", "axui.openwrt"}
 		if !releaseReady("v0.4.0", native, arch, "openwrt") {
 			t.Fatalf("complete native %s release was rejected", arch)
 		}
 		if releaseReady("v0.4.0", native, arch, "entware") {
-			t.Fatalf("Entware accepted a %s release without S99keenproxy and install.sh", arch)
+			t.Fatalf("Entware accepted a %s release without S99axui and install.sh", arch)
 		}
 	}
-	if releaseReady("v0.4.0", []string{"keenproxy-micro-linux-arm", "SHA256SUMS", "keenproxy.openwrt"}, "armv5", "openwrt") ||
-		releaseReady("v0.4.0", []string{"keenproxy-micro-linux-mips", "SHA256SUMS", "keenproxy.openwrt"}, "mipsbe", "openwrt") ||
-		releaseReady("v0.4.0", []string{"keenproxy-micro-linux-amd64", "SHA256SUMS", "keenproxy.openwrt", "trusttunnel"}, "amd64", "debian") {
+	if releaseReady("v0.4.0", []string{"axui-micro-linux-arm", "SHA256SUMS", "axui.openwrt"}, "armv5", "openwrt") ||
+		releaseReady("v0.4.0", []string{"axui-micro-linux-mips", "SHA256SUMS", "axui.openwrt"}, "mipsbe", "openwrt") ||
+		releaseReady("v0.4.0", []string{"axui-micro-linux-amd64", "SHA256SUMS", "axui.openwrt", "trusttunnel"}, "amd64", "debian") {
 		t.Fatal("unmapped suffix, helper asset, or unknown platform was treated as a complete release")
 	}
 
-	entwareBody := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-amd64", "S99keenproxy", "install.sh", "SHA256SUMS")
+	entwareBody := releaseAssetBody("v0.5.0", "axui-micro-linux-amd64", "S99axui", "install.sh", "SHA256SUMS")
 	if tag, err := decodeRelease(strings.NewReader(entwareBody), "amd64", "entware"); err != nil || tag != "v0.5.0" {
 		t.Fatalf("Entware release rejected: %v %s", err, tag)
 	}
 	if _, err := decodeRelease(strings.NewReader(entwareBody), "amd64", "openwrt"); err == nil {
-		t.Fatal("decoded a native release without keenproxy.openwrt")
+		t.Fatal("decoded a native release without axui.openwrt")
 	}
-	pending := `{"tag_name":"v0.5.0","assets":[{"name":"keenproxy-micro-linux-amd64","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"},{"name":"keenproxy.openwrt","state":"starter"}]}`
+	pending := `{"tag_name":"v0.5.0","assets":[{"name":"axui-micro-linux-amd64","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"},{"name":"axui.openwrt","state":"starter"}]}`
 	if _, err := decodeRelease(strings.NewReader(pending), "amd64", "openwrt"); err == nil {
-		t.Fatal("pending keenproxy.openwrt asset was treated as uploaded")
+		t.Fatal("pending axui.openwrt asset was treated as uploaded")
 	}
-	nativeBody := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-mipsbe", "SHA256SUMS", "keenproxy.openwrt")
+	nativeBody := releaseAssetBody("v0.5.0", "axui-micro-linux-mipsbe", "SHA256SUMS", "axui.openwrt")
 	if tag, err := decodeRelease(strings.NewReader(nativeBody), "mipsbe", "openwrt"); err != nil || tag != "v0.5.0" {
 		t.Fatalf("complete native release rejected: %v %s", err, tag)
 	}
 	if _, err := decodeRelease(strings.NewReader(nativeBody), "mipsbe", "entware"); err == nil {
-		t.Fatal("Entware accepted a release without S99keenproxy and install.sh")
+		t.Fatal("Entware accepted a release without S99axui and install.sh")
 	}
 }
 
@@ -313,16 +313,16 @@ func TestEntwareStatusStillAdvertisesRecordedRollback(t *testing.T) {
 
 func TestNativeRollbackNotAdvertisedWithoutProcdAsset(t *testing.T) {
 	const previousTag = "v0.3.0"
-	const previousURL = "https://api.github.com/repos/ordo-systems/keen-proxy/releases/tags/" + previousTag
-	latest := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
+	const previousURL = "https://api.github.com/repos/n0namenull/axui/releases/tags/" + previousTag
+	latest := releaseAssetBody("v0.5.0", "axui-micro-linux-arm64", "SHA256SUMS", "axui.openwrt")
 	for _, tc := range []struct {
 		name, body string
 		code       int
 		ready      bool
 	}{
-		{"no procd asset", releaseAssetBody(previousTag, "keenproxy-micro-linux-arm64", "install.sh", "S99keenproxy", "SHA256SUMS"), http.StatusOK, false},
+		{"no procd asset", releaseAssetBody(previousTag, "axui-micro-linux-arm64", "install.sh", "S99axui", "SHA256SUMS"), http.StatusOK, false},
 		{"missing release", "", http.StatusNotFound, false},
-		{"complete release", releaseAssetBody(previousTag, "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt"), http.StatusOK, true},
+		{"complete release", releaseAssetBody(previousTag, "axui-micro-linux-arm64", "SHA256SUMS", "axui.openwrt"), http.StatusOK, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := fixtureManager(t)
@@ -400,9 +400,9 @@ func TestNativeRollbackUsesConfirmedPreviousIdentity(t *testing.T) {
 		var body string
 		switch r.URL.String() {
 		case latestReleaseURL:
-			body = releaseAssetBody("v0.5.0", "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
+			body = releaseAssetBody("v0.5.0", "axui-micro-linux-arm64", "SHA256SUMS", "axui.openwrt")
 		case releaseTagURL + previousTag:
-			body = releaseAssetBody(previousTag, "keenproxy-micro-linux-arm64", "SHA256SUMS", "keenproxy.openwrt")
+			body = releaseAssetBody(previousTag, "axui-micro-linux-arm64", "SHA256SUMS", "axui.openwrt")
 		default:
 			t.Fatalf("unexpected release source: %s", r.URL)
 		}

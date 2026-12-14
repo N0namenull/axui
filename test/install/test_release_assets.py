@@ -91,7 +91,7 @@ git() {
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / 'tools').mkdir()
-                for name in ('bootstrap.sh', 'S99keenproxy', 'keenproxy.openwrt'):
+                for name in ('bootstrap.sh', 'S99axui', 'axui.openwrt'):
                     (root / 'tools' / name).touch()
                 (root / 'version.txt').write_text(tag[1:] + '\n')
                 output = root / 'outputs'
@@ -118,7 +118,7 @@ git() {
             with self.subTest(generator=generator), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / 'tools').mkdir()
-                names = ['bootstrap.sh', 'S99keenproxy', 'keenproxy.openwrt']
+                names = ['bootstrap.sh', 'S99axui', 'axui.openwrt']
                 if generator:
                     names.append('generate-sbom.sh')
                 for name in names:
@@ -146,22 +146,22 @@ class ReleaseAssetsTest(unittest.TestCase):
                 (root / 'LICENSES').mkdir()
                 for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
                     (root / name).write_text('fixture notice\n')
-                for name in ('install.sh', 'S99keenproxy'):
+                for name in ('install.sh', 'S99axui'):
                     (tools / name).write_text('fixture controller\n')
                 if native:
-                    (tools / 'keenproxy.openwrt').write_text('native controller\n')
+                    (tools / 'axui.openwrt').write_text('native controller\n')
                 else:
                     # An old source tag must not publish a stale native output.
-                    (dist / 'keenproxy.openwrt').write_text('stale output\n')
+                    (dist / 'axui.openwrt').write_text('stale output\n')
                 (tools / 'bootstrap.sh').write_text('tagged bootstrap\n')
                 if not with_sources:
                     (dist / 'bootstrap.sh').write_text('stale output\n')
-                    (dist / 'keenproxy.spdx.json').write_text('stale output\n')
+                    (dist / 'axui.spdx.json').write_text('stale output\n')
                 # The generator is external tooling; its own output is checked separately.
                 generator = tools / 'generate-sbom.sh'
                 generator.write_text('#!/bin/sh\nprintf "sbom %s\\n" "$3" > "$2"\n')
                 generator.chmod(0o755)
-                binaries = {f'keenproxy-micro-linux-{arch}'
+                binaries = {f'axui-micro-linux-{arch}'
                             for arch in ('amd64', '386', 'armv5', 'arm64', 'mipsle', 'mipsbe')}
                 for name in binaries:
                     (dist / name).write_text('fixture binary\n')
@@ -193,7 +193,7 @@ make() { printf 'fixture protocol tags\n'; }
                                                  RELEASE_PAYLOAD='micro'),
                                         cwd=root, capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                with tarfile.open(dist / 'keenproxy-notices.tar.gz') as notices:
+                with tarfile.open(dist / 'axui-notices.tar.gz') as notices:
                     self.assertEqual(set(notices.getnames()),
                                      {'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES'})
                 checksums = {}
@@ -201,18 +201,18 @@ make() { printf 'fixture protocol tags\n'; }
                     digest, name = line.split()
                     checksums[name] = digest
                     self.assertEqual(digest, hashlib.sha256((dist / name).read_bytes()).hexdigest())
-                expected = binaries | {'install.sh', 'S99keenproxy', 'keenproxy-source.tar.gz',
-                                       'keenproxy-notices.tar.gz', 'BUILD_INFO.txt'}
+                expected = binaries | {'install.sh', 'S99axui', 'axui-source.tar.gz',
+                                       'axui-notices.tar.gz', 'BUILD_INFO.txt'}
                 if native:
-                    expected.add('keenproxy.openwrt')
+                    expected.add('axui.openwrt')
                 if with_sources:
                     expected.add('bootstrap.sh')
-                    expected.add('keenproxy.spdx.json')
+                    expected.add('axui.spdx.json')
                     self.assertEqual((dist / 'bootstrap.sh').read_bytes(), (tools / 'bootstrap.sh').read_bytes())
-                    self.assertEqual((dist / 'keenproxy.spdx.json').read_text(), 'sbom v1.2.3\n')
+                    self.assertEqual((dist / 'axui.spdx.json').read_text(), 'sbom v1.2.3\n')
                 else:
                     self.assertFalse((dist / 'bootstrap.sh').exists())
-                    self.assertFalse((dist / 'keenproxy.spdx.json').exists())
+                    self.assertFalse((dist / 'axui.spdx.json').exists())
                 self.assertEqual(set(checksums), expected)
 
 
@@ -228,11 +228,11 @@ class ReleasePublicationTest(unittest.TestCase):
         self.remote = self.root / 'remote'
         self.remote.mkdir()
         self.names = {
-            f'keenproxy-micro-linux-{arch}'
+            f'axui-micro-linux-{arch}'
             for arch in ('amd64', '386', 'armv5', 'arm64', 'mipsle', 'mipsbe')
-        } | {'keenproxy-source.tar.gz', 'keenproxy-notices.tar.gz', 'install.sh',
-             'S99keenproxy', 'keenproxy.openwrt', 'bootstrap.sh', 'BUILD_INFO.txt',
-             'keenproxy.spdx.json'}
+        } | {'axui-source.tar.gz', 'axui-notices.tar.gz', 'install.sh',
+             'S99axui', 'axui.openwrt', 'bootstrap.sh', 'BUILD_INFO.txt',
+             'axui.spdx.json'}
         self.revision = 'a' * 40
         for name in self.names:
             (self.local / name).write_text(name + '\n')
@@ -355,28 +355,28 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
         self.assertFalse((self.root / 'published').exists())
 
     def test_draft_rejects_payload_without_openwrt_controller(self):
-        (self.local / 'keenproxy.openwrt').unlink()
+        (self.local / 'axui.openwrt').unlink()
         checksums = self.local / 'SHA256SUMS'
         checksums.write_text(''.join(line + '\n' for line in checksums.read_text().splitlines()
-                                     if line.split()[1] != 'keenproxy.openwrt'))
+                                     if line.split()[1] != 'axui.openwrt'))
 
         result = self.publish(native=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('draft releases require keenproxy.openwrt', result.stderr)
+        self.assertIn('draft releases require axui.openwrt', result.stderr)
         self.assertEqual(list(self.remote.iterdir()), [])
         self.assertFalse((self.root / 'published').exists())
 
     def test_repair_accepts_tagged_historical_layout(self):
         historical = {name for name in self.names
                       if not name.endswith(('-386', '-amd64', '-armv5', '-mipsbe', '.openwrt'))}
-        historical.remove('S99keenproxy')
+        historical.remove('S99axui')
         historical.remove('bootstrap.sh')
-        historical.remove('keenproxy.spdx.json')
+        historical.remove('axui.spdx.json')
         for arch in ('arm64', 'mipsle'):
-            old = f'keenproxy-micro-linux-{arch}'
+            old = f'axui-micro-linux-{arch}'
             historical.remove(old)
             for variant in ('', 'lite-'):
-                name = f'keenproxy-{variant}linux-{arch}'
+                name = f'axui-{variant}linux-{arch}'
                 (self.local / name).write_bytes((self.local / old).read_bytes())
                 historical.add(name)
         (self.local / 'SHA256SUMS').write_text(''.join(
@@ -392,10 +392,10 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
         result = self.publish(preflight=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-        (self.local / 'keenproxy-micro-linux-arm64').write_text('different payload\n')
+        (self.local / 'axui-micro-linux-arm64').write_text('different payload\n')
         result = self.publish(preflight=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('keenproxy-micro-linux-arm64: FAILED', result.stdout)
+        self.assertIn('axui-micro-linux-arm64: FAILED', result.stdout)
         self.assertFalse((self.root / 'gh-called').exists())
         self.assertEqual(list(self.remote.iterdir()), [])
 

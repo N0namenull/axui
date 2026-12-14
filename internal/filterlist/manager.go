@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // State exposes one source's loaded counts, version, and latest refresh error.

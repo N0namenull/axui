@@ -9,8 +9,8 @@ import (
 
 	"go4.org/netipx"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 const tagScopedTCPIn = "openwrt-scoped-tcp-in"

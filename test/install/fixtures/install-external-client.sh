@@ -2,7 +2,7 @@
 # Entware installer. Run with /opt/bin/sh on Keenetic (firmware /bin/sh differs).
 set -eu
 
-fail() { echo "keenProxy: $*" >&2; exit 1; }
+fail() { echo "axUI: $*" >&2; exit 1; }
 usage() {
     echo 'Usage: install.sh [--prefix /opt] --binary PATH [--without-trusttunnel]'
     echo '       install.sh [--prefix /opt] --trusttunnel-only'
@@ -29,12 +29,12 @@ case "$prefix" in /*) ;; *) fail 'prefix must be an absolute path' ;; esac
 if [ "$tt_only" = 1 ]; then
     [ -z "$binary" ] && [ "$with_tt" = 1 ] || fail '--trusttunnel-only cannot be combined with --binary/--without-trusttunnel'
 else
-    [ -n "$binary" ] && [ -f "$binary" ] && [ -x "$binary" ] || fail '--binary must name an executable keenProxy build for this router'
+    [ -n "$binary" ] && [ -f "$binary" ] && [ -x "$binary" ] || fail '--binary must name an executable axUI build for this router'
 fi
 
 # Work on the destination filesystem so replacement by rename is atomic.
 mkdir -p "$prefix/bin" "$prefix/tmp"
-work=$(mktemp -d "$prefix/tmp/keenproxy-install.XXXXXX")
+work=$(mktemp -d "$prefix/tmp/axui-install.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -83,16 +83,16 @@ fi
 
 # Stage all payloads before replacing existing files.
 if [ "$tt_only" = 0 ]; then
-    cp "$binary" "$work/keenproxy"
-    chmod 755 "$work/keenproxy"
+    cp "$binary" "$work/axui"
+    chmod 755 "$work/axui"
 fi
 if [ "$with_tt" = 1 ]; then
-    mkdir -p "$prefix/share/keenproxy/trusttunnel"
-    cp "$work/$package/LICENSE" "$prefix/share/keenproxy/trusttunnel/LICENSE"
+    mkdir -p "$prefix/share/axui/trusttunnel"
+    cp "$work/$package/LICENSE" "$prefix/share/axui/trusttunnel/LICENSE"
     mv -f "$client" "$prefix/bin/trusttunnel_client"
-    printf '%s\n' "$version" > "$prefix/share/keenproxy/trusttunnel/version"
+    printf '%s\n' "$version" > "$prefix/share/axui/trusttunnel/version"
 fi
 if [ "$tt_only" = 0 ]; then
-    mv -f "$work/keenproxy" "$prefix/bin/keenproxy"
+    mv -f "$work/axui" "$prefix/bin/axui"
 fi
-echo "Installed into $prefix/bin. Configuration preserved. Restart keenProxy to load the client."
+echo "Installed into $prefix/bin. Configuration preserved. Restart axUI to load the client."

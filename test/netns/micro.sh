@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run inside the disposable native OpenWrt or Entware integration container.
 set -eu
-[ -f /.dockerenv ] && [ -x /binaries/keenproxy ] || exit 1
+[ -f /.dockerenv ] && [ -x /binaries/axui ] || exit 1
 case "$1" in
     entware)
         . /work/topology.sh
@@ -63,7 +63,7 @@ ip netns exec wan /binaries/peer /tmp/micro/peer.json &
 peer=$!
 ip netns exec wan /binaries/probe serve-geo &
 server=$!
-/binaries/keenproxy -config /tmp/micro/config.yaml -rule-sets /tmp/micro/rules -watch 1s \
+/binaries/axui -config /tmp/micro/config.yaml -rule-sets /tmp/micro/rules -watch 1s \
     -iptables "$ipt" -iptables-restore "$ipt-restore" &
 daemon=$!
 managed=
@@ -87,7 +87,7 @@ cleanup() {
 trap cleanup EXIT
 ready() {
     curl -fsS --max-time 3 -H "Authorization: Bearer $(cat token)" http://127.0.0.1:8086/api/status | grep -Eq '"firewall"[[:space:]]*:[[:space:]]*true' &&
-        "$ipt" -w -t mangle -C PREROUTING -j KEENPROXY_UDP && test -s /tmp/leaf.der
+        "$ipt" -w -t mangle -C PREROUTING -j AXUI_UDP && test -s /tmp/leaf.der
 }
 wait_ready() {
     for i in $(seq 1 30); do
@@ -99,11 +99,11 @@ wait_ready() {
 }
 wait_ready
 ip netns exec lan /binaries/probe
-"$ipt" -w -t mangle -D PREROUTING -j KEENPROXY_UDP
+"$ipt" -w -t mangle -D PREROUTING -j AXUI_UDP
 wait_ready
 ip netns exec lan /binaries/probe
-"$ipt" -w -t nat -nvxL KEENPROXY_TCP | awk '$1+0>0 && $3=="REDIRECT" {hit=1} END {exit !hit}'
-"$ipt" -w -t mangle -nvxL KEENPROXY_UDP | awk '$1+0>0 && $3=="TPROXY" {hit=1} END {exit !hit}'
+"$ipt" -w -t nat -nvxL AXUI_TCP | awk '$1+0>0 && $3=="REDIRECT" {hit=1} END {exit !hit}'
+"$ipt" -w -t mangle -nvxL AXUI_UDP | awk '$1+0>0 && $3=="TPROXY" {hit=1} END {exit !hit}'
 echo 'PASS: micro VLESS, DNS, HTTP, HTTPS, TCP/UDP interception and firewall recovery'
 
 # Use the platform controller for the Geo lifecycle, with the installed YAML
@@ -112,8 +112,8 @@ kill -TERM "$daemon"
 wait "$daemon"
 daemon=
 case "$1" in
-    openwrt) config_dir=/etc/keenproxy; journal_dir=/var/lib/keenproxy/journal ;;
-    entware) config_dir=/opt/etc/keenproxy; journal_dir=/opt/var/lib/keenproxy/journal ;;
+    openwrt) config_dir=/etc/axui; journal_dir=/var/lib/axui/journal ;;
+    entware) config_dir=/opt/etc/axui; journal_dir=/opt/var/lib/axui/journal ;;
 esac
 . /platform-service.sh
 managed=1
@@ -124,7 +124,7 @@ mkdir -p "$config_dir"
 cp fixture.yaml "$config_dir/config.yaml"
 service_cmd start
 active_pid() {
-    read -r state pid </var/run/keenproxy/startup-state || return 1
+    read -r state pid </var/run/axui/startup-state || return 1
     [ "$state" = active ] && [ -n "$pid" ] && kill -0 "$pid" && ready || return 1
     printf '%s\n' "$pid"
 }

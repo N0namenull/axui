@@ -1,8 +1,8 @@
 # Обзор
 
-![Логотип KeenProxy](../assets/logo.png){ width="128" style="vertical-align: middle" } &nbsp; ![Ordo Systems](../assets/ordo-systems-logo.png){ width="160" style="vertical-align: middle" }
+![Логотип AxUI](../assets/logo.png){ width="128" style="vertical-align: middle" }
 
-KeenProxy Micro — экспериментальное приложение для Keenetic/Netcraze с Entware и нативного OpenWrt с procd. Оно направляет выбранные домены, адреса, UDP-порты, сети или устройства через одно соединение VLESS, напрямую либо в правило блокировки. Панель редактирует конфигурацию; демон на роутере выполняет все сетевые операции.
+AxUI Micro — экспериментальное приложение для Keenetic/Netcraze с Entware и нативного OpenWrt с procd. Оно направляет выбранные домены, адреса, UDP-порты, сети или устройства через одно соединение VLESS, напрямую либо в правило блокировки. Панель редактирует конфигурацию; демон на роутере выполняет все сетевые операции.
 
 ## С чего начать
 

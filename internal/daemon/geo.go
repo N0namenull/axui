@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/compile"
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/geoip"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // geoCheckEvery is how often the updater looks for databases whose check is due.

@@ -1,5 +1,5 @@
 ---
-title: KeenProxy
+title: AxUI
 hide:
   - navigation
   - toc
@@ -10,7 +10,7 @@ hide:
 <section class="kp-hero" markdown>
 <div class="kp-hero__text" markdown>
 
-![KeenProxy logo](../assets/logo.png){ .kp-hero__logo width="72" }
+![AxUI logo](../assets/logo.png){ .kp-hero__logo width="72" }
 
 # Your network, your routes
 
@@ -21,9 +21,6 @@ Selective traffic routing designed for routers with 128 MiB RAM. Choose which de
 </div>
 
 </div>
-
-[![KeenProxy web panel overview with synthetic traffic](../assets/screenshots/readme-overview.png){ .kp-hero__shot }](overview.md)
-
 </section>
 
 <section class="kp-section" markdown>
@@ -110,7 +107,7 @@ Select which networks and clients follow the rules, then apply the draft.
 
 </div>
 
-KeenProxy also watches its interception rules. On compatible Keenetic/Netcraze firmware, a netfilter hook requests a check after firewall changes; a periodic watchdog remains active everywhere, including OpenWrt. [How rule recovery works](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
+AxUI also watches its interception rules. On compatible Keenetic/Netcraze firmware, a netfilter hook requests a check after firewall changes; a periodic watchdog remains active everywhere, including OpenWrt. [How rule recovery works](network-flow.md#how-firewall-rules-recover-after-a-firmware-change).
 
 </section>
 
@@ -121,12 +118,10 @@ KeenProxy also watches its interception rules. On compatible Keenetic/Netcraze f
 <div class="kp-gallery" markdown>
 
 <figure markdown>
-[![Micro domain groups and targets](../assets/screenshots/en-rules.png)](user-guide.md)
 <figcaption>Rules</figcaption>
 </figure>
 
 <figure markdown>
-[![Micro VLESS connection](../assets/screenshots/en-connections.png)](user-guide.md)
 <figcaption>Connection</figcaption>
 </figure>
 
@@ -144,9 +139,8 @@ The overview describes the Micro workflow and its routing policies.
 [Read the overview](overview.md){ .md-button .md-button--primary }
 </div>
 
-<p class="kp-note">KeenProxy is experimental. Compatibility depends on the router architecture, firmware, kernel capabilities, and build features.</p>
+<p class="kp-note">AxUI is experimental. Compatibility depends on the router architecture, firmware, kernel capabilities, and build features.</p>
 
-If KeenProxy is useful to you, you can [support the project on Boosty](https://boosty.to/ordosystems/donate).
 { .kp-note }
 
 </section>

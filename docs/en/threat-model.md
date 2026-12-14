@@ -1,6 +1,6 @@
 # Threat model
 
-KeenProxy Micro manages traffic interception on a router. It is not a sandbox, endpoint security product, anonymity guarantee or complete IPv6/DNS leak-prevention system.
+AxUI Micro manages traffic interception on a router. It is not a sandbox, endpoint security product, anonymity guarantee or complete IPv6/DNS leak-prevention system.
 
 ## Assets and trust boundaries
 
@@ -10,7 +10,7 @@ KeenProxy Micro manages traffic interception on a router. It is not a sandbox, e
 | Configuration and token files | Control routing, DNS, interception and panel access |
 | Router root and service controller | Can replace the binary and alter every network rule |
 | LAN clients and panel browser | Supply names, addresses and authenticated management requests |
-| VLESS server, DNS upstreams and release hosting | External systems outside KeenProxy's trust domain |
+| VLESS server, DNS upstreams and release hosting | External systems outside AxUI's trust domain |
 
 The daemon runs with router privileges because iptables, policy routing and service management require them. Compromise of the router root account, firmware, kernel, VLESS server or an authorized panel client is outside the process boundary.
 

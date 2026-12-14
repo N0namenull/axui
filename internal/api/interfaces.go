@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ordo-systems/keen-proxy/internal/daemon"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/daemon"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // routerInterface identifies a kernel device. Label is optional display metadata;

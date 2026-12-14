@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"syscall"
 
-	"github.com/ordo-systems/keen-proxy/internal/compile"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 // configStageError carries an explicit safe stage or reason alongside the

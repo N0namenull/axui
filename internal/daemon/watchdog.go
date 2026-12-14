@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/compile"
+	"github.com/n0namenull/axui/internal/compile"
 )
 
 // watch refreshes topology and neighbor addresses and restores missing interception rules.

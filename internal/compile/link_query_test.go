@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/links"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/links"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // A saved link with a malformed query must never become a partial outbound,

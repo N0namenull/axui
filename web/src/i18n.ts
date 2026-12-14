@@ -11,7 +11,7 @@ export const LOCALES = [
 ] as const
 export type Locale = (typeof LOCALES)[number]['value']
 
-const KEY = 'keenproxy.locale'
+const KEY = 'axui.locale'
 
 function initial(): Locale {
   try {

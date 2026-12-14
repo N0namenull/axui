@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/configstore"
-	"github.com/ordo-systems/keen-proxy/internal/journal"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/configstore"
+	"github.com/n0namenull/axui/internal/journal"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 type recoveryFirewall struct {
@@ -145,7 +145,7 @@ func TestUnavailableSavedTProxyKeepsConfigAndCanRecover(t *testing.T) {
 		}
 	}
 	assertInactive()
-	if got := lastAudit(t, d, "Start keenProxy without interception"); !strings.Contains(got, readiness.Reason) {
+	if got := lastAudit(t, d, "Start axUI without interception"); !strings.Contains(got, readiness.Reason) {
 		t.Errorf("known TPROXY readiness reason lost: %q", got)
 	}
 	if _, err := d.PreviousConfig(); !errors.Is(err, configstore.ErrNoPrevious) {

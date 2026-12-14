@@ -1,0 +1,176 @@
+#!/bin/sh /etc/rc.common
+# AxUI OpenWrt service
+START=99
+STOP=10
+USE_PROCD=1
+
+axui_root=${AXUI_PREFIX:-/}
+axui_root=${axui_root%/}
+axui_binary="$axui_root/usr/bin/axui"
+axui_state="$axui_root/var/run/axui"
+axui_startup_state="$axui_state/startup-state"
+
+axui_lock_standalone() {
+    local lock="$axui_state/action.lock" namespace=.axui-action-v1 marker
+    if command -v flock >/dev/null 2>&1; then
+        set -- flock
+    elif busybox --list 2>/dev/null | grep -Fxq flock; then
+        set -- busybox flock
+    else
+        mkdir "$lock" 2>/dev/null || return 1
+        axui_lock_owned=mkdir
+        return 0
+    fi
+
+    marker="$namespace/action.lock"
+    [ ! -L "$axui_state/$namespace" ] &&
+        mkdir -p "$axui_state/$namespace" || return 1
+    # Keep the flock inode stable; the symlink also excludes legacy mkdir.
+    exec 8< "$axui_state/$namespace" || return 1
+    "$@" -n 8 || return 1
+    [ ! -L "$axui_state/$marker" ] &&
+        mkdir -p "$axui_state/$marker" || return 1
+    # Preserve trailing newlines in foreign symlink targets.
+    if [ "$(readlink -n "$lock" 2>/dev/null && printf ':')" != "$marker:" ]; then
+        ln -s "$marker" "$axui_state/" 2>/dev/null || return 1
+    fi
+    rm -f "$axui_state/$marker/owner" || return 1
+    axui_lock_owned=flock
+}
+
+axui_lock() {
+    mkdir -p "$axui_state" || return 1
+    axui_lock_owned=0
+    if [ -n "${AXUI_SERVICE_LOCK_TOKEN:-}" ]; then
+        local owner=
+        [ ! -r "$axui_state/action.lock/owner" ] ||
+            read -r owner < "$axui_state/action.lock/owner"
+        [ "$owner" = "$AXUI_SERVICE_LOCK_TOKEN" ] || {
+            echo 'AxUI: invalid installer lock' >&2
+            return 1
+        }
+    else
+        axui_lock_standalone || {
+            echo 'AxUI: service action already in progress' >&2
+            return 1
+        }
+    fi
+}
+
+axui_unlock() {
+    case "${axui_lock_owned:-0}" in
+        mkdir) rmdir "$axui_state/action.lock" ;;
+        flock) rm -f "$axui_state/action.lock"; exec 8<&- ;;
+    esac
+    axui_lock_owned=0
+}
+
+axui_running() {
+    local pid target
+    for pid in $(pidof axui 2>/dev/null); do
+        target=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+        [ "$target" != "$axui_binary" ] || return 0
+    done
+    return 1
+}
+
+axui_startup_reported() {
+    local pid target
+    [ -f "$axui_startup_state" ] && [ ! -L "$axui_startup_state" ] || return 1
+    # Match the marker to procd's exact instance, not an arbitrary process name.
+    pid=$(ubus call service list '{"name":"axui"}' |
+        jsonfilter -e '@.axui.instances.instance1.pid') || return 1
+    case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    case "$(cat "$axui_startup_state")" in
+        "active $pid"|"management-only $pid") ;;
+        *) return 1 ;;
+    esac
+    target=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
+    [ "$target" = "$axui_binary" ]
+}
+
+start_service() {
+    local probe_status=0 protocol
+    axui_startup_protocol=
+    # Probe before starting the daemon. A failed probe other than an unknown
+    # flag must not let an existing firewall jump stand in for readiness.
+    protocol=$("$axui_binary" -startup-state-protocol 2>&1) || probe_status=$?
+    case "$probe_status:$protocol" in
+        0:1) axui_startup_protocol=1 ;;
+        '2:flag provided but not defined: -startup-state-protocol'*) axui_startup_protocol=legacy ;;
+        *) echo 'AxUI: could not determine the startup protocol' >&2; return 1 ;;
+    esac
+    # Repeated starts can keep the same instance; preserve its startup marker.
+    if ! (procd_running axui instance1); then
+        rm -f "$axui_startup_state" || return 1
+    fi
+    procd_open_instance instance1
+    procd_set_param command "$axui_binary" \
+        -config "$axui_root/etc/axui/config.yaml" \
+        -rule-sets "$axui_root/var/lib/axui/rule-sets" \
+        -iptables "$axui_root/usr/sbin/iptables" \
+        -iptables-restore "$axui_root/usr/sbin/iptables-restore"
+    set -- "AXUI_STARTUP_STATE_FILE=$axui_startup_state"
+    if [ -x "$axui_root/sbin/fw4" ]; then
+        set -- "$@" "AXUI_FW4_EVENTS=1"
+    fi
+    if [ -r "$axui_root/etc/ssl/certs/ca-certificates.crt" ]; then
+        set -- "$@" "SSL_CERT_FILE=$axui_root/etc/ssl/certs/ca-certificates.crt"
+    fi
+    procd_set_param env "$@"
+    procd_set_param term_timeout 30
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+# rc.common invokes this after submitting the instance to procd. Never invoke
+# rc.common recursively here: its per-service procd flock is still held.
+service_started() {
+    local remaining=20
+    # rc.common does not propagate a start_service error to its caller.
+    [ -n "${axui_startup_protocol:-}" ] || return 1
+    while [ "$remaining" -gt 0 ]; do
+        if procd_running axui instance1; then
+            if axui_startup_reported; then return 0; fi
+            if [ "$axui_startup_protocol" = legacy ] &&
+                "$axui_root/usr/sbin/iptables" -t nat -C PREROUTING -j AXUI_DNS >/dev/null 2>&1; then
+                return 0
+            fi
+        fi
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    echo 'AxUI: startup failed; inspect the system journal' >&2
+    procd_kill axui
+    service_stopped
+    return 1
+}
+
+stop_service() {
+    return 0
+}
+
+# procd_kill is asynchronous. Wait for the foreground daemon to finish its
+# firewall cleanup before allowing an executable replacement or rollback.
+service_stopped() {
+    local remaining=35
+    while axui_running && [ "$remaining" -gt 0 ]; do
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    if axui_running; then
+        echo 'AxUI: process did not stop cleanly' >&2
+        return 1
+    fi
+    rm -f "$axui_startup_state"
+}
+
+# Lock before rc.common loads procd.sh and takes its flock. Taking this lock
+# inside a procd callback would invert the installer's lock order and deadlock.
+case "${action:-}" in
+    start|stop|restart|reload|boot|shutdown)
+        axui_lock || exit 1
+        trap axui_unlock EXIT
+        trap 'exit 1' HUP INT TERM ;;
+esac

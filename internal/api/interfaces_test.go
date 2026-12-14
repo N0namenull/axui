@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 func TestRouterInterfaceInventory(t *testing.T) {
@@ -303,7 +303,7 @@ func TestRouterInterfacesProduction(t *testing.T) {
 		t.Fatalf("unexpected kernel inventory: %d %s (%v)", w.Code, w.Body, err)
 	}
 	_, ndmErr := os.Stat("/var/run/ndm.core.socket")
-	expected := os.Getenv("KEENPROXY_TEST_ROUTER_INTERFACE")
+	expected := os.Getenv("AXUI_TEST_ROUTER_INTERFACE")
 	seen := make(map[string]routerInterface, len(got))
 	for _, link := range got {
 		if _, duplicate := seen[link.Name]; link.Name == "" || link.Name == "lo" || link.Name == "lo0" || duplicate {

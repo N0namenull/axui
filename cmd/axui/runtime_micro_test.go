@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/n0namenull/axui/internal/journal"
 )
 
 // Read the runtime settings in a subprocess because SetGCPercent(-1) disables GC.
@@ -21,9 +21,9 @@ func maxProcs() int { return runtime.GOMAXPROCS(0) }
 
 // TestMicroRuntime subprocess entry: configureRuntime, then print the memory
 // limit, GC percent, and GOMAXPROCS that are actually in effect. The parent
-// does not set KEENPROXY_RUNTIME_REPORT, so this is a no-op there.
+// does not set AXUI_RUNTIME_REPORT, so this is a no-op there.
 func TestMicroRuntime(t *testing.T) {
-	if os.Getenv("KEENPROXY_RUNTIME_REPORT") != "1" {
+	if os.Getenv("AXUI_RUNTIME_REPORT") != "1" {
 		return
 	}
 	configureRuntime()
@@ -38,7 +38,7 @@ func TestMicroRuntime(t *testing.T) {
 func runRuntimeReport(t *testing.T, extraEnv ...string) (int64, int, int) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMicroRuntime$")
-	cmd.Env = append([]string{"KEENPROXY_RUNTIME_REPORT=1"}, extraEnv...)
+	cmd.Env = append([]string{"AXUI_RUNTIME_REPORT=1"}, extraEnv...)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("runtime helper failed: %v; output %q", err, out)

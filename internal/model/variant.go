@@ -3,7 +3,7 @@ package model
 import (
 	"fmt"
 
-	"github.com/ordo-systems/keen-proxy/internal/links"
+	"github.com/n0namenull/axui/internal/links"
 )
 
 // Micro selects the restricted profile at production compiler entry points.

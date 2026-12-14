@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/configstore"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/configstore"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 func TestSavedLinkWithMalformedQueryLeavesManagementAvailable(t *testing.T) {
@@ -27,7 +27,7 @@ func TestSavedLinkWithMalformedQueryLeavesManagementAvailable(t *testing.T) {
 	if err != nil || blocked == nil || runner.jumps[stale] || d.Status(t.Context()).Firewall {
 		t.Fatalf("invalid saved link did not enter management-only mode with interception detached: %v", err)
 	}
-	if reason := lastAudit(t, d, "Start keenProxy without interception"); !strings.Contains(reason, "validate variant configuration") || strings.Contains(reason, "secret;a") {
+	if reason := lastAudit(t, d, "Start axUI without interception"); !strings.Contains(reason, "validate variant configuration") || strings.Contains(reason, "secret;a") {
 		t.Fatalf("management-only audit must explain the rejection without exposing the query: %q", reason)
 	}
 	draft := d.Config()

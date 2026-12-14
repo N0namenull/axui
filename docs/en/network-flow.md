@@ -1,6 +1,6 @@
 # How traffic flows
 
-KeenProxy compiles the saved model into a deterministic sing-box configuration and firewall plan. Startup prepares the VLESS engine, DNS and policy routing before enabling interception. Shutdown removes interception first.
+AxUI compiles the saved model into a deterministic sing-box configuration and firewall plan. Startup prepares the VLESS engine, DNS and policy routing before enabling interception. Shutdown removes interception first.
 
 ## LAN interception
 
@@ -10,7 +10,7 @@ A participating LAN client sends traffic to its original destination. Owned ipta
 
 - TCP uses REDIRECT in both interception modes.
 - `tproxy` additionally uses UDP TPROXY, policy routing and the configured packet mark.
-- LAN UDP/TCP DNS on port 53 is redirected to KeenProxy, except configured bypass sources.
+- LAN UDP/TCP DNS on port 53 is redirected to AxUI, except configured bypass sources.
 - Forwarded UDP/443 is rejected for participating clients so QUIC can fall back to TCP.
 - Full tunnel selects VLESS directly; Split evaluates groups; Off excludes the client from tunnel routing.
 
@@ -24,7 +24,7 @@ The engine reads TLS SNI or HTTP Host when present. Manual domain and IP/CIDR ru
 
 ## Firewall recovery { #how-firewall-rules-recover-after-a-firmware-change }
 
-A watchdog checks required chains and entry jumps every 30 seconds by default. A failed check schedules a serialized repair and verifies the resulting jumps. Failed checks, failed repairs and incomplete verification remain errors; KeenProxy does not report recovery until the rules are present.
+A watchdog checks required chains and entry jumps every 30 seconds by default. A failed check schedules a serialized repair and verifies the resulting jumps. Failed checks, failed repairs and incomplete verification remain errors; AxUI does not report recovery until the rules are present.
 
 Compatible Keenetic/Netcraze installations can use an NDM netfilter callback for IPv4 `nat`, `filter` and `mangle` changes. Managed native OpenWrt can instead observe read-only `inet fw4` table, chain and rule notifications. Both only schedule the same check; neither writes firmware configuration or replaces the watchdog.
 

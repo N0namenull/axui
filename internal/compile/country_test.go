@@ -13,8 +13,8 @@ import (
 	"github.com/sagernet/sing-box/option"
 	sjson "github.com/sagernet/sing/common/json"
 
-	"github.com/ordo-systems/keen-proxy/internal/engine"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/engine"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 const countryYAML = `

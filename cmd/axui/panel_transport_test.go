@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/api"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/api"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 func TestPanelTransport(t *testing.T) {

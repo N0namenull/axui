@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real 128 MiB micro gate for the KeenProxy Micro profile.
+"""Real 128 MiB micro gate for the AxUI Micro profile.
 
 The measured daemon is the production micro binary built with MICRO_TAGS and
 the embedded micro UI. It runs in a separate router container limited to

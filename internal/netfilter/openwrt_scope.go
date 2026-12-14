@@ -10,7 +10,7 @@ import (
 	"go4.org/netipx"
 )
 
-const scopeTable = "keenproxy_scope"
+const scopeTable = "axui_scope"
 
 // HasOpenWrtScope reports whether a previous process left the owned table.
 // An unavailable nft backend is indistinguishable from an absent table here.
@@ -230,7 +230,7 @@ func scopeLiteralSet[T fmt.Stringer](values []T) string {
 // A rule comment ties the observed rule and its position to the desired plan
 // without depending on nft versions' normalizations of equivalent expressions.
 func scopeRuleID(rule string) string {
-	return fmt.Sprintf("keenproxy:%x", sha256.Sum256([]byte(rule)))
+	return fmt.Sprintf("axui:%x", sha256.Sum256([]byte(rule)))
 }
 
 func verifyScopeTable(raw []byte, want []scopeChain) error {

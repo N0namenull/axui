@@ -1,29 +1,24 @@
-# KeenProxy
+# AxUI
 
-<a href="https://boosty.to/ordosystems/donate"><img src="https://img.shields.io/badge/Boosty-%D0%9F%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%B0%D1%82%D1%8C%20KeenProxy-A63D14?style=for-the-badge&amp;logo=boosty&amp;logoColor=white&amp;labelColor=272B30" alt="Поддержать KeenProxy на Boosty" width="320"></a>
+[English](https://github.com/n0namenull/axui/blob/main/README.md)
 
-[English](https://github.com/ordo-systems/keen-proxy/blob/main/README.md)
+[![CI](https://github.com/n0namenull/axui/actions/workflows/ci.yml/badge.svg)](https://github.com/n0namenull/axui/actions/workflows/ci.yml)
 
-[![CI](https://github.com/ordo-systems/keen-proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/ordo-systems/keen-proxy/actions/workflows/ci.yml)
-[![Покрытие Go в main](https://codecov.io/gh/ordo-systems/keen-proxy/branch/main/graph/badge.svg)](https://app.codecov.io/gh/ordo-systems/keen-proxy)
+Выборочная маршрутизация на Keenetic/Netcraze с Entware и нативном OpenWrt. AxUI использует встроенный движок [sing-box-lx](https://github.com/Leadaxe/sing-box-lx) и веб-панель на Vue.
 
-Выборочная маршрутизация на Keenetic/Netcraze с Entware и нативном OpenWrt. KeenProxy использует встроенный движок [sing-box-lx](https://github.com/Leadaxe/sing-box-lx) и веб-панель на Vue.
+AxUI выбирает, какие устройства, домены, диапазоны IP и UDP-порты идут через один туннель VLESS, напрямую или блокируются. Панель показывает ограниченные метрики роутера и редактирует общий черновик. Установка и откат релизов выполняются из командной строки. Совместимость зависит от прошивки и модулей ядра. Проект экспериментальный.
 
-KeenProxy выбирает, какие устройства, домены, диапазоны IP и UDP-порты идут через один туннель VLESS, напрямую или блокируются. Панель показывает ограниченные метрики роутера и редактирует общий черновик. Установка и откат релизов выполняются из командной строки. Совместимость зависит от прошивки и модулей ядра. Проект экспериментальный.
-
-KeenProxy Micro рассчитан на Keenetic/Netcraze и OpenWrt с **128 МиБ общей памяти**. Он поддерживает одно соединение VLESS. При фиксированной нагрузке Linux CI проверяет, что RSS и пиковое потребление демона не превышают **64 МиБ** в контейнере на 128 МиБ без swap; это не сертификация конкретных роутеров или прошивок. Оставьте запас памяти для других служб. Сборки предназначены для x86-64, 32-битного x86 с SSE2, ARM32, ARM64 и MIPS с обоими порядками байтов. [Требования к роутеру](getting-started.md#memory-requirements)
-
-![Обзор панели KeenProxy Micro с синтетическими данными](../assets/screenshots/ru-landing-overview.png)
+AxUI Micro рассчитан на Keenetic/Netcraze и OpenWrt с **128 МиБ общей памяти**. Он поддерживает одно соединение VLESS. При фиксированной нагрузке Linux CI проверяет, что RSS и пиковое потребление демона не превышают **64 МиБ** в контейнере на 128 МиБ без swap; это не сертификация конкретных роутеров или прошивок. Оставьте запас памяти для других служб. Сборки предназначены для x86-64, 32-битного x86 с SSE2, ARM32, ARM64 и MIPS с обоими порядками байтов. [Требования к роутеру](getting-started.md#memory-requirements)
 
 ## Документация
 
-- [Документация на русском](https://ordo-systems.github.io/keen-proxy/ru/) · [Документация на английском](https://ordo-systems.github.io/keen-proxy/)
+- [Документация на русском](https://n0namenull.github.io/axui/ru/) · [Документация на английском](https://n0namenull.github.io/axui/)
 
 ## Что уже работает
 
 - Политики для устройств и сетей на нескольких входящих IPv4-интерфейсах: выборочная маршрутизация, полный туннель, прямой выход и правила устройств по MAC-адресам.
 - Группы доменов, IP/CIDR и портов назначения UDP (TPROXY) с настраиваемым приоритетом внутри каждого этапа выбора маршрута. Общие правила блокировки проверяются первыми.
-- Определение домена по TLS SNI или HTTP Host. Когда имя не читается, KeenProxy может использовать ограниченный кеш IPv4-ответов DNS.
+- Определение домена по TLS SNI или HTTP Host. Когда имя не читается, AxUI может использовать ограниченный кеш IPv4-ответов DNS.
 - Одно соединение VLESS поверх TCP — без защиты транспорта, с TLS или Reality. Остальные протоколы, подписки и резервирование в поддерживаемую сборку не входят. [Требования к памяти](getting-started.md#memory-requirements)
 - Локальный DNS по UDP/TCP, upstream-серверы DoH/DoT, выбор маршрута DNS и группы блокировки DNS.
 - Настройки в YAML, общий черновик и кнопка **Применить**, резервная копия предыдущей конфигурации.
@@ -32,7 +27,7 @@ KeenProxy Micro рассчитан на Keenetic/Netcraze и OpenWrt с **128 М
 
 ## Как выбирается маршрут
 
-KeenProxy собирает из конфигурации и найденных LAN-адресов наборы правил sing-box и план межсетевого экрана. При запуске сначала поднимает нужные службы, затем включает перехват. При штатной остановке первым отключает перехват.
+AxUI собирает из конфигурации и найденных LAN-адресов наборы правил sing-box и план межсетевого экрана. При запуске сначала поднимает нужные службы, затем включает перехват. При штатной остановке первым отключает перехват.
 
 TCP перехватывается через REDIRECT. В режиме `tproxy` добавляется перехват UDP через TPROXY. Политика устройства имеет приоритет над политикой сети. В выборочной маршрутизации сначала проверяются явные правила доменов, адресов и UDP-портов, затем запасные совпадения по IP из DNS. Общие правила блокировки проверяются раньше этих политик.
 
@@ -67,7 +62,7 @@ npm ci
 npm run dev
 ```
 
-Сервер разработки перенаправляет `/api` на `http://127.0.0.1:8086`. Для другого локального бэкенда задайте `KEENPROXY_URL`.
+Сервер разработки перенаправляет `/api` на `http://127.0.0.1:8086`. Для другого локального бэкенда задайте `AXUI_URL`.
 
 ```sh
 make build
@@ -82,54 +77,54 @@ make build-router
 
 ## Настройка и установка на роутер
 
-Пользовательские сценарии собраны в [иллюстрированном руководстве](https://ordo-systems.github.io/keen-proxy/ru/user-guide/). См. также [сборку документации](https://ordo-systems.github.io/keen-proxy/ru/development/).
+Пользовательские сценарии собраны в [иллюстрированном руководстве](https://n0namenull.github.io/axui/ru/user-guide/). См. также [сборку документации](https://n0namenull.github.io/axui/ru/development/).
 
-За основу можно взять [пример Micro-конфигурации](https://github.com/ordo-systems/keen-proxy/blob/main/examples/micro-demo.yaml). Ключи, адреса и учётные данные в примере условные. Не коммитьте реальные настройки и диагностические выгрузки.
+За основу можно взять [пример Micro-конфигурации](https://github.com/n0namenull/axui/blob/main/examples/micro-demo.yaml). Ключи, адреса и учётные данные в примере условные. Не коммитьте реальные настройки и диагностические выгрузки.
 
 | Что | Entware | Нативный OpenWrt |
 | --- | --- | --- |
-| Бинарник | `/opt/bin/keenproxy` | `/usr/bin/keenproxy` |
-| Конфигурация | `/opt/etc/keenproxy/config.yaml` | `/etc/keenproxy/config.yaml` |
-| Токен при первой установке | `/opt/etc/keenproxy/token` | `/etc/keenproxy/token` |
-| Наборы правил и рабочие данные | `/opt/var/lib/keenproxy/` | `/var/lib/keenproxy/` |
-| Служба | `/opt/etc/init.d/S99keenproxy` | `/etc/init.d/keenproxy` (procd) |
-| Версия и настройки обновления | `/opt/share/keenproxy/` и `/opt/var/lib/keenproxy/updates/` | `/usr/share/keenproxy/` |
+| Бинарник | `/opt/bin/axui` | `/usr/bin/axui` |
+| Конфигурация | `/opt/etc/axui/config.yaml` | `/etc/axui/config.yaml` |
+| Токен при первой установке | `/opt/etc/axui/token` | `/etc/axui/token` |
+| Наборы правил и рабочие данные | `/opt/var/lib/axui/` | `/var/lib/axui/` |
+| Служба | `/opt/etc/init.d/S99axui` | `/etc/init.d/axui` (procd) |
+| Версия и настройки обновления | `/opt/share/axui/` и `/opt/var/lib/axui/updates/` | `/usr/share/axui/` |
 
 В OpenWrt каталог `/var` обычно очищается после перезагрузки; конфигурация и настройки обновлений хранятся отдельно. Начальная конфигурация выбирает `br-lan`. Если у моста другое имя, укажите его перед использованием; установщик не переписывает существующую конфигурацию.
 
-[Подготовьте роутер](https://ordo-systems.github.io/keen-proxy/ru/getting-started/#prepare-the-router), затем выполните от root в Entware:
+[Подготовьте роутер](https://n0namenull.github.io/axui/ru/getting-started/#prepare-the-router), затем выполните от root в Entware:
 
 ```sh
 opkg update && opkg install curl ca-bundle ca-certificates
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
 ```
 
-Bootstrap по умолчанию выбирает последний опубликованный стабильный релиз GitHub и артефакт `keenproxy-micro-linux-<arch>` для одной из шести архитектур релиза, сверяя файлы по `SHA256SUMS`. Более старые релизы, которые содержат только артефакты `keenproxy-lite-linux-*`, отклоняются до замены работающей установки. На Entware bootstrap ставит недостающие утилиты iptables, регистрирует и запускает `S99keenproxy`. При первом запуске DNS может перехватываться даже при пустой политике маршрутизации. Сначала остановите конкурирующие службы перехвата.
+Bootstrap по умолчанию выбирает последний опубликованный стабильный релиз GitHub и артефакт `axui-micro-linux-<arch>` для одной из шести архитектур релиза, сверяя файлы по `SHA256SUMS`. Более старые релизы, которые содержат только артефакты `axui-lite-linux-*`, отклоняются до замены работающей установки. На Entware bootstrap ставит недостающие утилиты iptables, регистрирует и запускает `S99axui`. При первом запуске DNS может перехватываться даже при пустой политике маршрутизации. Сначала остановите конкурирующие службы перехвата.
 
-После установки или обновления bootstrap печатает адрес панели, если его можно определить. Позже `keenproxy --url` покажет его снова, а `keenproxy --key` напечатает текущий токен. Эти команды не запускают службу и не создают токен. Если путь к конфигурации нестандартный, укажите `--config /path/to/config.yaml`. [Доступ к панели](https://ordo-systems.github.io/keen-proxy/ru/user-guide/#access-the-panel)
+После установки или обновления bootstrap печатает адрес панели, если его можно определить. Позже `axui --url` покажет его снова, а `axui --key` напечатает текущий токен. Эти команды не запускают службу и не создают токен. Если путь к конфигурации нестандартный, укажите `--config /path/to/config.yaml`. [Доступ к панели](https://n0namenull.github.io/axui/ru/user-guide/#access-the-panel)
 
 Для обновления выполните команду установки снова: конфигурация и токен сохранятся. `--version` выбирает опубликованный релиз:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
-Замените `vX.Y.Z` реальным тегом. Для Entware релиз должен содержать бинарник, `install.sh`, `S99keenproxy` и `SHA256SUMS`. Если файлы ещё публикуются, дождитесь завершения. Проверить или остановить службу можно через `/opt/etc/init.d/S99keenproxy status` или `/opt/etc/init.d/S99keenproxy stop`.
+Замените `vX.Y.Z` реальным тегом. Для Entware релиз должен содержать бинарник, `install.sh`, `S99axui` и `SHA256SUMS`. Если файлы ещё публикуются, дождитесь завершения. Проверить или остановить службу можно через `/opt/etc/init.d/S99axui status` или `/opt/etc/init.d/S99axui stop`.
 
 На **нативном OpenWrt без Entware** установите `curl` и сертификаты CA, если их нет, затем выполните:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | KEENPROXY_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
-При установке или обновлении bootstrap ставит `flock` из настроенных репозиториев до загрузки релиза, если утилиты нет. Установщик также добавляет недостающие пользовательские пакеты межсетевого экрана из репозиториев прошивки: `iptables-nft`, `iptables-mod-tproxy` — если проверенный план использует UDP TPROXY, а поддержки нет, и `kmod-nft-nat` — если для iptables на nft нет поддержки NAT. Названия соответствуют семейству OpenWrt 24.10/25.12. Существующий backend iptables установщик сохраняет, конфигурацию firewall4 не меняет и Entware не трогает. Пакеты межсетевого экрана ставятся после проверки плана, до захвата блокировки службы и до её остановки. При ошибке пакета ничего не заменяется. Откат и удаление KeenProxy оставляют установленные пакеты на месте. Подробнее — в [инструкции по нативной установке](https://ordo-systems.github.io/keen-proxy/ru/getting-started/#native-openwrt-installation).
+При установке или обновлении bootstrap ставит `flock` из настроенных репозиториев до загрузки релиза, если утилиты нет. Установщик также добавляет недостающие пользовательские пакеты межсетевого экрана из репозиториев прошивки: `iptables-nft`, `iptables-mod-tproxy` — если проверенный план использует UDP TPROXY, а поддержки нет, и `kmod-nft-nat` — если для iptables на nft нет поддержки NAT. Названия соответствуют семейству OpenWrt 24.10/25.12. Существующий backend iptables установщик сохраняет, конфигурацию firewall4 не меняет и Entware не трогает. Пакеты межсетевого экрана ставятся после проверки плана, до захвата блокировки службы и до её остановки. При ошибке пакета ничего не заменяется. Откат и удаление AxUI оставляют установленные пакеты на месте. Подробнее — в [инструкции по нативной установке](https://n0namenull.github.io/axui/ru/getting-started/#native-openwrt-installation).
 
-Выпуск для установки или отката должен содержать `keenproxy.openwrt` с контрольной суммой. Для адреса панели и токена добавьте `-config /etc/keenproxy/config.yaml` к соответствующей команде `keenproxy`: путь по умолчанию у CLI остался путём Entware. Службой управляет `/etc/init.d/keenproxy` (`status`, `start`, `stop`, `restart`). Для удаления замените окончание команды на `/bin/sh -s -- --uninstall`; настройки, токен и параметры обновления сохранятся. Готовая установка Entware на OpenWrt автоматически не переносится.
+Выпуск для установки или отката должен содержать `axui.openwrt` с контрольной суммой. Для адреса панели и токена добавьте `-config /etc/axui/config.yaml` к соответствующей команде `axui`: путь по умолчанию у CLI остался путём Entware. Службой управляет `/etc/init.d/axui` (`status`, `start`, `stop`, `restart`). Для удаления замените окончание команды на `/bin/sh -s -- --uninstall`; настройки, токен и параметры обновления сохранятся. Готовая установка Entware на OpenWrt автоматически не переносится.
 
 Удаление установки Entware под управлением bootstrap:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 Команда останавливает службу, удаляет бинарник и init-скрипт, но оставляет конфигурацию, токен, журналы, наборы правил и ранее установленные внешние клиенты. Обычная повторная установка использует сохранённые настройки.
@@ -138,7 +133,7 @@ curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/
 
 ```sh
 /opt/bin/sh /opt/tmp/install.sh \
-  --binary /opt/tmp/keenproxy-micro-linux-arm64
+  --binary /opt/tmp/axui-micro-linux-arm64
 ```
 
 Перед запуском прочитайте скрипт. Флаг `--without-trusttunnel` принимается для совместимости со старыми обновляторами и больше ничего не меняет.
@@ -146,7 +141,7 @@ curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/
 Перехват меняет реальный трафик локальной сети. Сохраните конфигурацию роутера, рабочий доступ по SSH и проверенный способ восстановления. Даже без выбранных клиентов DNS может перехватываться на LAN-порту 53. Перед запуском можно посмотреть, какие настройки будут сгенерированы:
 
 ```sh
-./bin/keenproxy -dry-run -config /path/to/config.yaml
+./bin/axui -dry-run -config /path/to/config.yaml
 ```
 
 По умолчанию пробный запуск выводит план межсетевого экрана, в котором могут быть локальные адреса. Чтобы посмотреть сгенерированные настройки движка и наборы правил, добавьте `-show-sensitive`. Не делитесь расширенным выводом: он может содержать секреты подключений.
@@ -173,12 +168,12 @@ cd web && npm test && npm run build
 
 ## Как помочь проекту
 
-Проекту полезны отчёты о совместимости, тесты, документация, переводы, диагностика и улучшения доступности. Перед отправкой изменений или диагностики прочтите [CONTRIBUTING.md](https://github.com/ordo-systems/keen-proxy/blob/main/CONTRIBUTING.md), [AGENTS.md](https://github.com/ordo-systems/keen-proxy/blob/main/AGENTS.md) и [SECURITY.md](https://github.com/ordo-systems/keen-proxy/blob/main/SECURITY.md). Комментарии к коду и документацию для разработчиков пишите по-английски. Интерфейс доступен на английском и русском.
+Проекту полезны отчёты о совместимости, тесты, документация, переводы, диагностика и улучшения доступности. Перед отправкой изменений или диагностики прочтите [CONTRIBUTING.md](https://github.com/n0namenull/axui/blob/main/CONTRIBUTING.md), [AGENTS.md](https://github.com/n0namenull/axui/blob/main/AGENTS.md) и [SECURITY.md](https://github.com/n0namenull/axui/blob/main/SECURITY.md). Комментарии к коду и документацию для разработчиков пишите по-английски. Интерфейс доступен на английском и русском.
 
-Для сопровождающих: [порядок выпуска](https://github.com/ordo-systems/keen-proxy/blob/main/RELEASING.md). Локальные рабочие отчёты и записи агентов не входят в публичный репозиторий.
+Для сопровождающих: [порядок выпуска](https://github.com/n0namenull/axui/blob/main/RELEASING.md). Локальные рабочие отчёты и записи агентов не входят в публичный репозиторий.
 
 ## Лицензия и благодарности
 
-Исходный код KeenProxy распространяется по **GNU General Public License версии 3 без условия «или более поздней»** (`GPL-3.0-only`). См. [LICENSE](https://github.com/ordo-systems/keen-proxy/blob/main/LICENSE). При распространении сохраняйте применимые уведомления и соблюдайте требования к предоставлению исходного кода. ПО предоставляется без гарантий.
+Исходный код AxUI распространяется по **GNU General Public License версии 3 без условия «или более поздней»** (`GPL-3.0-only`). См. [LICENSE](https://github.com/n0namenull/axui/blob/main/LICENSE). При распространении сохраняйте применимые уведомления и соблюдайте требования к предоставлению исходного кода. ПО предоставляется без гарантий.
 
-Сторонние программы сохраняют собственные лицензии. См. [THIRD_PARTY_NOTICES.md](https://github.com/ordo-systems/keen-proxy/blob/main/THIRD_PARTY_NOTICES.md). В частности, sing-box распространяется по GPL-3.0-or-later.
+Сторонние программы сохраняют собственные лицензии. См. [THIRD_PARTY_NOTICES.md](https://github.com/n0namenull/axui/blob/main/THIRD_PARTY_NOTICES.md). В частности, sing-box распространяется по GPL-3.0-or-later.

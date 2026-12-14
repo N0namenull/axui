@@ -10,13 +10,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/compile"
-	"github.com/ordo-systems/keen-proxy/internal/configstore"
-	"github.com/ordo-systems/keen-proxy/internal/engine"
-	"github.com/ordo-systems/keen-proxy/internal/journal"
-	"github.com/ordo-systems/keen-proxy/internal/microgeo"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/configstore"
+	"github.com/n0namenull/axui/internal/engine"
+	"github.com/n0namenull/axui/internal/journal"
+	"github.com/n0namenull/axui/internal/microgeo"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 // ErrStaleConfig reports a PUT whose base revision no longer matches the

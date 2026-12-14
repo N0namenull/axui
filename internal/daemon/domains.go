@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
-	"github.com/ordo-systems/keen-proxy/internal/compile"
-	"github.com/ordo-systems/keen-proxy/internal/dnsfront"
-	"github.com/ordo-systems/keen-proxy/internal/domaincache"
-	"github.com/ordo-systems/keen-proxy/internal/engine"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/dnsfront"
+	"github.com/n0namenull/axui/internal/domaincache"
+	"github.com/n0namenull/axui/internal/engine"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // DomainStatus reports cached DNS routes and file-write status, without certifying

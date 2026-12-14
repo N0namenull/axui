@@ -1,15 +1,15 @@
 #!/bin/sh
-# KeenProxy Entware service
+# AxUI Entware service
 # Run in a subshell because Entware may source its init scripts.
 (
 set -eu
 umask 077
-prefix=${KEENPROXY_PREFIX:-/opt}
+prefix=${AXUI_PREFIX:-/opt}
 PATH="$prefix/bin:$prefix/sbin:$PATH"
 export PATH
-binary="$prefix/bin/keenproxy"
-state="$prefix/var/run/keenproxy"
-if [ "$prefix" = /opt ]; then state=/var/run/keenproxy; fi
+binary="$prefix/bin/axui"
+state="$prefix/var/run/axui"
+if [ "$prefix" = /opt ]; then state=/var/run/axui; fi
 pidfile="$state/pid"
 startup_state="$state/startup-state"
 startup_wait=90
@@ -26,7 +26,7 @@ lock_standalone() {
         return 0
     fi
 
-    action_namespace=.keenproxy-action-v1
+    action_namespace=.axui-action-v1
     action_marker="$action_namespace/action.lock"
     [ ! -L "$state/$action_namespace" ] &&
         mkdir -p "$state/$action_namespace" || return 1
@@ -76,8 +76,8 @@ start() {
     if owns_pid; then
         if startup_reported "$pid"; then return 0; fi
         existing=$pid
-    elif pidof keenproxy >/dev/null 2>&1; then
-        echo 'KeenProxy: an unmanaged process is already running' >&2
+    elif pidof axui >/dev/null 2>&1; then
+        echo 'AxUI: an unmanaged process is already running' >&2
         return 1
     fi
     # Only a binary that rejects the read-only probe may use the legacy jump check.
@@ -86,7 +86,7 @@ start() {
     case "$probe_status:$protocol" in
         0:1) ;;
         '2:flag provided but not defined: -startup-state-protocol'*) protocol=legacy ;;
-        *) echo 'KeenProxy: could not determine the startup protocol' >&2; return 1 ;;
+        *) echo 'AxUI: could not determine the startup protocol' >&2; return 1 ;;
     esac
     if [ -n "$existing" ]; then
         await_startup "$existing" "$protocol"
@@ -97,15 +97,15 @@ start() {
         export SSL_CERT_FILE="$prefix/etc/ssl/certs/ca-certificates.crt"
     fi
     if ! raise_nofile 2>/dev/null; then
-        echo 'KeenProxy: could not raise the open-file limit to 8192; continuing startup' >&2
+        echo 'AxUI: could not raise the open-file limit to 8192; continuing startup' >&2
     fi
     # The daemon writes a bounded system journal beside its rule sets.
     # Close fd 8 only for the detached daemon, not for the waiting action.
     (
         trap '' HUP
-        export KEENPROXY_STARTUP_STATE_FILE="$startup_state"
-        exec "$binary" -config "$prefix/etc/keenproxy/config.yaml" \
-            -rule-sets "$prefix/var/lib/keenproxy/rule-sets" \
+        export AXUI_STARTUP_STATE_FILE="$startup_state"
+        exec "$binary" -config "$prefix/etc/axui/config.yaml" \
+            -rule-sets "$prefix/var/lib/axui/rule-sets" \
             -iptables "$prefix/sbin/iptables" -iptables-restore "$prefix/sbin/iptables-restore"
     ) </dev/null >/dev/null 2>&1 8<&- &
     child=$!
@@ -123,17 +123,17 @@ await_startup() {
     while [ "$remaining" -gt 0 ]; do
         sleep 1
         if ! owns_pid || [ "$pid" != "$1" ]; then
-            echo 'KeenProxy: startup failed; daemon exited before reporting readiness; inspect the system journal' >&2
+            echo 'AxUI: startup failed; daemon exited before reporting readiness; inspect the system journal' >&2
             return 1
         fi
         if startup_reported "$1"; then return 0; fi
         if [ "$2" = legacy ] &&
-            "$prefix/sbin/iptables" -t nat -C PREROUTING -j KEENPROXY_DNS >/dev/null 2>&1; then
+            "$prefix/sbin/iptables" -t nat -C PREROUTING -j AXUI_DNS >/dev/null 2>&1; then
             return 0
         fi
         remaining=$((remaining - 1))
     done
-    echo "KeenProxy: startup failed; readiness not reported within ${startup_wait}s; inspect the system journal" >&2
+    echo "AxUI: startup failed; readiness not reported within ${startup_wait}s; inspect the system journal" >&2
     return 1
 }
 
@@ -146,7 +146,7 @@ stop() {
             remaining=$((remaining - 1))
         done
         if owns_pid; then
-            echo "KeenProxy: process did not stop within ${stop_wait}s after SIGTERM" >&2
+            echo "AxUI: process did not stop within ${stop_wait}s after SIGTERM" >&2
             return 1
         fi
     fi
@@ -158,12 +158,12 @@ case "${1:-}" in
     start|stop|restart)
         mkdir -p "$state"
         lock="$state/action.lock"
-        if [ -n "${KEENPROXY_SERVICE_LOCK_TOKEN:-}" ]; then
+        if [ -n "${AXUI_SERVICE_LOCK_TOKEN:-}" ]; then
             owner=
             if [ -r "$lock/owner" ]; then read -r owner < "$lock/owner" || :; fi
-            [ "$owner" = "$KEENPROXY_SERVICE_LOCK_TOKEN" ] || { echo 'KeenProxy: invalid installer lock' >&2; exit 1; }
+            [ "$owner" = "$AXUI_SERVICE_LOCK_TOKEN" ] || { echo 'AxUI: invalid installer lock' >&2; exit 1; }
         else
-            lock_standalone || { echo 'KeenProxy: service action already in progress' >&2; exit 1; }
+            lock_standalone || { echo 'AxUI: service action already in progress' >&2; exit 1; }
         fi
         trap 'exit 1' INT TERM
         case "$1" in
@@ -171,6 +171,6 @@ case "${1:-}" in
             stop) stop ;;
             restart) stop && start ;;
         esac ;;
-    *) echo 'Usage: S99keenproxy {start|stop|restart|check|status}' >&2; exit 2 ;;
+    *) echo 'Usage: S99axui {start|stop|restart|check|status}' >&2; exit 2 ;;
 esac
 )

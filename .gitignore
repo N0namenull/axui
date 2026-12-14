@@ -37,10 +37,10 @@ coverage.out
 /web/coverage/
 
 # Local binary build artifacts
-keenproxy
-!cmd/keenproxy
+axui
+!cmd/axui
 # Private workspace plan for the micro profile work
-/KEENPROXY_MICRO_PLAN.md
+/AXUI_MICRO_PLAN.md
 
 # Python bytecode caches from local test runs
 __pycache__/

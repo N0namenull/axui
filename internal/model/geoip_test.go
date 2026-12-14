@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
+	"github.com/n0namenull/axui/internal/geoip"
 	"gopkg.in/yaml.v3"
 )
 

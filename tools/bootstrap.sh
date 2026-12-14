@@ -1,27 +1,27 @@
 #!/bin/sh
-# Manage a verified KeenProxy release on Entware or native OpenWrt.
+# Manage a verified AxUI release on Entware or native OpenWrt.
 (
 set -eu
 umask 077
 
 # Consume this marker before a restarted service can inherit it.
-bootstrap_retry=${KEENPROXY_BOOTSTRAP_RETRY:-0}
-unset KEENPROXY_BOOTSTRAP_RETRY
+bootstrap_retry=${AXUI_BOOTSTRAP_RETRY:-0}
+unset AXUI_BOOTSTRAP_RETRY
 
-fail() { printf 'KeenProxy: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'AxUI: %s\n' "$*" >&2; exit 1; }
 usage() {
     printf '%s\n' 'Usage: sh -s -- [--version vX.Y.Z] [--require-guard]' \
         '       sh -s -- --version vX.Y.Z --expect-current vX.Y.Z [--expect-variant micro] [--require-guard]' \
         '       sh -s -- --uninstall'
 }
 
-platform=${KEENPROXY_PLATFORM:-}
+platform=${AXUI_PLATFORM:-}
 if [ -z "$platform" ]; then
-    entware_root=${KEENPROXY_PREFIX:-/opt}
-    native_root=${KEENPROXY_PREFIX:-/}
-    if [ -f "$entware_root/etc/init.d/S99keenproxy" ] &&
-        [ ! -L "$entware_root/etc/init.d/S99keenproxy" ] &&
-        grep -Fxq '# KeenProxy Entware service' "$entware_root/etc/init.d/S99keenproxy"; then
+    entware_root=${AXUI_PREFIX:-/opt}
+    native_root=${AXUI_PREFIX:-/}
+    if [ -f "$entware_root/etc/init.d/S99axui" ] &&
+        [ ! -L "$entware_root/etc/init.d/S99axui" ] &&
+        grep -Fxq '# AxUI Entware service' "$entware_root/etc/init.d/S99axui"; then
         platform=entware
     elif [ -f "$native_root/etc/openwrt_release" ]; then
         platform=openwrt
@@ -31,33 +31,33 @@ if [ -z "$platform" ]; then
 fi
 case "$platform" in
     entware)
-        prefix=${KEENPROXY_PREFIX:-/opt}
-        binary_path=bin/keenproxy
-        service_path=etc/init.d/S99keenproxy
-        controller=S99keenproxy
-        release_record=share/keenproxy/release
+        prefix=${AXUI_PREFIX:-/opt}
+        binary_path=bin/axui
+        service_path=etc/init.d/S99axui
+        controller=S99axui
+        release_record=share/axui/release
         firewall_path=sbin
-        marker='# KeenProxy Entware service' ;;
+        marker='# AxUI Entware service' ;;
     openwrt)
-        prefix=${KEENPROXY_PREFIX:-/}
-        binary_path=usr/bin/keenproxy
-        service_path=etc/init.d/keenproxy
-        controller=keenproxy.openwrt
-        release_record=usr/share/keenproxy/release
+        prefix=${AXUI_PREFIX:-/}
+        binary_path=usr/bin/axui
+        service_path=etc/init.d/axui
+        controller=axui.openwrt
+        release_record=usr/share/axui/release
         firewall_path=usr/sbin
-        marker='# KeenProxy OpenWrt service' ;;
-    *) fail 'unknown KEENPROXY_PLATFORM; use openwrt or entware' ;;
+        marker='# AxUI OpenWrt service' ;;
+    *) fail 'unknown AXUI_PLATFORM; use openwrt or entware' ;;
 esac
 prefix=${prefix%/}
 if [ -z "$prefix" ]; then prefix=/; fi
-export KEENPROXY_PREFIX="$prefix" KEENPROXY_PLATFORM="$platform"
+export AXUI_PREFIX="$prefix" AXUI_PLATFORM="$platform"
 if [ "$platform" = openwrt ]; then
     PATH="$prefix/usr/bin:$prefix/usr/sbin:$prefix/bin:$prefix/sbin:$PATH"
 else
     PATH="$prefix/bin:$prefix/sbin:$PATH"
 fi
 export PATH
-release_page=https://github.com/ordo-systems/keen-proxy/releases
+release_page=https://github.com/n0namenull/axui/releases
 releases="$release_page/download"
 version=
 expected_current=
@@ -196,9 +196,9 @@ try_flock() {
 
 lock_installer() {
     lock_root="$prefix/var/lock"
-    lock_namespace=.keenproxy-install-v1
-    marker_target="$lock_namespace/keenproxy-install.lock"
-    lock_path="$lock_root/keenproxy-install.lock"
+    lock_namespace=.axui-install-v1
+    marker_target="$lock_namespace/axui-install.lock"
+    lock_path="$lock_root/axui-install.lock"
     if ! find_flock; then
         if [ "$uninstall" = 1 ]; then
             # Keep offline uninstall compatible with older installers. mkdir
@@ -245,11 +245,11 @@ unlock_installer() {
 
 # Retry only from preflight, before touching service state or installed files.
 retry_release_bootstrap() {
-    printf 'KeenProxy: %s\n' "$1" >&2
+    printf 'AxUI: %s\n' "$1" >&2
     [ "$bootstrap_retry" != 1 ] || exit 1
     # Older releases do not ship a separately checksummed bootstrap.
     awk '$2 == "bootstrap.sh" {found = 1} END {exit !found}' "$work/SHA256SUMS" || exit 1
-    printf 'KeenProxy: retrying with the bootstrap from release %s\n' "$tag" >&2
+    printf 'AxUI: retrying with the bootstrap from release %s\n' "$tag" >&2
     fetch "$base/bootstrap.sh" "$work/bootstrap.sh"
     verify bootstrap.sh
     # Free candidate space before the child downloads and stages its own files.
@@ -265,7 +265,7 @@ retry_release_bootstrap() {
     if [ "$legacy_optout" = 1 ]; then set -- "$@" --without-trusttunnel; fi
     # The fallback takes its own installer lock and revalidates installed state.
     unlock_installer || fail 'could not release installer lock for fallback'
-    if KEENPROXY_BOOTSTRAP_RETRY=1 sh -s -- "$@" < "$work/bootstrap.sh"; then exit 0; fi
+    if AXUI_BOOTSTRAP_RETRY=1 sh -s -- "$@" < "$work/bootstrap.sh"; then exit 0; fi
     exit 1
 }
 
@@ -419,10 +419,10 @@ recover_service_lock() {
     service_lock_target=$(lock_target "$service_lock_path" || :)
     case "$service_lock_target" in
         "$service_marker_target:") recover_current_service_lock; return ;;
-        "$work_dir"/keenproxy-release.??????/"$lock_namespace"/action.lock:) ;;
+        "$work_dir"/axui-release.??????/"$lock_namespace"/action.lock:) ;;
         *) return 0 ;;
     esac
-    staging_id=${service_lock_target#"$work_dir"/keenproxy-release.}
+    staging_id=${service_lock_target#"$work_dir"/axui-release.}
     staging_id=${staging_id%/"$lock_namespace"/action.lock:}
     # Shell case wildcards also match slash; mktemp uses only alphanumerics.
     case "$staging_id" in
@@ -467,14 +467,14 @@ service_action() (
     # The waiting shell retains both locks if the installer dies here, but
     # the controller must not pass them on to a long-lived daemon.
     status=0
-    KEENPROXY_SERVICE_LOCK_TOKEN="$work" sh "$@" 8<&- 9<&- || status=$?
+    AXUI_SERVICE_LOCK_TOKEN="$work" sh "$@" 8<&- 9<&- || status=$?
     exit "$status"
 )
 
 # Match only the installer-owned rule. FORWARD leaves access to router services
 # and the replacement daemon's outbound connections available during startup.
 guard_rule() {
-    "$1" -w -t filter "$2" FORWARD -m comment --comment keenproxy-release-guard -j DROP
+    "$1" -w -t filter "$2" FORWARD -m comment --comment axui-release-guard -j DROP
 }
 
 # Try the checksum-verified candidate first. A downgrade without this flag can
@@ -493,14 +493,14 @@ restore_autoload_guard() {
                 return 0
             fi ;;
     esac
-    echo 'KeenProxy: warning: could not restore the saved firmware module autoload guard; continuing with the forwarding guard policy' >&2
+    echo 'AxUI: warning: could not restore the saved firmware module autoload guard; continuing with the forwarding guard policy' >&2
     return 0
 }
 
 find_forwarding_guard() {
     if [ -x "$guard4" ] && guard_rule "$guard4" -C >/dev/null 2>&1; then held4=1; fi
     if [ ! -x "$guard6" ]; then
-        echo 'KeenProxy: warning: ip6tables unavailable; cannot check for an existing IPv6 forwarding guard. If an old guard remains, restore ip6tables and rerun the bootstrap.' >&2
+        echo 'AxUI: warning: ip6tables unavailable; cannot check for an existing IPv6 forwarding guard. If an old guard remains, restore ip6tables and rerun the bootstrap.' >&2
     elif guard_rule "$guard6" -C >/dev/null 2>&1; then
         held6=1
     fi
@@ -533,7 +533,7 @@ hold_forwarding() {
         elif [ "$require_guard" = 1 ]; then
             fail 'could not block IPv6 forwarding; service left unchanged'
         else
-            echo 'KeenProxy: warning: could not block IPv6 forwarding; continuing without a confirmed IPv6 guard' >&2
+            echo 'AxUI: warning: could not block IPv6 forwarding; continuing without a confirmed IPv6 guard' >&2
         fi
     fi
     if [ "$held4" = 0 ]; then
@@ -546,7 +546,7 @@ hold_forwarding() {
             fi
             fail 'could not block IPv4 forwarding; service left unchanged'
         else
-            echo 'KeenProxy: warning: could not block IPv4 forwarding; continuing without a confirmed IPv4 guard' >&2
+            echo 'AxUI: warning: could not block IPv4 forwarding; continuing without a confirmed IPv4 guard' >&2
         fi
     fi
 }
@@ -559,8 +559,8 @@ remove_forwarding_guard() {
     reason='could not verify that the rule is absent'
     if rules=$("$1" -w -t filter -S FORWARD); then
         if printf '%s\n' "$rules" | grep -Fxq \
-            -e '-A FORWARD -m comment --comment keenproxy-release-guard -j DROP' \
-            -e '-A FORWARD -m comment --comment "keenproxy-release-guard" -j DROP'; then
+            -e '-A FORWARD -m comment --comment axui-release-guard -j DROP' \
+            -e '-A FORWARD -m comment --comment "axui-release-guard" -j DROP'; then
             reason='rule is still present'
         elif [ "$?" = 1 ] && [ "$delete_status" = 1 ]; then
             # A listing can omit unsupported matches; only recover a missing-rule error.
@@ -569,7 +569,7 @@ remove_forwarding_guard() {
             esac
         fi
     fi
-    printf 'KeenProxy: could not release IPv%s forwarding guard: %s\n' "$2" "$reason" >&2
+    printf 'AxUI: could not release IPv%s forwarding guard: %s\n' "$2" "$reason" >&2
     if [ -n "$delete_error" ]; then printf '%s\n' "$delete_error" >&2; fi
     return 1
 }
@@ -596,7 +596,7 @@ release_forwarding() {
                 if guard_rule "$guard4" -I; then
                     held4=1
                 else
-                    echo 'KeenProxy: could not restore the IPv4 forwarding guard before uninstall rollback' >&2
+                    echo 'AxUI: could not restore the IPv4 forwarding guard before uninstall rollback' >&2
                 fi
             fi
             return 1
@@ -621,15 +621,15 @@ wait_for_interception() {
         fi
         # Older controllers return at the DNS jump. The daemon restores the
         # UDP chain before attaching any jumps, and attaches its jump last.
-        if "$guard4" -w -t nat -C PREROUTING -j KEENPROXY_DNS >/dev/null 2>&1 &&
-            "$guard4" -w -t nat -C PREROUTING -j KEENPROXY_TCP >/dev/null 2>&1; then
+        if "$guard4" -w -t nat -C PREROUTING -j AXUI_DNS >/dev/null 2>&1 &&
+            "$guard4" -w -t nat -C PREROUTING -j AXUI_TCP >/dev/null 2>&1; then
             if [ "${1:-}" != previous ] && [ "$planned_udp" = 0 ]; then return 0; fi
             if mangle=$("$guard4" -w -t mangle -S 2>/dev/null); then
-                if printf '%s\n' "$mangle" | grep -Fxq -- '-A PREROUTING -j KEENPROXY_UDP'; then
+                if printf '%s\n' "$mangle" | grep -Fxq -- '-A PREROUTING -j AXUI_UDP'; then
                     return 0
                 fi
                 if { [ "${1:-}" = previous ] || [ "$planned_udp" = unknown ]; } &&
-                    ! printf '%s\n' "$mangle" | grep -Fxq -- '-N KEENPROXY_UDP'; then
+                    ! printf '%s\n' "$mangle" | grep -Fxq -- '-N AXUI_UDP'; then
                     return 0
                 fi
             fi
@@ -637,7 +637,7 @@ wait_for_interception() {
         attempts=$((attempts - 1))
         if [ "$attempts" -gt 0 ]; then sleep 1; fi
     done
-    echo 'KeenProxy: traffic interception is not active' >&2
+    echo 'AxUI: traffic interception is not active' >&2
     return 1
 }
 
@@ -726,7 +726,7 @@ print_panel_access() {
     if [ "$url_status" -eq 0 ]; then
         printf 'Access URL: %s\n' "$url"
     else
-        printf 'KeenProxy: could not determine the panel access URL; installation kept\n' >&2
+        printf 'AxUI: could not determine the panel access URL; installation kept\n' >&2
         url=
     fi
     printf 'Retrieve existing panel token: %s --key -config %s\n' \
@@ -751,30 +751,30 @@ finish() {
     trap - EXIT
     keep_work=0
     if [ "$replacing" = 1 ]; then
-        echo 'KeenProxy: restoring the previous installation' >&2
+        echo 'AxUI: restoring the previous installation' >&2
         if [ "$platform" = openwrt ] && [ "$autostart_saved" = 0 ] && [ -f "$service" ]; then
             service_action disable || { keep_work=1; result=1; }
         fi
         # Free the download before recreating staged files for rollback.
         if [ -n "${asset:-}" ]; then rm -f "$work/$asset" || :; fi
         if { [ "$start_attempted" = 1 ] && ! service_action stop; } || ! restore_payload; then
-            echo "KeenProxy: rollback failed; recovery files retained at $work" >&2
+            echo "AxUI: rollback failed; recovery files retained at $work" >&2
             keep_work=1
             result=1
         fi
     fi
     if [ "$keep_work" = 0 ] && [ "$result" -ne 0 ] && [ -f "$service" ]; then
-        restore_autostart || { echo 'KeenProxy: could not restore service autostart state' >&2; result=1; }
+        restore_autostart || { echo 'AxUI: could not restore service autostart state' >&2; result=1; }
     fi
     if [ "$restart_previous" = 1 ] && [ "$keep_work" = 0 ]; then
         if start_release; then
             release_forwarding routed || result=1
         else
-            echo 'KeenProxy: previous service did not restore routing; check its status' >&2
+            echo 'AxUI: previous service did not restore routing; check its status' >&2
         fi
     fi
     if [ "$held4$held6" != 00 ]; then
-        echo 'KeenProxy: forwarding guard remains active; restore a working release from the LAN' >&2
+        echo 'AxUI: forwarding guard remains active; restore a working release from the LAN' >&2
     fi
     if [ -n "$service_lock" ]; then unlock_service || :; fi
     if [ -n "$work" ] && [ "$keep_work" = 0 ]; then rm -rf "$work"; fi
@@ -786,35 +786,35 @@ finish() {
 owned_netfilter_hook() {
     [ -f "$1" ] && [ ! -L "$1" ] && {
         IFS= read -r hook_shebang && [ "$hook_shebang" = '#!/bin/sh' ] &&
-        IFS= read -r hook_marker && [ "$hook_marker" = '# keenproxy-netfilter-hook-v1' ]
+        IFS= read -r hook_marker && [ "$hook_marker" = '# axui-netfilter-hook-v1' ]
     } < "$1"
 }
 
 uninstall_release() {
     lock_service
-    hook=etc/ndm/netfilter.d/99-keenproxy.sh
+    hook=etc/ndm/netfilter.d/99-axui.sh
     if [ ! -e "$service" ] && [ ! -L "$service" ] &&
         [ ! -e "$prefix/$binary_path" ] && [ ! -L "$prefix/$binary_path" ]; then
         if owned_netfilter_hook "$prefix/$hook"; then
-            if pidof keenproxy >/dev/null 2>&1; then
+            if pidof axui >/dev/null 2>&1; then
                 fail 'unmanaged process is running; no files removed'
             fi
             rm -f "$prefix/$hook" || fail "could not remove $hook"
         fi
-        echo 'KeenProxy: no managed installation found'
+        echo 'AxUI: no managed installation found'
         return
     fi
     managed_service || fail 'unmanaged installation; no files removed'
     find_forwarding_guard
     if [ "$platform" = entware ]; then
-        grep -Fq 'KEENPROXY_SERVICE_LOCK_TOKEN' "$service" || fail 'init script does not support installer locking; no files removed'
+        grep -Fq 'AXUI_SERVICE_LOCK_TOKEN' "$service" || fail 'init script does not support installer locking; no files removed'
     fi
     for path in $payload; do backup_file "$path"; done
     save_autostart
     if service_action check; then
         restart_previous=1
         service_action stop || fail 'service did not stop cleanly; no files removed'
-    elif pidof keenproxy >/dev/null 2>&1; then
+    elif pidof axui >/dev/null 2>&1; then
         fail 'unmanaged process is running; no files removed'
     fi
     # Clean shutdown normally removed the hook. Include any owned leftover in
@@ -829,13 +829,13 @@ uninstall_release() {
     release_forwarding uninstall || fail 'could not release forwarding guard'
     replacing=0
     restart_previous=0
-    printf 'KeenProxy uninstalled. Settings retained in %s/etc/keenproxy\n' "$prefix"
+    printf 'AxUI uninstalled. Settings retained in %s/etc/axui\n' "$prefix"
 }
 
 service="$prefix/$service_path"
 payload="$binary_path $service_path $release_record"
 # Reject linked ancestors too: an isolated root must never redirect writes.
-for path in $payload etc/keenproxy/config.yaml; do
+for path in $payload etc/axui/config.yaml; do
     parent=$path
     while [ "$parent" != . ]; do
         [ ! -L "$prefix/$parent" ] || fail "unsupported symlink destination: $parent"
@@ -849,9 +849,9 @@ lock=
 legacy_lock=0
 work=
 service_lock=
-state="$prefix/var/run/keenproxy"
-if [ "$prefix" = /opt ]; then state=/var/run/keenproxy; fi
-service_lock_namespace=.keenproxy-action-v1
+state="$prefix/var/run/axui"
+if [ "$prefix" = /opt ]; then state=/var/run/axui; fi
+service_lock_namespace=.axui-action-v1
 service_marker_target="$service_lock_namespace/action.lock"
 service_lock_path="$state/action.lock"
 replacing=0
@@ -869,11 +869,11 @@ planned_udp=unknown
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
 lock_installer
-if [ "$platform" = openwrt ]; then work_dir="$prefix/usr/share/keenproxy"; else work_dir="$prefix/tmp"; fi
+if [ "$platform" = openwrt ]; then work_dir="$prefix/usr/share/axui"; else work_dir="$prefix/tmp"; fi
 mkdir -p "$work_dir"
 work_dir=$(cd "$work_dir" && pwd -P)
 if [ "$legacy_lock" = 0 ]; then recover_service_lock; fi
-work=$(mktemp -d "$work_dir/keenproxy-release.XXXXXX")
+work=$(mktemp -d "$work_dir/axui-release.XXXXXX")
 if [ "$uninstall" = 1 ]; then
     uninstall_release
     exit 0
@@ -913,7 +913,7 @@ base="$releases/$tag"
 fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
 asset=
 arch=$(architecture) || retry_release_bootstrap 'could not select the release architecture'
-asset="keenproxy-micro-linux-$arch"
+asset="axui-micro-linux-$arch"
 names="$asset $controller"
 if [ "$platform" = entware ]; then names="$names install.sh"; fi
 for name in $names; do
@@ -926,11 +926,11 @@ for name in $names; do
 done
 grep -Fxq "$marker" "$work/$controller" || retry_release_bootstrap 'release controller is not managed by this installer'
 
-config="$prefix/etc/keenproxy/config.yaml"
+config="$prefix/etc/axui/config.yaml"
 config_source="$config"
 if [ ! -f "$config" ]; then
     if [ "$platform" = openwrt ]; then
-        printf 'schema_version: 1\napi:\n  token_file: %s/etc/keenproxy/token\nlan:\n  interface: br-lan\n' "${prefix%/}" > "$work/config.yaml"
+        printf 'schema_version: 1\napi:\n  token_file: %s/etc/axui/token\nlan:\n  interface: br-lan\n' "${prefix%/}" > "$work/config.yaml"
     else
         printf 'schema_version: 1\n' > "$work/config.yaml"
     fi
@@ -942,7 +942,7 @@ chmod 755 "$work/$asset"
 candidate_plan() {
     # Older dry-runs can print credentials. Retain only the firewall section
     # for candidates that require the DNAT conntrack match.
-    { "$1" -dry-run -config "$2" 2>/dev/null && printf '\n# KeenProxy validation complete\n'; } |
+    { "$1" -dry-run -config "$2" 2>/dev/null && printf '\n# AxUI validation complete\n'; } |
         awk -v file="$work/candidate-firewall" '
             BEGIN { printf "%s", "" > file }
             $0 == "# iptables-restore --noflush" { firewall = 1; next }
@@ -951,9 +951,9 @@ candidate_plan() {
                 print > file
                 if ($0 ~ / --ctstate DNAT /) dnat = 1
             }
-            jumps && /^iptables[[:space:]].*[[:space:]]-j[[:space:]]+KEENPROXY_UDP[[:space:]]*$/ { udp = 1 }
+            jumps && /^iptables[[:space:]].*[[:space:]]-j[[:space:]]+AXUI_UDP[[:space:]]*$/ { udp = 1 }
             END {
-                if ($0 != "# KeenProxy validation complete") exit 1
+                if ($0 != "# AxUI validation complete") exit 1
                 if (!dnat) {
                     close(file)
                     printf "%s", "" > file
@@ -1015,8 +1015,8 @@ fi
 verify_candidate_firewall
 if [ -f "$service" ]; then save_autostart; fi
 if [ -f "$service" ] && service_action check; then was_running=1; fi
-if [ "$was_running" = 0 ] && pidof keenproxy >/dev/null 2>&1; then
-    fail 'stop the existing unmanaged KeenProxy process before installing'
+if [ "$was_running" = 0 ] && pidof axui >/dev/null 2>&1; then
+    fail 'stop the existing unmanaged AxUI process before installing'
 fi
 stage_release_record
 changed=0
@@ -1067,6 +1067,6 @@ else
     wait_for_interception running || fail 'running service does not have active routing'
 fi
 release_forwarding routed || fail 'could not release forwarding guard'
-printf 'KeenProxy %s (%s) installed. Configuration: %s\n' "$tag" "$asset" "$config"
+printf 'AxUI %s (%s) installed. Configuration: %s\n' "$tag" "$asset" "$config"
 print_panel_access
 )

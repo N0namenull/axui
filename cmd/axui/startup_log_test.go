@@ -9,8 +9,8 @@ import (
 
 func TestStartupLogPrivacy(t *testing.T) {
 	const private = "fixture123"
-	t.Setenv("KEENPROXY_FW4_EVENTS", "")
-	t.Setenv("KEENPROXY_STARTUP_STATE_FILE", "")
+	t.Setenv("AXUI_FW4_EVENTS", "")
+	t.Setenv("AXUI_STARTUP_STATE_FILE", "")
 	for _, tc := range []struct {
 		name, reason string
 		badYAML      bool
@@ -33,7 +33,7 @@ func TestStartupLogPrivacy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			stdout, stderr, code := runKeenproxy(t, "-config", cfg, "-rule-sets", ruleSets,
+			stdout, stderr, code := runAxui(t, "-config", cfg, "-rule-sets", ruleSets,
 				"-arp", filepath.Join(dir, "arp"), "-iptables", filepath.Join(dir, "no-iptables"),
 				"-iptables-restore", filepath.Join(dir, "no-iptables-restore"))
 			if code != 1 || stdout != "" || !strings.Contains(stderr, tc.reason) || strings.Contains(stderr, private) {
@@ -61,13 +61,13 @@ func TestCLILoadLogPrivacy(t *testing.T) {
 	}
 	for _, action := range []string{"-dry-run", "-key", "-url"} {
 		t.Run(action, func(t *testing.T) {
-			stdout, stderr, code := runKeenproxy(t, "-config", cfg, action)
+			stdout, stderr, code := runAxui(t, "-config", cfg, action)
 			if code != 1 || stdout != "" || !strings.Contains(stderr, "load configuration: invalid YAML fields or values") || strings.Contains(stderr, private) {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 			}
 		})
 	}
-	stdout, stderr, code := runKeenproxy(t, "-config", cfg, "-dry-run", "-show-sensitive")
+	stdout, stderr, code := runAxui(t, "-config", cfg, "-dry-run", "-show-sensitive")
 	if code != 1 || stdout != "" || !strings.Contains(stderr, private) {
 		t.Fatalf("explicit disclosure: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}

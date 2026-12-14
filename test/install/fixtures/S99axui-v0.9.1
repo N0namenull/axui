@@ -1,15 +1,15 @@
 #!/bin/sh
-# KeenProxy Entware service
+# AxUI Entware service
 # Run in a subshell because Entware may source its init scripts.
 (
 set -eu
 umask 077
-prefix=${KEENPROXY_PREFIX:-/opt}
+prefix=${AXUI_PREFIX:-/opt}
 PATH="$prefix/bin:$prefix/sbin:$PATH"
 export PATH
-binary="$prefix/bin/keenproxy"
-state="$prefix/var/run/keenproxy"
-if [ "$prefix" = /opt ]; then state=/var/run/keenproxy; fi
+binary="$prefix/bin/axui"
+state="$prefix/var/run/axui"
+if [ "$prefix" = /opt ]; then state=/var/run/axui; fi
 pidfile="$state/pid"
 
 owns_pid() {
@@ -23,8 +23,8 @@ owns_pid() {
 
 start() {
     if owns_pid; then return 0; fi
-    if pidof keenproxy >/dev/null 2>&1; then
-        echo 'KeenProxy: an unmanaged process is already running' >&2
+    if pidof axui >/dev/null 2>&1; then
+        echo 'AxUI: an unmanaged process is already running' >&2
         return 1
     fi
     if [ -r "$prefix/etc/ssl/certs/ca-certificates.crt" ]; then
@@ -33,8 +33,8 @@ start() {
     # The daemon writes a bounded system journal beside its rule sets.
     (
         trap '' HUP
-        exec "$binary" -config "$prefix/etc/keenproxy/config.yaml" \
-            -rule-sets "$prefix/var/lib/keenproxy/rule-sets" \
+        exec "$binary" -config "$prefix/etc/axui/config.yaml" \
+            -rule-sets "$prefix/var/lib/axui/rule-sets" \
             -iptables "$prefix/sbin/iptables" -iptables-restore "$prefix/sbin/iptables-restore"
     ) </dev/null >/dev/null 2>&1 &
     child=$!
@@ -46,12 +46,12 @@ start() {
     while [ "$remaining" -gt 0 ]; do
         sleep 1
         if ! owns_pid; then break; fi
-        if "$prefix/sbin/iptables" -t nat -C PREROUTING -j KEENPROXY_DNS >/dev/null 2>&1; then
+        if "$prefix/sbin/iptables" -t nat -C PREROUTING -j AXUI_DNS >/dev/null 2>&1; then
             return 0
         fi
         remaining=$((remaining - 1))
     done
-    echo 'KeenProxy: startup failed; inspect the system journal' >&2
+    echo 'AxUI: startup failed; inspect the system journal' >&2
     stop || :
     return 1
 }
@@ -65,7 +65,7 @@ stop() {
             remaining=$((remaining - 1))
         done
         if owns_pid; then
-            echo 'KeenProxy: process did not stop after SIGTERM' >&2
+            echo 'AxUI: process did not stop after SIGTERM' >&2
             return 1
         fi
     fi
@@ -77,12 +77,12 @@ case "${1:-}" in
     start|stop|restart)
         mkdir -p "$state"
         lock="$state/action.lock"
-        if [ -n "${KEENPROXY_SERVICE_LOCK_TOKEN:-}" ]; then
+        if [ -n "${AXUI_SERVICE_LOCK_TOKEN:-}" ]; then
             owner=
             if [ -r "$lock/owner" ]; then read -r owner < "$lock/owner" || :; fi
-            [ "$owner" = "$KEENPROXY_SERVICE_LOCK_TOKEN" ] || { echo 'KeenProxy: invalid installer lock' >&2; exit 1; }
+            [ "$owner" = "$AXUI_SERVICE_LOCK_TOKEN" ] || { echo 'AxUI: invalid installer lock' >&2; exit 1; }
         else
-            mkdir "$lock" 2>/dev/null || { echo 'KeenProxy: service action already in progress' >&2; exit 1; }
+            mkdir "$lock" 2>/dev/null || { echo 'AxUI: service action already in progress' >&2; exit 1; }
             trap 'rmdir "$lock"' EXIT
         fi
         trap 'exit 1' INT TERM
@@ -91,6 +91,6 @@ case "${1:-}" in
             stop) stop ;;
             restart) stop && start ;;
         esac ;;
-    *) echo 'Usage: S99keenproxy {start|stop|restart|check|status}' >&2; exit 2 ;;
+    *) echo 'Usage: S99axui {start|stop|restart|check|status}' >&2; exit 2 ;;
 esac
 )

@@ -13,10 +13,10 @@ import unittest
 
 from test_bootstrap import BootstrapFixture, ROOT
 
-CONTROLLER = ROOT / 'tools/S99keenproxy'
+CONTROLLER = ROOT / 'tools/S99axui'
 FIXTURES = Path(__file__).parent / 'fixtures'
 # Unchanged service asset from release v0.9.1.
-LEGACY_CONTROLLER = FIXTURES / 'S99keenproxy-v0.9.1'
+LEGACY_CONTROLLER = FIXTURES / 'S99axui-v0.9.1'
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'requires Linux /proc/PID/exe')
@@ -36,13 +36,13 @@ class ServiceTest(BootstrapFixture):
 
     def setUp(self):
         super().setUp()
-        self.env.pop('KEENPROXY_SERVICE_LOCK_TOKEN', None)
+        self.env.pop('AXUI_SERVICE_LOCK_TOKEN', None)
         self.pids = self.root / 'daemon-pids'
         self.pids.touch()
         self.env.update(FIXTURE_PIDS=str(self.pids), FIXTURE_READY='no',
                         FIXTURE_STARTUP_STATE='active')
         self.addCleanup(self.stop_fixture_processes)
-        self.state = self.prefix / 'var/run/keenproxy'
+        self.state = self.prefix / 'var/run/axui'
         self.startup_state = self.state / 'startup-state'
         self.pidfile = self.state / 'pid'
         self.lock = self.state / 'action.lock'
@@ -52,7 +52,7 @@ class ServiceTest(BootstrapFixture):
         self.executable(self.prefix / 'sbin/iptables', '''
 case "$*" in
     "-t nat -S") exit 0 ;;
-    *"-t nat -C PREROUTING -j KEENPROXY_DNS") [ "$FIXTURE_READY" = yes ] ;;
+    *"-t nat -C PREROUTING -j AXUI_DNS") [ "$FIXTURE_READY" = yes ] ;;
     "-w -t filter -I FORWARD "*|"-w -t filter -D FORWARD "*) exit 0 ;;
     *) exit 1 ;;
 esac''')
@@ -84,7 +84,7 @@ esac''')
     def action(self, name, *, controller=CONTROLLER, token=None, nofile=None):
         env = self.env.copy()
         if token is not None:
-            env['KEENPROXY_SERVICE_LOCK_TOKEN'] = token
+            env['AXUI_SERVICE_LOCK_TOKEN'] = token
         command = ['sh', str(controller), name]
         if nofile is not None:
             command = ['sh', '-ec', 'ulimit -Sn "$1"; ulimit -Hn "$2"; shift 2; exec "$@"',
@@ -173,7 +173,7 @@ esac''')
         self.assertEqual(owner.read_text(), 'installer\n')
 
     def test_controller_preserves_token_on_unrecognized_marker(self):
-        target = './.keenproxy-action-v1/action.lock'
+        target = './.axui-action-v1/action.lock'
         marker = self.state / target
         marker.mkdir(parents=True)
         owner = marker / 'owner'
@@ -288,9 +288,9 @@ exec /bin/sleep 0.02
     def publish(self, tag, daemon, controller=CONTROLLER, *, historical=False):
         asset = self.release(tag)
         if historical:
-            asset = asset.rename(asset.with_name('keenproxy-linux-arm64'))
+            asset = asset.rename(asset.with_name('axui-linux-arm64'))
         shutil.copyfile(daemon, asset)
-        shutil.copy2(controller, asset.with_name('S99keenproxy'))
+        shutil.copy2(controller, asset.with_name('S99axui'))
         self.write_checksums(asset.parent)
 
     def test_historical_updater_using_a_staged_controller_can_restart_legacy_binary(self):

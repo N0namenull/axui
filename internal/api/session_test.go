@@ -29,9 +29,9 @@ func checkPanelCookie(t *testing.T, w *httptest.ResponseRecorder, secure bool) *
 		t.Fatalf("session response: %d, %d cookies, %s", w.Code, len(cookies), w.Body)
 	}
 	c := cookies[0]
-	name := "keenproxy_token"
+	name := "axui_token"
 	if secure {
-		name = "__Host-keenproxy_session"
+		name = "__Host-axui_session"
 	}
 	if c.Name != name || c.Path != "/" || c.Domain != "" || c.Secure != secure ||
 		!c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
@@ -53,7 +53,7 @@ func loginPanelSession(t *testing.T, h http.Handler, origin string, previous ...
 	cookies := w.Result().Cookies()
 	want := 1
 	if origin == routerTLSOrigin {
-		if _, err := r.Cookie("keenproxy_token"); err == nil {
+		if _, err := r.Cookie("axui_token"); err == nil {
 			want = 2
 		}
 	}
@@ -62,7 +62,7 @@ func loginPanelSession(t *testing.T, h http.Handler, origin string, previous ...
 	}
 	if want == 2 {
 		legacy := cookies[1]
-		if legacy.Name != "keenproxy_token" || legacy.Path != "/" || legacy.Domain != "" ||
+		if legacy.Name != "axui_token" || legacy.Path != "/" || legacy.Domain != "" ||
 			!legacy.Secure || legacy.Value != "" || legacy.MaxAge >= 0 || !legacy.Expires.Before(time.Now()) {
 			t.Fatal("HTTPS sign-in did not expire the legacy cookie")
 		}
@@ -95,7 +95,7 @@ func TestPanelSessionLifecycle(t *testing.T) {
 		t.Run(origin, func(t *testing.T) {
 			s, _ := newServer()
 			h := s.Handler()
-			legacy := &http.Cookie{Name: "keenproxy_token", Value: s.Token}
+			legacy := &http.Cookie{Name: "axui_token", Value: s.Token}
 			checkPanelSession(t, h, origin, legacy, http.StatusUnauthorized)
 			first := loginPanelSession(t, h, origin, legacy)
 			other := loginPanelSession(t, h, origin)
@@ -214,11 +214,11 @@ func TestPanelSessionAuthorizesPanelAccessChange(t *testing.T) {
 	s, d := newServer()
 	d.cfg.API.NoTokenFrom = []string{"192.168.7.0/24"}
 	h := s.Handler()
-	const body = `{"api":{"listen":"0.0.0.0:8086","token_file":"/opt/etc/keenproxy/new-token","no_token_from":["192.168.7.0/24"]}}`
+	const body = `{"api":{"listen":"0.0.0.0:8086","token_file":"/opt/etc/axui/new-token","no_token_from":["192.168.7.0/24"]}}`
 	r := httptest.NewRequest(http.MethodPut, routerOrigin+"/api/config", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.AddCookie(loginPanelSession(t, h, routerOrigin))
-	if w := servePanelRequest(h, r); w.Code != http.StatusOK || d.applied == nil || d.applied.API.TokenFile != "/opt/etc/keenproxy/new-token" {
+	if w := servePanelRequest(h, r); w.Code != http.StatusOK || d.applied == nil || d.applied.API.TokenFile != "/opt/etc/axui/new-token" {
 		t.Fatalf("session did not authorize management change: %d %s", w.Code, w.Body)
 	}
 }

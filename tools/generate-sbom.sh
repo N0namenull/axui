@@ -18,13 +18,13 @@ commit=$(git rev-parse HEAD)
 created=$(TZ=UTC git show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-stage="$work/keenproxy"
+stage="$work/axui"
 mkdir -p "$stage/bin" "$stage/web" "$work/tools"
 
 shopt -s nullglob
 binaries=0
-for path in "$dist"/keenproxy-micro-linux-*; do
-    case "${path##*/}" in keenproxy-micro-linux-test) continue ;; esac
+for path in "$dist"/axui-micro-linux-*; do
+    case "${path##*/}" in axui-micro-linux-test) continue ;; esac
     cp "$path" "$stage/bin/"
     binaries=$((binaries + 1))
 done
@@ -36,7 +36,7 @@ if [[ -z "$syft" ]]; then
     syft="$work/tools/syft"
 fi
 SYFT_CHECK_FOR_APP_UPDATE=false "$syft" scan "dir:$stage" -q \
-    --source-name keenproxy --source-version "$version" \
+    --source-name axui --source-version "$version" \
     -o "spdx-json=$work/raw.spdx.json"
 
 # Replace the per-run timestamp and random namespace. The namespace combines the
@@ -46,6 +46,6 @@ jq -S --arg created "$created" '
     .creationInfo.created = $created | .documentNamespace = ""
 ' "$work/raw.spdx.json" > "$work/normalized.json"
 digest=$(sha256sum "$work/normalized.json" 2>/dev/null || shasum -a 256 "$work/normalized.json")
-jq -S --arg namespace "https://spdx.org/spdxdocs/keenproxy-$version-$commit-${digest%% *}" '
+jq -S --arg namespace "https://spdx.org/spdxdocs/axui-$version-$commit-${digest%% *}" '
     .documentNamespace = $namespace
 ' "$work/normalized.json" > "$output"

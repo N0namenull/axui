@@ -19,19 +19,19 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
+	"github.com/n0namenull/axui/internal/geoip"
 
-	"github.com/ordo-systems/keen-proxy/internal/compile"
-	"github.com/ordo-systems/keen-proxy/internal/configstore"
-	"github.com/ordo-systems/keen-proxy/internal/devices"
-	"github.com/ordo-systems/keen-proxy/internal/dnsfront"
-	"github.com/ordo-systems/keen-proxy/internal/domaincache"
-	"github.com/ordo-systems/keen-proxy/internal/engine"
-	"github.com/ordo-systems/keen-proxy/internal/journal"
-	"github.com/ordo-systems/keen-proxy/internal/lists"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
-	"github.com/ordo-systems/keen-proxy/internal/stats"
+	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/configstore"
+	"github.com/n0namenull/axui/internal/devices"
+	"github.com/n0namenull/axui/internal/dnsfront"
+	"github.com/n0namenull/axui/internal/domaincache"
+	"github.com/n0namenull/axui/internal/engine"
+	"github.com/n0namenull/axui/internal/journal"
+	"github.com/n0namenull/axui/internal/lists"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/n0namenull/axui/internal/stats"
 )
 
 // MaxConfigJSONBytes bounds a complete configuration request.
@@ -208,7 +208,7 @@ func New(opt Options) *Daemon {
 		opt.Log = slog.Default()
 	}
 	if opt.RuleSetDir == "" {
-		opt.RuleSetDir = "/opt/var/lib/keenproxy/rule-sets"
+		opt.RuleSetDir = "/opt/var/lib/axui/rule-sets"
 	}
 	if opt.Journals == nil {
 		opt.Journals = journal.NewSet("")
@@ -245,7 +245,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.runCtx != nil || d.closed {
 		d.mu.Unlock()
 		const reason = "daemon cannot run more than once"
-		d.log.Error("keenProxy stopped with an error", "reason", reason)
+		d.log.Error("axUI stopped with an error", "reason", reason)
 		return errors.New(reason)
 	}
 	d.runCtx = ctx
@@ -261,8 +261,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	if err != nil {
 		reason := configFailureReason(err)
-		d.log.Error("keenProxy stopped with an error", "reason", reason)
-		d.audit("system", "Start keenProxy", "core", "error", reason)
+		d.log.Error("axUI stopped with an error", "reason", reason)
+		d.audit("system", "Start axUI", "core", "error", reason)
 		return err
 	}
 	go d.stats.Run(ctx)
@@ -287,8 +287,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		go d.runDeviceNames(ctx)
 	}
 	<-watchDone
-	d.log.Info("stopping keenProxy")
-	d.audit("system", "Stop keenProxy", "core", "info", "interception rules removed, network uses direct routing")
+	d.log.Info("stopping axUI")
+	d.audit("system", "Stop axUI", "core", "info", "interception rules removed, network uses direct routing")
 	return nil
 }
 
@@ -442,19 +442,19 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 		if d.scopeMayExist {
 			d.startupScopeCleanupPending = true
 			d.log.Warn("management-only startup waiting for residual OpenWrt scope firewall cleanup", "reason", reason)
-			d.audit("system", "Start keenProxy with pending firewall cleanup", "core", "warn", reason)
+			d.audit("system", "Start axUI with pending firewall cleanup", "core", "warn", reason)
 			// Retry promptly, then let periodic checks continue if nft is still unavailable.
 			d.notifyFirewallChange("startup_cleanup")
 		} else {
-			d.log.Warn("keenProxy started without interception", "startup_elapsed_ms", time.Since(started).Milliseconds(), "reason", reason)
+			d.log.Warn("axUI started without interception", "startup_elapsed_ms", time.Since(started).Milliseconds(), "reason", reason)
 			d.reportManagementOnlyLocked(reason)
 		}
 		return d.startupBlocked, nil
 	}
 	d.live.Store(cfg)
 	d.dnsAdmission.Resume()
-	d.log.Info("keenProxy started", "mode", cfg.Intercept.Mode, "sources", d.plan.SourceCount(), "dns", d.dns.Addr(), "startup_elapsed_ms", time.Since(started).Milliseconds())
-	d.audit("system", "Start keenProxy", "core", "ok",
+	d.log.Info("axUI started", "mode", cfg.Intercept.Mode, "sources", d.plan.SourceCount(), "dns", d.dns.Addr(), "startup_elapsed_ms", time.Since(started).Milliseconds())
+	d.audit("system", "Start axUI", "core", "ok",
 		fmt.Sprintf("interception %s, sources %d, DNS %s", cfg.Intercept.Mode, d.plan.SourceCount(), d.dns.Addr()))
 	if ctx.Err() == nil && d.opt.OnStartupActive != nil {
 		d.opt.OnStartupActive()

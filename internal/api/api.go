@@ -1,4 +1,4 @@
-// Package api serves the keenProxy HTTP API and web interface.
+// Package api serves the axUI HTTP API and web interface.
 //
 // Authentication accepts Authorization: Bearer or a server-side panel session.
 // The management token is loaded from api.token_file or created on first startup.
@@ -26,12 +26,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/daemon"
-	"github.com/ordo-systems/keen-proxy/internal/journal"
-	"github.com/ordo-systems/keen-proxy/internal/links"
-	"github.com/ordo-systems/keen-proxy/internal/microgeo"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/stats"
+	"github.com/n0namenull/axui/internal/daemon"
+	"github.com/n0namenull/axui/internal/journal"
+	"github.com/n0namenull/axui/internal/links"
+	"github.com/n0namenull/axui/internal/microgeo"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/stats"
 )
 
 var browserOrigin = http.NewCrossOriginProtection()

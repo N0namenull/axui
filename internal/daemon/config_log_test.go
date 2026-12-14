@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ordo-systems/keen-proxy/internal/journal"
+	"github.com/n0namenull/axui/internal/journal"
 )
 
 func assertPrivateConfigLogs(t *testing.T, d *Daemon, private ...string) {

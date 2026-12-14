@@ -143,16 +143,16 @@ jobs:
         id: contract
         run: |
           test "$(git rev-parse HEAD)" = "$RELEASE_REVISION"
-          if [[ -f tools/keenproxy.openwrt ]]; then
+          if [[ -f tools/axui.openwrt ]]; then
             echo 'native=true' >> "$GITHUB_OUTPUT"
           else
             if [[ "$RECOVERY" != true ]]; then
-              echo 'Draft releases require tools/keenproxy.openwrt in the tagged source.' >&2
+              echo 'Draft releases require tools/axui.openwrt in the tagged source.' >&2
               exit 1
             fi
             echo 'native=false' >> "$GITHUB_OUTPUT"
           fi
-          if [[ -f tools/S99keenproxy ]]; then
+          if [[ -f tools/S99axui ]]; then
             echo 'entware_controller=true' >> "$GITHUB_OUTPUT"
           else
             test "$RECOVERY" = true
@@ -324,14 +324,14 @@ jobs:
         run: |
           source_dir=$(mktemp -d)
           trap 'rm -rf "$source_dir"' EXIT
-          export SOURCE_ROOT="$source_dir/keenproxy-${RELEASE_TAG#v}"
+          export SOURCE_ROOT="$source_dir/axui-${RELEASE_TAG#v}"
           mkdir -p "$SOURCE_ROOT"
           git archive HEAD | tar -xf - -C "$SOURCE_ROOT"
           git ls-tree -r --name-only -z HEAD > "$SOURCE_ROOT/.release-source-files"
           tar --sort=name --mtime="$(git show -s --format=%cI HEAD)" \
             --owner=0 --group=0 --numeric-owner -cf - \
-            -C "$source_dir" "keenproxy-${RELEASE_TAG#v}" \
-            | gzip -n > dist/keenproxy-source.tar.gz
+            -C "$source_dir" "axui-${RELEASE_TAG#v}" \
+            | gzip -n > dist/axui-source.tar.gz
           cp tools/install.sh dist/install.sh
           service_assets=(install.sh)
           if [[ "$RELEASE_BOOTSTRAP" == true ]]; then
@@ -340,20 +340,20 @@ jobs:
           else
             rm -f dist/bootstrap.sh
           fi
-          if [ -f tools/S99keenproxy ]; then
-            cp tools/S99keenproxy dist/S99keenproxy
-            service_assets+=(S99keenproxy)
+          if [ -f tools/S99axui ]; then
+            cp tools/S99axui dist/S99axui
+            service_assets+=(S99axui)
           fi
-          if [ -f tools/keenproxy.openwrt ]; then
-            cp tools/keenproxy.openwrt dist/keenproxy.openwrt
-            service_assets+=(keenproxy.openwrt)
+          if [ -f tools/axui.openwrt ]; then
+            cp tools/axui.openwrt dist/axui.openwrt
+            service_assets+=(axui.openwrt)
           fi
           sbom_assets=()
           if [[ "$RELEASE_SBOM" == true ]]; then
-            bash tools/generate-sbom.sh dist dist/keenproxy.spdx.json "$RELEASE_TAG"
-            sbom_assets+=(keenproxy.spdx.json)
+            bash tools/generate-sbom.sh dist dist/axui.spdx.json "$RELEASE_TAG"
+            sbom_assets+=(axui.spdx.json)
           else
-            rm -f dist/keenproxy.spdx.json
+            rm -f dist/axui.spdx.json
           fi
           notices=(LICENSE THIRD_PARTY_NOTICES.md)
           if [[ "$RELEASE_PAYLOAD" != micro ]] && [ -f PRESET_SOURCES.md ]; then
@@ -380,7 +380,7 @@ jobs:
           tar --sort=name --mtime="$(git show -s --format=%cI HEAD)" \
             --owner=0 --group=0 --numeric-owner -cf - \
             -C dist "${notices[@]}" LICENSES \
-            | gzip -n > dist/keenproxy-notices.tar.gz
+            | gzip -n > dist/axui-notices.tar.gz
           cd dist
           binaries=()
           mapfile -t architectures < <(printf '%s\n' "$RELEASE_ARCHITECTURES" | tr ' ' '\n' | LC_ALL=C sort)
@@ -392,20 +392,20 @@ jobs:
           esac
           for variant in "${variants[@]}"; do
             for arch in "${architectures[@]}"; do
-              binaries+=("keenproxy-${variant}linux-$arch")
+              binaries+=("axui-${variant}linux-$arch")
             done
           done
           actual=()
           # Without nullglob an unmatched pattern stays literal and breaks the
           # strict comparison for tags that ship no router payload.
-          for file in keenproxy-linux-* keenproxy-lite-linux-* keenproxy-micro-linux-*; do
+          for file in axui-linux-* axui-lite-linux-* axui-micro-linux-*; do
             [ -e "$file" ] || continue
-            case "$file" in keenproxy-linux-test) continue ;; esac
+            case "$file" in axui-linux-test) continue ;; esac
             actual+=("$file")
           done
           test "$(printf '%s\n' "${actual[@]}" | LC_ALL=C sort)" = "$(printf '%s\n' "${binaries[@]}" | LC_ALL=C sort)"
-          sha256sum "${binaries[@]}" keenproxy-source.tar.gz \
-            keenproxy-notices.tar.gz "${service_assets[@]}" "${sbom_assets[@]}" BUILD_INFO.txt > SHA256SUMS
+          sha256sum "${binaries[@]}" axui-source.tar.gz \
+            axui-notices.tar.gz "${service_assets[@]}" "${sbom_assets[@]}" BUILD_INFO.txt > SHA256SUMS
       - name: Retain the exact release payload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -415,18 +415,18 @@ jobs:
           compression-level: 0
           retention-days: 14
           path: |
-            dist/keenproxy-linux-*
-            dist/keenproxy-lite-linux-*
-            dist/keenproxy-micro-linux-*
-            !dist/keenproxy-linux-test
-            dist/keenproxy-source.tar.gz
-            dist/keenproxy-notices.tar.gz
+            dist/axui-linux-*
+            dist/axui-lite-linux-*
+            dist/axui-micro-linux-*
+            !dist/axui-linux-test
+            dist/axui-source.tar.gz
+            dist/axui-notices.tar.gz
             dist/install.sh
             dist/bootstrap.sh
-            dist/S99keenproxy
-            dist/keenproxy.openwrt
+            dist/S99axui
+            dist/axui.openwrt
             dist/BUILD_INFO.txt
-            dist/keenproxy.spdx.json
+            dist/axui.spdx.json
             dist/SHA256SUMS
 
   publish:

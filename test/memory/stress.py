@@ -2,7 +2,7 @@
 """Continuous AmneziaWG stress step for the memory gate.
 
 One heavy AWG tunnel carries 32 independent TCP echoes. The second WG tunnel
-stays idle. GOMEMLIMIT applies only to the measured keenproxy process. The
+stays idle. GOMEMLIMIT applies only to the measured axui process. The
 kernel high-water mark is the RSS ceiling so a 200ms sample cannot miss a spike.
 No diagnostic HTTP, forced GC, or production runtime change is used.
 """
@@ -496,14 +496,14 @@ def limit_view(values):
 def capture_identity(daemon, server, binary, server_binary):
     """Verify exec completed for the actual configured binaries, not their names."""
     environments = {}
-    for label, process, expected in (("keenproxy", daemon, binary), ("sbserver", server, server_binary)):
+    for label, process, expected in (("axui", daemon, binary), ("sbserver", server, server_binary)):
         require_live(process, process.pid)
         root = Path("/proc") / str(process.pid)
         actual = os.readlink(str(root / "exe"))
         if Path(actual).resolve() != Path(expected).resolve():
             raise StressError(label + " executable mismatch: " + actual)
         values = parse_environ((root / "environ").read_bytes())
-        if label == "keenproxy":
+        if label == "axui":
             require_daemon_environ(values)
         else:
             require_server_environ(values)
@@ -561,8 +561,8 @@ def release_client(fixture, run_state):
 
 
 def prefix_daemon(label, args):
-    """Only keenproxy gets the soft limit. env exec keeps the ip-netns PID."""
-    if label != "keenproxy":
+    """Only axui gets the soft limit. env exec keeps the ip-netns PID."""
+    if label != "axui":
         return tuple(args)
     return ("/usr/bin/env", "GOMEMLIMIT=320MiB", *tuple(args))
 
@@ -945,7 +945,7 @@ def watch_recovery(read, index, before, seconds=STALL_WATCH_SECONDS, monotonic=t
     return report
 
 
-def dump_goroutines(fixture, labels=("keenproxy", "sbserver"), timeout=KILL_TIMEOUT, sent=None):
+def dump_goroutines(fixture, labels=("axui", "sbserver"), timeout=KILL_TIMEOUT, sent=None):
     """SIGQUIT makes the Go runtime write every goroutine stack to the owned log.
 
     Run only after a stall is captured: it ends both processes, so it must
@@ -1179,7 +1179,7 @@ def run(args):
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     cleanup = scenario.Cleanup()
-    directory = Path("/tmp") / ("keenproxy-stress-" + uuid.uuid4().hex)
+    directory = Path("/tmp") / ("axui-stress-" + uuid.uuid4().hex)
     install_preserve(cleanup, directory, output, {})
     fixture = StressFixture(args, directory, cleanup)
     run_state = {}

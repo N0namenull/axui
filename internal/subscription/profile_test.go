@@ -152,7 +152,7 @@ func TestParseJSONRejectsMalformedNestedTLS(t *testing.T) {
 func TestParseJSONStripsECHConfigPath(t *testing.T) {
 	body := `{"outbounds":[
 		{"type":"trojan","server":"a.example","server_port":443,"password":"pw",
-		 "tls":{"enabled":true,"ech":{"enabled":true,"config_path":"/opt/etc/keenproxy/token","config":["inline-pem"],"query_server_name":"a.example"}}}
+		 "tls":{"enabled":true,"ech":{"enabled":true,"config_path":"/opt/etc/axui/token","config":["inline-pem"],"query_server_name":"a.example"}}}
 	]}`
 	servers, err := Parse([]byte(body))
 	if err != nil {

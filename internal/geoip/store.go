@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	userAgent = "keenProxy-geoip"
+	userAgent = "axUI-geoip"
 	// CheckInterval is the time between successful freshness checks of one database.
 	CheckInterval = 24 * time.Hour
 	// maxDownload bounds the HTTP body.

@@ -10,7 +10,7 @@ media.addEventListener('change', (e) => {
 })
 const saved = (() => {
   try {
-    return localStorage.getItem('keenproxy-theme')
+    return localStorage.getItem('axui-theme')
   } catch {
     return null
   }
@@ -27,7 +27,7 @@ export const themeName = computed(() =>
 )
 watch(themePreference, (value) => {
   try {
-    localStorage.setItem('keenproxy-theme', value)
+    localStorage.setItem('axui-theme', value)
   } catch {
     /* Private mode */
   }

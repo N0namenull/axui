@@ -1,4 +1,4 @@
-module github.com/ordo-systems/keen-proxy/tools/bench
+module github.com/n0namenull/axui/tools/bench
 
 go 1.26.1
 

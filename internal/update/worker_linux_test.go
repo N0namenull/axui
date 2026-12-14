@@ -20,9 +20,9 @@ import (
 
 func TestEntwareUpdaterRequiresSupportedManagedPaths(t *testing.T) {
 	root := t.TempDir()
-	exe := filepath.Join(root, "bin/keenproxy")
-	config := filepath.Join(root, "etc/keenproxy/config.yaml")
-	service := filepath.Join(root, "etc/init.d/S99keenproxy")
+	exe := filepath.Join(root, "bin/axui")
+	config := filepath.Join(root, "etc/axui/config.yaml")
+	service := filepath.Join(root, "etc/init.d/S99axui")
 	if err := os.MkdirAll(filepath.Dir(service), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestDetachedInstallerKeepsLockAndPublishesResult(t *testing.T) {
 [ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro' ] || exit 1
 [ ! -e /proc/self/fd/3 ] || exit 1
 for try in 1 2 3 4 5 6 7 8 9 10; do
-    [ ! -f "$KEENPROXY_PREFIX/proceed" ] || exit 0
+    [ ! -f "$AXUI_PREFIX/proceed" ] || exit 0
     sleep 1
 done
 exit 1
@@ -141,21 +141,21 @@ func awaitWorkerResult(t *testing.T, m *Manager, want, target string) {
 }
 
 func TestEntwareWorkerReplacesInheritedNativeEnvironment(t *testing.T) {
-	t.Setenv("KEENPROXY_PLATFORM", "openwrt")
-	t.Setenv("KEENPROXY_PREFIX", "/")
+	t.Setenv("AXUI_PLATFORM", "openwrt")
+	t.Setenv("AXUI_PREFIX", "/")
 	root, exe, config := entwareTree(t)
 	if err := os.Symlink("/bin/sh", filepath.Join(root, "bin/sh")); err != nil {
 		t.Fatal(err)
 	}
 	m := newEntware(root, exe, config, "arm64", slog.Default())
 	if m == nil || m.platform != "entware" || m.prefix != root ||
-		m.dir != filepath.Join(root, "var/lib/keenproxy/updates") ||
+		m.dir != filepath.Join(root, "var/lib/axui/updates") ||
 		m.shell != filepath.Join(root, "bin/sh") {
 		t.Fatalf("Entware manager did not keep its own platform and paths: %+v", m)
 	}
 	// Bake the output path so a wrong inherited prefix cannot write to /.
 	seen := filepath.Join(m.dir, "seen-env")
-	script := []byte(fmt.Sprintf("printf '%%s %%s\\n' \"$KEENPROXY_PLATFORM\" \"$KEENPROXY_PREFIX\" > '%s'\n", seen))
+	script := []byte(fmt.Sprintf("printf '%%s %%s\\n' \"$AXUI_PLATFORM\" \"$AXUI_PREFIX\" > '%s'\n", seen))
 	if err := m.startWorker(installState{Current: "v0.3.0"}, releaseIdentity{tag: "v0.4.0"}, script); err != nil {
 		t.Fatal(err)
 	}
@@ -189,12 +189,12 @@ func TestMappedArchitectureSelectsPublishedAsset(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
 	}
-	serve("keenproxy-micro-linux-arm", "S99keenproxy", "install.sh", "SHA256SUMS")
+	serve("axui-micro-linux-arm", "S99axui", "install.sh", "SHA256SUMS")
 	m.Check(context.Background(), true)
 	if m.Status().Latest != "" || !m.Status().CheckFailed {
 		t.Fatalf("Go arm asset was accepted: %+v", m.Status())
 	}
-	serve("keenproxy-micro-linux-armv5", "S99keenproxy", "install.sh", "SHA256SUMS")
+	serve("axui-micro-linux-armv5", "S99axui", "install.sh", "SHA256SUMS")
 	m.Check(context.Background(), true)
 	if status := m.Status(); status.Latest != "v0.5.0" || status.CheckFailed {
 		t.Fatalf("published armv5 release was not advertised: %+v", status)
@@ -209,7 +209,7 @@ func TestMappedArchitectureSelectsPublishedAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 	native.client = &http.Client{Transport: releaseTransport(func(*http.Request) (*http.Response, error) {
-		body := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-mips", "SHA256SUMS", "keenproxy.openwrt")
+		body := releaseAssetBody("v0.5.0", "axui-micro-linux-mips", "SHA256SUMS", "axui.openwrt")
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	native.Check(context.Background(), true)
@@ -218,7 +218,7 @@ func TestMappedArchitectureSelectsPublishedAsset(t *testing.T) {
 	}
 	native.checked = time.Time{}
 	native.client = &http.Client{Transport: releaseTransport(func(*http.Request) (*http.Response, error) {
-		body := releaseAssetBody("v0.5.0", "keenproxy-micro-linux-mipsbe", "SHA256SUMS", "keenproxy.openwrt")
+		body := releaseAssetBody("v0.5.0", "axui-micro-linux-mipsbe", "SHA256SUMS", "axui.openwrt")
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	native.Check(context.Background(), true)
@@ -231,12 +231,12 @@ func TestOpenWrtUpdaterRequiresOwnedPaths(t *testing.T) {
 	root, exe, config := openWrtTree(t)
 	m := newOpenWrt(root, exe, config, "amd64", slog.Default())
 	if m == nil || m.platform != "openwrt" || m.arch != "amd64" || m.prefix != root ||
-		m.dir != filepath.Join(root, "usr/share/keenproxy/updates") ||
-		m.metadata != filepath.Join(root, "usr/share/keenproxy/release") ||
+		m.dir != filepath.Join(root, "usr/share/axui/updates") ||
+		m.metadata != filepath.Join(root, "usr/share/axui/release") ||
 		m.shell != filepath.Join(root, "bin/sh") {
 		t.Fatalf("owned native installation was not recognized: %+v", m)
 	}
-	if _, err := os.Stat(filepath.Join(root, "var/lib/keenproxy/updates")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "var/lib/axui/updates")); !os.IsNotExist(err) {
 		t.Fatal("native constructor created var/lib updater state")
 	}
 	for _, arch := range []string{"386", "arm64", "mipsle"} {
@@ -267,19 +267,19 @@ func TestOpenWrtUpdaterRequiresOwnedPaths(t *testing.T) {
 		})
 	}
 	reject("missing marker", func(t *testing.T, root string) {
-		writeTreeFile(t, filepath.Join(root, "etc/init.d/keenproxy"), "#!/bin/sh\n", 0755)
+		writeTreeFile(t, filepath.Join(root, "etc/init.d/axui"), "#!/bin/sh\n", 0755)
 	})
 	reject("marker not a whole line", func(t *testing.T, root string) {
-		writeTreeFile(t, filepath.Join(root, "etc/init.d/keenproxy"), "# KeenProxy OpenWrt service extra\n", 0755)
+		writeTreeFile(t, filepath.Join(root, "etc/init.d/axui"), "# AxUI OpenWrt service extra\n", 0755)
 	})
 	reject("Entware marker", func(t *testing.T, root string) {
-		writeTreeFile(t, filepath.Join(root, "etc/init.d/keenproxy"), "# KeenProxy Entware service\n", 0755)
+		writeTreeFile(t, filepath.Join(root, "etc/init.d/axui"), "# AxUI Entware service\n", 0755)
 	})
 	reject("service symlink", func(t *testing.T, root string) {
-		replaceWithSymlink(t, filepath.Join(root, "etc/init.d/keenproxy"), "# KeenProxy OpenWrt service\n", 0755)
+		replaceWithSymlink(t, filepath.Join(root, "etc/init.d/axui"), "# AxUI OpenWrt service\n", 0755)
 	})
 	reject("service not executable", func(t *testing.T, root string) {
-		if err := os.Chmod(filepath.Join(root, "etc/init.d/keenproxy"), 0644); err != nil {
+		if err := os.Chmod(filepath.Join(root, "etc/init.d/axui"), 0644); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -345,12 +345,12 @@ func TestManagedSelectionPrefersExistingEntware(t *testing.T) {
 	native, nativeExe, nativeConfig := openWrtTree(t)
 	got := newManagedAt(entware, native, entwareExe, entwareConfig, "amd64", slog.Default())
 	if got == nil || got.platform != "entware" || got.prefix != entware ||
-		got.dir != filepath.Join(entware, "var/lib/keenproxy/updates") {
+		got.dir != filepath.Join(entware, "var/lib/axui/updates") {
 		t.Fatalf("existing Entware installation was not selected: %+v", got)
 	}
 	got = newManagedAt(entware, native, nativeExe, nativeConfig, "mips", slog.Default())
 	if got == nil || got.platform != "openwrt" || got.prefix != native || got.arch != "mipsbe" ||
-		got.dir != filepath.Join(native, "usr/share/keenproxy/updates") {
+		got.dir != filepath.Join(native, "usr/share/axui/updates") {
 		t.Fatalf("native installation was not selected: %+v", got)
 	}
 	if newManagedAt(entware, native, entwareExe, nativeConfig, "arm64", slog.Default()) != nil {
@@ -367,12 +367,12 @@ func TestNativeUpdaterLifecyclePersistsJobAndPlatform(t *testing.T) {
 	if m == nil {
 		t.Fatal("owned native installation was rejected")
 	}
-	if m.dir != filepath.Join(root, "usr/share/keenproxy/updates") ||
-		m.metadata != filepath.Join(root, "usr/share/keenproxy/release") ||
+	if m.dir != filepath.Join(root, "usr/share/axui/updates") ||
+		m.metadata != filepath.Join(root, "usr/share/axui/release") ||
 		m.shell != filepath.Join(root, "bin/sh") {
 		t.Fatalf("native persistent paths were not used: %+v", m)
 	}
-	if _, err := os.Stat(filepath.Join(root, "var/lib/keenproxy/updates")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "var/lib/axui/updates")); !os.IsNotExist(err) {
 		t.Fatal("native lifecycle used var/lib updater state")
 	}
 	if err := os.WriteFile(m.metadata, []byte("current v0.3.0\nvariant micro\n"), 0600); err != nil {
@@ -391,7 +391,7 @@ func TestNativeUpdaterLifecyclePersistsJobAndPlatform(t *testing.T) {
 	gate := filepath.Join(m.dir, "proceed")
 	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0600) })
 	script := []byte(fmt.Sprintf(`
-printf '%%s %%s\n' "$KEENPROXY_PLATFORM" "$KEENPROXY_PREFIX" > '%s.tmp'
+printf '%%s %%s\n' "$AXUI_PLATFORM" "$AXUI_PREFIX" > '%s.tmp'
 mv '%s.tmp' '%s'
 printf '%%s\n' "$*" > '%s'
 [ "$*" = '--version v0.4.0 --expect-current v0.3.0 --expect-variant micro' ] || exit 1
@@ -444,7 +444,7 @@ exit 1
 	if string(args) != "--version v0.4.0 --expect-current v0.3.0 --expect-variant micro\n" {
 		t.Fatalf("installer arguments = %q", args)
 	}
-	if _, err := os.Stat(filepath.Join(root, "var/lib/keenproxy/updates/job")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "var/lib/axui/updates/job")); !os.IsNotExist(err) {
 		t.Fatal("native job state was written under var/lib")
 	}
 }
@@ -452,9 +452,9 @@ exit 1
 func entwareTree(t *testing.T) (root, exe, config string) {
 	t.Helper()
 	root = t.TempDir()
-	exe = filepath.Join(root, "bin/keenproxy")
-	config = filepath.Join(root, "etc/keenproxy/config.yaml")
-	service := filepath.Join(root, "etc/init.d/S99keenproxy")
+	exe = filepath.Join(root, "bin/axui")
+	config = filepath.Join(root, "etc/axui/config.yaml")
+	service := filepath.Join(root, "etc/init.d/S99axui")
 	if err := os.MkdirAll(filepath.Dir(exe), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -473,8 +473,8 @@ func entwareTree(t *testing.T) (root, exe, config string) {
 func openWrtTree(t *testing.T) (root, exe, config string) {
 	t.Helper()
 	root = t.TempDir()
-	exe = filepath.Join(root, "usr/bin/keenproxy")
-	config = filepath.Join(root, "etc/keenproxy/config.yaml")
+	exe = filepath.Join(root, "usr/bin/axui")
+	config = filepath.Join(root, "etc/axui/config.yaml")
 	for _, dir := range []string{
 		filepath.Dir(exe), filepath.Dir(config), filepath.Join(root, "etc/init.d"),
 		filepath.Join(root, "sbin"), filepath.Join(root, "bin"),
@@ -484,7 +484,7 @@ func openWrtTree(t *testing.T) (root, exe, config string) {
 		}
 	}
 	writeTreeFile(t, exe, "", 0755)
-	writeTreeFile(t, filepath.Join(root, "etc/init.d/keenproxy"), "#!/bin/sh /etc/rc.common\n# KeenProxy OpenWrt service\nUSE_PROCD=1\n", 0755)
+	writeTreeFile(t, filepath.Join(root, "etc/init.d/axui"), "#!/bin/sh /etc/rc.common\n# AxUI OpenWrt service\nUSE_PROCD=1\n", 0755)
 	writeTreeFile(t, filepath.Join(root, "etc/openwrt_release"), "DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='23.05.5'\n", 0644)
 	writeTreeFile(t, filepath.Join(root, "sbin/procd"), "", 0755)
 	writeTreeFile(t, filepath.Join(root, "etc/rc.common"), "#!/bin/sh\n", 0755)

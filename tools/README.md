@@ -54,7 +54,7 @@ AEAD throughput excludes packet copying, syscalls, firewall processing and netwo
 ## Service startup
 
 The bootstrap runs the controller installed alongside the daemon, including
-after rollback. Current controllers probe `keenproxy -startup-state-protocol`
+after rollback. Current controllers probe `axui -startup-state-protocol`
 before launch. Protocol `1` requires a startup marker matching the daemon PID:
 `active` means the initial interception apply completed; `management-only`
 means startup is parked and the management API bound successfully. An active

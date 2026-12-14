@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
+	"github.com/n0namenull/axui/internal/geoip"
 )
 
 // MaxGeoIPDatabases bounds configured databases, including built-ins.

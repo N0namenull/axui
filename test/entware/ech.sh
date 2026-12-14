@@ -4,13 +4,13 @@
 # stages only the current candidate and the real cross-architecture feed.
 set -eu
 
-[ -f /.dockerenv ] && [ -f /work/keenproxy-detour-test ] ||
+[ -f /.dockerenv ] && [ -f /work/axui-detour-test ] ||
     { echo 'Run this scenario with make integration-entware KP_ENTWARE_ARCH=amd64' >&2; exit 1; }
 . /work/topology.sh
 
-/work/keenproxy-detour-test -test.list '^TestPlatformNativeECHRouting$' | grep -qx TestPlatformNativeECHRouting
+/work/axui-detour-test -test.list '^TestPlatformNativeECHRouting$' | grep -qx TestPlatformNativeECHRouting
 output=$(KP_PLATFORM_IPTABLES=/opt/sbin/iptables KP_PLATFORM_IPTABLES_RESTORE=/opt/sbin/iptables-restore \
-    /work/keenproxy-detour-test -test.run '^TestPlatformNativeECHRouting$' -test.v 2>&1) || {
+    /work/axui-detour-test -test.run '^TestPlatformNativeECHRouting$' -test.v 2>&1) || {
     printf '%s\n' "$output"
     exit 1
 }

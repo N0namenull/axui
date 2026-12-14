@@ -22,7 +22,7 @@ func TestMicroRegistryVLESS(t *testing.T) {
 		"trojan outbound":      []byte(`{"log":{"disabled":true},"outbounds":[{"type":"trojan","tag":"t","server":"203.0.113.2","server_port":443,"password":"pw"}]}`),
 		"shadowsocks outbound": []byte(`{"log":{"disabled":true},"outbounds":[{"type":"shadowsocks","tag":"ss","server":"203.0.113.3","server_port":8388,"method":"aes-256-gcm","password":"pw"}]}`),
 		"selector outbound":    []byte(`{"log":{"disabled":true},"outbounds":[{"type":"selector","tag":"proxy","outbounds":["direct"]}]}`),
-		"fakeip dns transport": []byte(`{"log":{"disabled":true},"dns":{"servers":[{"type":"keenproxy-fakeip","tag":"mapping","names":["selected.test"]}]}}`),
+		"fakeip dns transport": []byte(`{"log":{"disabled":true},"dns":{"servers":[{"type":"axui-fakeip","tag":"mapping","names":["selected.test"]}]}}`),
 		"xhttp transport":      []byte(`{"log":{"disabled":true},"outbounds":[{"type":"vless","tag":"v","server":"203.0.113.1","server_port":443,"uuid":"b831381d-6324-4d53-ad4f-8cda48b30811","transport":{"type":"xhttp","mode":"packet-up"}}]}`),
 	}
 	for name, config := range rejected {

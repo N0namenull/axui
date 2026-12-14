@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-// Proxy development API requests to keenProxy (default: keenproxy -ui-demo on :8086).
-const target = process.env.KEENPROXY_URL ?? 'http://127.0.0.1:8086'
+// Proxy development API requests to axUI (default: axui -ui-demo on :8086).
+const target = process.env.AXUI_URL ?? 'http://127.0.0.1:8086'
 
 export default defineConfig({
   plugins: [vue()],

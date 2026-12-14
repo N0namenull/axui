@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/geoip"
-	"github.com/ordo-systems/keen-proxy/internal/geoip/geoiptest"
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/geoip"
+	"github.com/n0namenull/axui/internal/geoip/geoiptest"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 func writeGeo(t *testing.T, path string, nets map[string]string) {

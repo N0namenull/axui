@@ -1,6 +1,6 @@
-# Contributing to KeenProxy
+# Contributing to AxUI
 
-KeenProxy welcomes contributors from around the world. Useful contributions include router compatibility reports, reproducible routing tests, protocol integration, accessibility, translations, and clearer documentation.
+AxUI welcomes contributors from around the world. Useful contributions include router compatibility reports, reproducible routing tests, protocol integration, accessibility, translations, and clearer documentation.
 
 ## Start with a reproducible case
 
@@ -70,7 +70,7 @@ Explain the concrete problem and resulting behavior. Include relevant validation
 
 ## Versioning and pull request titles
 
-KeenProxy uses [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`. Choose the bump by the effect on users, including configuration files, API, CLI, installation, and upgrades.
+AxUI uses [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`. Choose the bump by the effect on users, including configuration files, API, CLI, installation, and upgrades.
 
 | Change | Bump after 1.0.0 | Example |
 | --- | --- | --- |

@@ -10,9 +10,9 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/publicip"
-	"github.com/ordo-systems/keen-proxy/internal/subscription"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/publicip"
+	"github.com/n0namenull/axui/internal/subscription"
 )
 
 // ErrPanelAccess reports an operation that needs management credentials rather

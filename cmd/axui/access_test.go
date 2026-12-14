@@ -328,7 +328,7 @@ func TestCLIAccessFlags(t *testing.T) {
 	ruleSets := filepath.Join(dir, "rule-sets")
 
 	t.Run("key", func(t *testing.T) {
-		stdout, stderr, code := runKeenproxy(t, "-key", "-config", cfg, "-rule-sets", ruleSets)
+		stdout, stderr, code := runAxui(t, "-key", "-config", cfg, "-rule-sets", ruleSets)
 		if code != 0 || stderr != "" || stdout != "cli-token\n" {
 			t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 		}
@@ -337,7 +337,7 @@ func TestCLIAccessFlags(t *testing.T) {
 		assertAbsent(t, ruleSets)
 	})
 	t.Run("url", func(t *testing.T) {
-		stdout, stderr, code := runKeenproxy(t, "-url", "-config", cfg, "-rule-sets", ruleSets)
+		stdout, stderr, code := runAxui(t, "-url", "-config", cfg, "-rule-sets", ruleSets)
 		if code != 0 || stderr != "" || stdout != "http://192.0.2.9:8086\n" {
 			t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 		}
@@ -350,7 +350,7 @@ func TestCLIAccessFlags(t *testing.T) {
 		if err := os.WriteFile(tlsPath, []byte(config), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		stdout, stderr, code := runKeenproxy(t, "-url", "-config", tlsPath)
+		stdout, stderr, code := runAxui(t, "-url", "-config", tlsPath)
 		if code != 0 || stderr != "" || stdout != "https://192.0.2.9:8086\n" {
 			t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 		}
@@ -364,7 +364,7 @@ func TestCLIAccessFlags(t *testing.T) {
 		if err := os.WriteFile(tlsPath, []byte(config), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		stdout, stderr, code := runKeenproxy(t, "-url", "-config", tlsPath)
+		stdout, stderr, code := runAxui(t, "-url", "-config", tlsPath)
 		if code == 0 || stdout != "" || !strings.Contains(stderr, "api.tls_cert_file and api.tls_key_file must be set together") ||
 			strings.Contains(stderr, privateValue) || strings.Contains(stderr, "/tmp/key.pem") {
 			t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
@@ -374,7 +374,7 @@ func TestCLIAccessFlags(t *testing.T) {
 		missing := filepath.Join(dir, "absent.token")
 		missingCfg := filepath.Join(dir, "missing.yaml")
 		writeAccessConfig(t, missingCfg, "192.0.2.9:8086", missing, "br0")
-		stdout, stderr, code := runKeenproxy(t, "-key", "-config", missingCfg, "-rule-sets", ruleSets)
+		stdout, stderr, code := runAxui(t, "-key", "-config", missingCfg, "-rule-sets", ruleSets)
 		if code == 0 || stdout != "" || stderr == "" {
 			t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 		}
@@ -384,7 +384,7 @@ func TestCLIAccessFlags(t *testing.T) {
 	t.Run("port 0", func(t *testing.T) {
 		portCfg := filepath.Join(dir, "port0.yaml")
 		writeAccessConfig(t, portCfg, "192.0.2.9:0", tokenPath, "br0")
-		stdout, stderr, code := runKeenproxy(t, "-url", "-config", portCfg)
+		stdout, stderr, code := runAxui(t, "-url", "-config", portCfg)
 		if code == 0 || stdout != "" || !strings.Contains(stderr, "port is 0") {
 			t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 		}
@@ -395,7 +395,7 @@ func TestCLIAccessFlags(t *testing.T) {
 		{"-url", "-ui-demo", "-config", cfg},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			stdout, stderr, code := runKeenproxy(t, args...)
+			stdout, stderr, code := runAxui(t, args...)
 			if code == 0 || stdout != "" || stderr == "" {
 				t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)
 			}
@@ -408,14 +408,14 @@ func TestCLIAccessFlags(t *testing.T) {
 	}
 }
 
-// TestKeenproxyMain is the subprocess entry for CLI flag tests. The parent
-// process does not set KEENPROXY_RUN_MAIN, so this test is a no-op there.
-func TestKeenproxyMain(t *testing.T) {
-	if os.Getenv("KEENPROXY_RUN_MAIN") != "1" {
+// TestAxuiMain is the subprocess entry for CLI flag tests. The parent
+// process does not set AXUI_RUN_MAIN, so this test is a no-op there.
+func TestAxuiMain(t *testing.T) {
+	if os.Getenv("AXUI_RUN_MAIN") != "1" {
 		return
 	}
 	args := argsAfterDoubleDash(os.Args)
-	os.Args = append([]string{"keenproxy"}, args...)
+	os.Args = append([]string{"axui"}, args...)
 	flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	main()
 	os.Exit(0)
@@ -435,7 +435,7 @@ func TestLegacyLoopbackIngressDisclosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	ruleSets := filepath.Join(dir, "rule-sets")
-	stdout, stderr, code := runKeenproxy(t, "-key", "-config", cfg, "-rule-sets", ruleSets)
+	stdout, stderr, code := runAxui(t, "-key", "-config", cfg, "-rule-sets", ruleSets)
 	if code != 0 || stderr != "" || stdout != raw {
 		t.Fatalf("key: code %d stdout %q stderr %q", code, stdout, stderr)
 	}
@@ -454,7 +454,7 @@ func TestLegacyLoopbackIngressDisclosure(t *testing.T) {
 	if _, err := net.InterfaceByName("lo"); err != nil {
 		t.Skip("host has no lo interface name")
 	}
-	stdout, stderr, code = runKeenproxy(t, "-url", "-config", cfg, "-rule-sets", ruleSets)
+	stdout, stderr, code = runAxui(t, "-url", "-config", cfg, "-rule-sets", ruleSets)
 	if code != 0 || stderr != "" || stdout != "http://127.0.0.1:9090\n" {
 		t.Fatalf("url: code %d stdout %q stderr %q", code, stdout, stderr)
 	}
@@ -470,13 +470,13 @@ func writeAccessConfig(t *testing.T, path, listen, tokenFile, iface string) {
 	}
 }
 
-func runKeenproxy(t *testing.T, args ...string) (string, string, int) {
+func runAxui(t *testing.T, args ...string) (string, string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmdArgs := append([]string{"-test.run=^TestKeenproxyMain$", "--"}, args...)
+	cmdArgs := append([]string{"-test.run=^TestAxuiMain$", "--"}, args...)
 	cmd := exec.CommandContext(ctx, os.Args[0], cmdArgs...)
-	cmd.Env = append(os.Environ(), "KEENPROXY_RUN_MAIN=1")
+	cmd.Env = append(os.Environ(), "AXUI_RUN_MAIN=1")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

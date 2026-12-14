@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/devices"
+	"github.com/n0namenull/axui/internal/devices"
 )
 
 // cachedDeviceName expires observations and prevents reuse after an address change.

@@ -17,11 +17,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ordo-systems/keen-proxy/internal/devices"
-	"github.com/ordo-systems/keen-proxy/internal/fakeip"
-	"github.com/ordo-systems/keen-proxy/internal/microgeo"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/netfilter"
+	"github.com/n0namenull/axui/internal/devices"
+	"github.com/n0namenull/axui/internal/fakeip"
+	"github.com/n0namenull/axui/internal/microgeo"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/netfilter"
 )
 
 const (
@@ -62,7 +62,7 @@ type Input struct {
 	NativeRuleSetDir string
 	// Geo contains the verified selections prepared from immutable Micro snapshots.
 	Geo *microgeo.Rules
-	// Micro selects the keenproxy_micro build variant: exactly one standalone
+	// Micro selects the axui_micro build variant: exactly one standalone
 	// VLESS TCP link may exist, and a disabled standalone profile compiles a
 	// block outbound under its own ID instead of a failover selector over a
 	// missing chain, so routing never leaks to direct.
@@ -615,7 +615,7 @@ func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []po
 		// Before sniffing, only an already recovered FakeIP destination has a
 		// domain on these IP-only inbounds. Keep it authoritative over outer SNI.
 		rules = []obj{
-			{"inbound": sniffIn, "domain_regex": ".+", "action": "resolve", "server": "keenproxy-real", "strategy": "ipv4_only", "disable_cache": true},
+			{"inbound": sniffIn, "domain_regex": ".+", "action": "resolve", "server": "axui-real", "strategy": "ipv4_only", "disable_cache": true},
 			{"type": "logical", "mode": "and", "rules": []obj{{"inbound": sniffIn}, {"domain_regex": ".+", "invert": true}}, "action": "sniff"},
 		}
 	}
@@ -644,10 +644,10 @@ func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []po
 		"route":     route,
 	}
 	if len(fakeIPNames) != 0 {
-		cfg["dns"] = obj{"final": "keenproxy-local", "servers": []obj{
-			{"type": "local", "tag": "keenproxy-local"},
-			{"type": fakeip.ResolveTransport, "tag": "keenproxy-real"},
-			{"type": fakeip.MappingTransport, "tag": "keenproxy-mapping", "names": fakeIPNames},
+		cfg["dns"] = obj{"final": "axui-local", "servers": []obj{
+			{"type": "local", "tag": "axui-local"},
+			{"type": fakeip.ResolveTransport, "tag": "axui-real"},
+			{"type": fakeip.MappingTransport, "tag": "axui-mapping", "names": fakeIPNames},
 		}}
 	}
 	if len(conns.endpoints) > 0 {

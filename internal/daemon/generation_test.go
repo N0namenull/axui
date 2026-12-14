@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 // pauseDomainContext holds refresh immediately after it reads the applied policy.

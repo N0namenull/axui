@@ -45,7 +45,7 @@ class GenerateSbomTest(unittest.TestCase):
                        env=dict(os.environ, GIT_COMMITTER_DATE='2026-01-02T03:04:05+02:00'))
         self.dist = self.root / 'dist'
         self.dist.mkdir()
-        for name in ('keenproxy-micro-linux-amd64', 'keenproxy-micro-linux-test'):
+        for name in ('axui-micro-linux-amd64', 'axui-micro-linux-test'):
             (self.dist / name).write_text(name + '\n')
         self.syft = self.root / 'syft'
         self.syft.write_text(FAKE_SYFT)
@@ -69,14 +69,14 @@ class GenerateSbomTest(unittest.TestCase):
                                 capture_output=True, text=True).stdout.strip()
         self.assertEqual(document['creationInfo']['created'], '2026-01-02T01:04:05Z')
         self.assertRegex(document['documentNamespace'],
-                         rf'^https://spdx\.org/spdxdocs/keenproxy-v1\.2\.3-{commit}-[0-9a-f]{{64}}$')
+                         rf'^https://spdx\.org/spdxdocs/axui-v1\.2\.3-{commit}-[0-9a-f]{{64}}$')
         self.assertEqual({package['name'] for package in document['packages']},
-                         {'keenproxy-micro-linux-amd64'})
+                         {'axui-micro-linux-amd64'})
 
-        (self.dist / 'keenproxy-micro-linux-amd64').rename(self.dist / 'keenproxy-micro-linux-arm64')
+        (self.dist / 'axui-micro-linux-amd64').rename(self.dist / 'axui-micro-linux-arm64')
         changed = json.loads(self.generate('changed.json').read_text())
         self.assertEqual({package['name'] for package in changed['packages']},
-                         {'keenproxy-micro-linux-arm64'})
+                         {'axui-micro-linux-arm64'})
         self.assertNotEqual(changed['documentNamespace'], document['documentNamespace'])
 
     def test_missing_binaries_fail(self):

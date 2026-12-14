@@ -1,14 +1,14 @@
 # Third-party software and data
 
-KeenProxy's GPL-3.0-only declaration applies to its original code. Dependencies, separately installed executables, and imported data retain their own terms. This file records important distinctions; it is not an exhaustive license-compatibility certification.
+AxUI's GPL-3.0-only declaration applies to its original code. Dependencies, separately installed executables, and imported data retain their own terms. This file records important distinctions; it is not an exhaustive license-compatibility certification.
 
 ## Software dependencies
 
 - **sing-box**: embedded engine from [SagerNet](https://github.com/SagerNet/sing-box), licensed under GPL-3.0-or-later by its upstream copyright holders. The pinned upstream file also contains an additional naming/association notice. Its complete notice is preserved in [LICENSES/sing-box.txt](LICENSES/sing-box.txt); retain it and account for the combined distribution when shipping binaries. This description does not certify all compatibility questions.
-- **sing-box-lx and dependency forks**: this experimental build embeds [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) v1.14.4-lx.37 instead of the official engine. Root `go.mod` pins its corresponding WireGuard/AWG, sing-tun, gVisor and uTLS forks through versioned replacements; `go.sum` records their checksums. No Git submodules or local-path replacements are required. The sing-box notice above remains applicable; each dependency retains its own license. Source archives retain the module manifests for fetching the exact dependencies. The official [amneziawg-go/v3](https://github.com/amnezia-vpn/amneziawg-go) module is used by interoperability tests, not linked into the KeenProxy executable.
+- **sing-box-lx and dependency forks**: this experimental build embeds [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) v1.14.4-lx.37 instead of the official engine. Root `go.mod` pins its corresponding WireGuard/AWG, sing-tun, gVisor and uTLS forks through versioned replacements; `go.sum` records their checksums. No Git submodules or local-path replacements are required. The sing-box notice above remains applicable; each dependency retains its own license. Source archives retain the module manifests for fetching the exact dependencies. The official [amneziawg-go/v3](https://github.com/amnezia-vpn/amneziawg-go) module is used by interoperability tests, not linked into the AxUI executable.
 - **Other Go modules**: versions are recorded in `go.mod` and `go.sum`, including separate modules under `tools/`. Consult each upstream license and preserve required notices in source/binary distributions.
 - **Frontend dependencies**: versions are recorded in `web/package.json` and `web/package-lock.json`. Their upstream licenses and notices still apply to the embedded compiled frontend.
-- **TrustTunnel protocol**: provided by the embedded sing-box-lx implementation. KeenProxy no longer downloads or launches the separate TrustTunnelClient executable. Previously installed copies retain their own licenses and are not removed by this installer.
+- **TrustTunnel protocol**: provided by the embedded sing-box-lx implementation. AxUI no longer downloads or launches the separate TrustTunnelClient executable. Previously installed copies retain their own licenses and are not removed by this installer.
 
 ## Country databases
 
@@ -28,6 +28,6 @@ Custom databases added by URL or local file have their own terms.
 
 ## Domain presets and filter lists
 
-The bundled catalog comes from [KeenProxy Presets](https://github.com/ordo-systems/keenproxy-presets/releases). See the [pinned version](internal/catalog/presets.version), [source attribution](PRESET_SOURCES.md), and [license texts](LICENSES/presets/).
+The bundled catalog comes from the pinned KeenProxy Presets dataset. The upstream catalog was published as [KeenProxy Presets](https://github.com/ordo-systems/keenproxy-presets/releases); this project no longer depends on that repository. See the [pinned version](internal/catalog/presets.version), [source attribution](PRESET_SOURCES.md), and [license texts](LICENSES/presets/).
 
 DNS blocklists are fetched from separately configured providers. Each provider's license and attribution requirements apply to its content. The ability to download a list is not a license grant.

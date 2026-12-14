@@ -1,25 +1,19 @@
-<img src="docs/assets/logo.png" alt="KeenProxy logo" width="128" align="middle">&nbsp;&nbsp;<img src="docs/assets/ordo-systems-logo.png" alt="Ordo Systems" width="160" align="middle">
+<img src="docs/assets/logo.png" alt="AxUI logo" width="128" align="middle">
 
-# KeenProxy
-
-<a href="https://boosty.to/ordosystems/donate"><img src="https://img.shields.io/badge/Boosty-Support%20KeenProxy-A63D14?style=for-the-badge&amp;logo=boosty&amp;logoColor=white&amp;labelColor=272B30" alt="Support KeenProxy on Boosty" width="320"></a>
+# AxUI
 
 [Russian](docs/ru/readme-ru.md)
 
-[![CI](https://github.com/ordo-systems/keen-proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/ordo-systems/keen-proxy/actions/workflows/ci.yml)
-[![Go coverage on main](https://codecov.io/gh/ordo-systems/keen-proxy/branch/main/graph/badge.svg)](https://app.codecov.io/gh/ordo-systems/keen-proxy)
+[![CI](https://github.com/n0namenull/axui/actions/workflows/ci.yml/badge.svg)](https://github.com/n0namenull/axui/actions/workflows/ci.yml)
 
-Selective traffic routing for Keenetic/Netcraze routers running Entware and for native OpenWrt. KeenProxy embeds [sing-box-lx](https://github.com/Leadaxe/sing-box-lx) and provides a Vue web panel.
+Selective traffic routing for Keenetic/Netcraze routers running Entware and for native OpenWrt. AxUI embeds [sing-box-lx](https://github.com/Leadaxe/sing-box-lx) and provides a Vue web panel.
 
-KeenProxy chooses which devices, domains, IP ranges and UDP ports use one VLESS tunnel, connect directly or are blocked. The panel shows bounded router telemetry and edits the shared configuration draft. Release installation and rollback use the command line. Router compatibility depends on firmware and kernel modules. The project is experimental.
+AxUI chooses which devices, domains, IP ranges and UDP ports use one VLESS tunnel, connect directly or are blocked. The panel shows bounded router telemetry and edits the shared configuration draft. Release installation and rollback use the command line. Router compatibility depends on firmware and kernel modules. The project is experimental.
 
-KeenProxy Micro is designed for Keenetic/Netcraze and OpenWrt routers with **128 MiB of total RAM**. It supports one VLESS connection. A Linux CI gate checks the daemon against **64 MiB RSS and lifetime peak** in a 128 MiB container without swap under a fixed workload; it does not certify individual routers or firmware. Leave headroom for the router's other services. Builds target x86-64, 32-bit x86 with SSE2, ARM32, ARM64, and both MIPS byte orders. [Router requirements](docs/en/getting-started.md#memory-requirements)
-
-![KeenProxy Micro panel overview with synthetic demo data](docs/assets/screenshots/readme-overview.png)
-
+AxUI Micro is designed for Keenetic/Netcraze and OpenWrt routers with **128 MiB of total RAM**. It supports one VLESS connection. A Linux CI gate checks the daemon against **64 MiB RSS and lifetime peak** in a 128 MiB container without swap under a fixed workload; it does not certify individual routers or firmware. Leave headroom for the router's other services. Builds target x86-64, 32-bit x86 with SSE2, ARM32, ARM64, and both MIPS byte orders. [Router requirements](docs/en/getting-started.md#memory-requirements)
 ## Documentation
 
-- [English documentation](https://ordo-systems.github.io/keen-proxy/) · [Russian documentation](https://ordo-systems.github.io/keen-proxy/ru/)
+- [English documentation](https://n0namenull.github.io/axui/) · [Russian documentation](https://n0namenull.github.io/axui/ru/)
 
 ## What works today
 
@@ -73,7 +67,7 @@ npm ci
 npm run dev
 ```
 
-The development server proxies `/api` to `http://127.0.0.1:8086`. Set `KEENPROXY_URL` to use a different local backend.
+The development server proxies `/api` to `http://127.0.0.1:8086`. Set `AXUI_URL` to use a different local backend.
 
 ```sh
 make build               # Host binary with the embedded UI
@@ -96,12 +90,12 @@ The managed installation paths are:
 
 | Item | Entware | Native OpenWrt |
 | --- | --- | --- |
-| Binary | `/opt/bin/keenproxy` | `/usr/bin/keenproxy` |
-| Configuration | `/opt/etc/keenproxy/config.yaml` | `/etc/keenproxy/config.yaml` |
-| API token on a clean install | `/opt/etc/keenproxy/token` | `/etc/keenproxy/token` |
-| Rule sets and derived state | `/opt/var/lib/keenproxy/` | `/var/lib/keenproxy/` |
-| Service | `/opt/etc/init.d/S99keenproxy` | `/etc/init.d/keenproxy` (procd) |
-| Release record and updater settings | `/opt/share/keenproxy/` and `/opt/var/lib/keenproxy/updates/` | `/usr/share/keenproxy/` |
+| Binary | `/opt/bin/axui` | `/usr/bin/axui` |
+| Configuration | `/opt/etc/axui/config.yaml` | `/etc/axui/config.yaml` |
+| API token on a clean install | `/opt/etc/axui/token` | `/etc/axui/token` |
+| Rule sets and derived state | `/opt/var/lib/axui/` | `/var/lib/axui/` |
+| Service | `/opt/etc/init.d/S99axui` | `/etc/init.d/axui` (procd) |
+| Release record and updater settings | `/opt/share/axui/` and `/opt/var/lib/axui/updates/` | `/usr/share/axui/` |
 
 OpenWrt `/var` is normally volatile; configuration and update preferences use persistent paths. The native starter configuration selects `br-lan`; change it if your LAN bridge has another name. Existing configuration is never rewritten to select a different bridge.
 
@@ -109,44 +103,44 @@ On a prepared Entware router, install `curl` and a CA bundle if needed. Run thes
 
 ```sh
 opkg update && opkg install curl ca-bundle ca-certificates
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
 ```
 
-The bootstrap defaults to GitHub's latest published stable release, selects the `keenproxy-micro-linux-<arch>` asset for one of the six release architectures, and verifies release files against `SHA256SUMS`. Older releases that only carry `keenproxy-lite-linux-*` assets are rejected before the working installation is replaced. On Entware it installs missing `iptables` tools and registers and starts `/opt/etc/init.d/S99keenproxy`. The first start enables LAN DNS interception even with an empty routing policy. Stop any competing interceptor first.
+The bootstrap defaults to GitHub's latest published stable release, selects the `axui-micro-linux-<arch>` asset for one of the six release architectures, and verifies release files against `SHA256SUMS`. Older releases that only carry `axui-lite-linux-*` assets are rejected before the working installation is replaced. On Entware it installs missing `iptables` tools and registers and starts `/opt/etc/init.d/S99axui`. The first start enables LAN DNS interception even with an empty routing policy. Stop any competing interceptor first.
 
-After successful installation or command-line update, the bootstrap prints the panel URL when available. Run `keenproxy --url` to display it again and `keenproxy --key` to print the current login token from the configured token file. These commands do not start the service or generate a token; use `--config /path/to/config.yaml` for a non-default configuration. Keep token output private. See [panel access](docs/en/user-guide.md#access-the-panel).
+After successful installation or command-line update, the bootstrap prints the panel URL when available. Run `axui --url` to display it again and `axui --key` to print the current login token from the configured token file. These commands do not start the service or generate a token; use `--config /path/to/config.yaml` for a non-default configuration. Keep token output private. See [panel access](docs/en/user-guide.md#access-the-panel).
 
 Run the same command again to update. Existing configuration and tokens are preserved. Select a specific published release with `--version`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
-Replace `vX.Y.Z` with a real release tag. The release must contain the binary, `install.sh`, `S99keenproxy`, and `SHA256SUMS`. If assets are still publishing, retry when they are available. Check or stop the service with `/opt/etc/init.d/S99keenproxy status` or `/opt/etc/init.d/S99keenproxy stop`.
+Replace `vX.Y.Z` with a real release tag. The release must contain the binary, `install.sh`, `S99axui`, and `SHA256SUMS`. If assets are still publishing, retry when they are available. Check or stop the service with `/opt/etc/init.d/S99axui status` or `/opt/etc/init.d/S99axui stop`.
 
-For **native OpenWrt without Entware**, install `curl` and CA certificates if they are missing, then run the bootstrap with `/bin/sh`; see the [native installation guide](docs/en/getting-started.md#native-openwrt-installation). It installs `/usr/bin/keenproxy`, enables `/etc/init.d/keenproxy` under procd, and supports command-line updates on all six release architectures. On install or update, a missing `flock` is installed from the configured feeds before downloading the release. On native OpenWrt the bootstrap also installs missing userspace firewall packages from the firmware's feeds: `iptables-nft`, `iptables-mod-tproxy` when the verified plan uses UDP TPROXY and support is missing, and `kmod-nft-nat` when NAT support is missing for an nft-based iptables. Package names follow the OpenWrt 24.10/25.12 family. The bootstrap preserves an existing iptables backend, does not change firewall4 configuration, and does not modify Entware. Firewall packages are added after candidate validation and before taking the service lock or stopping a running service. A package failure replaces nothing. Rollback and uninstall leave installed packages in place.
+For **native OpenWrt without Entware**, install `curl` and CA certificates if they are missing, then run the bootstrap with `/bin/sh`; see the [native installation guide](docs/en/getting-started.md#native-openwrt-installation). It installs `/usr/bin/axui`, enables `/etc/init.d/axui` under procd, and supports command-line updates on all six release architectures. On install or update, a missing `flock` is installed from the configured feeds before downloading the release. On native OpenWrt the bootstrap also installs missing userspace firewall packages from the firmware's feeds: `iptables-nft`, `iptables-mod-tproxy` when the verified plan uses UDP TPROXY and support is missing, and `kmod-nft-nat` when NAT support is missing for an nft-based iptables. Package names follow the OpenWrt 24.10/25.12 family. The bootstrap preserves an existing iptables backend, does not change firewall4 configuration, and does not modify Entware. Firewall packages are added after candidate validation and before taking the service lock or stopping a running service. A package failure replaces nothing. Rollback and uninstall leave installed packages in place.
 
-Native releases must also contain the checksummed `keenproxy.openwrt` service asset. A release predating that asset cannot be installed or selected as a native rollback target.
+Native releases must also contain the checksummed `axui.openwrt` service asset. A release predating that asset cannot be installed or selected as a native rollback target.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | KEENPROXY_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
-Use `keenproxy --key -config /etc/keenproxy/config.yaml` and `keenproxy --url -config /etc/keenproxy/config.yaml` for native configuration; the standalone CLI's default configuration path remains the Entware path. Service commands are `/etc/init.d/keenproxy status`, `start`, `stop`, and `restart`. To uninstall, rerun the native command with `/bin/sh -s -- --uninstall`; settings, tokens, and updater preferences are retained. Existing managed Entware installations on OpenWrt are not automatically migrated.
+Use `axui --key -config /etc/axui/config.yaml` and `axui --url -config /etc/axui/config.yaml` for native configuration; the standalone CLI's default configuration path remains the Entware path. Service commands are `/etc/init.d/axui status`, `start`, `stop`, and `restart`. To uninstall, rerun the native command with `/bin/sh -s -- --uninstall`; settings, tokens, and updater preferences are retained. Existing managed Entware installations on OpenWrt are not automatically migrated.
 
 To remove an installation managed by the bootstrap:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ordo-systems/keen-proxy/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
-This stops KeenProxy and removes its binary and Entware init script. It keeps the configuration, API token, logs, rule sets, and any previously installed external clients. Reinstall with the regular install command to reuse the saved settings.
+This stops AxUI and removes its binary and Entware init script. It keeps the configuration, API token, logs, rule sets, and any previously installed external clients. Reinstall with the regular install command to reuse the saved settings.
 
 For offline or manual setup, `tools/install.sh` copies a supplied executable. It preserves configuration and leaves service setup to the operator. After copying the binary and installer to the router, run:
 
 ```sh
 /opt/bin/sh /opt/tmp/install.sh \
-  --binary /opt/tmp/keenproxy-micro-linux-arm64
+  --binary /opt/tmp/axui-micro-linux-arm64
 ```
 
 Review the installer before using it. `--without-trusttunnel` remains accepted at the installer boundary for existing updater binaries; new commands do not need it.
@@ -154,7 +148,7 @@ Review the installer before using it. `--without-trusttunnel` remains accepted a
 Enabling interception changes live LAN traffic. Back up the router configuration, retain SSH access and a tested recovery path, and avoid running competing DNS/interception tools simultaneously. Even with no selected clients, the DNS frontend intercepts LAN port 53 when enabled. Inspect a candidate configuration before starting:
 
 ```sh
-./bin/keenproxy -dry-run -config /path/to/config.yaml
+./bin/axui -dry-run -config /path/to/config.yaml
 ```
 
 By default, dry run prints the firewall plan, which can include local addresses. Add `-show-sensitive` to inspect the generated engine settings and rule sets. This expanded output can contain connection secrets; do not share it.
@@ -189,6 +183,6 @@ Internal work reports and local agent memories are intentionally excluded from t
 
 ## License and acknowledgements
 
-KeenProxy's original source code is licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [LICENSE](LICENSE) for the complete terms. You may use, study, modify, and redistribute it under those terms; distributions must preserve applicable notices and satisfy the license's corresponding-source requirements. The software comes without warranty.
+AxUI's original source code is licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [LICENSE](LICENSE) for the complete terms. You may use, study, modify, and redistribute it under those terms; distributions must preserve applicable notices and satisfy the license's corresponding-source requirements. The software comes without warranty.
 
 Third-party software retains its own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). In particular, sing-box is GPL-3.0-or-later.

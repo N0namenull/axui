@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/ordo-systems/keen-proxy/internal/compile"
-	"github.com/ordo-systems/keen-proxy/internal/engine"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/subscription"
+	"github.com/n0namenull/axui/internal/compile"
+	"github.com/n0namenull/axui/internal/engine"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/subscription"
 )
 
 // validateEngineProfiles checks profile fields and constructs engine options without starting it.

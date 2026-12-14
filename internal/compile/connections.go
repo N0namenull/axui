@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ordo-systems/keen-proxy/internal/awg"
-	"github.com/ordo-systems/keen-proxy/internal/links"
-	"github.com/ordo-systems/keen-proxy/internal/model"
-	"github.com/ordo-systems/keen-proxy/internal/subscription"
+	"github.com/n0namenull/axui/internal/awg"
+	"github.com/n0namenull/axui/internal/links"
+	"github.com/n0namenull/axui/internal/model"
+	"github.com/n0namenull/axui/internal/subscription"
 )
 
 // ErrSubscriptionProfile identifies a rejected downloaded profile without exposing its contents.
@@ -164,7 +164,7 @@ func connectionGraph(c *model.Config, validateTransport bool) (connOut, error) {
 					usedTags[other.ID] = true
 				}
 			}
-			baseTag := "keenproxy-subscription-egress-" + cn.ID
+			baseTag := "axui-subscription-egress-" + cn.ID
 			tag := baseTag
 			for i := 1; usedTags[tag]; i++ {
 				tag = baseTag + "-" + strconv.Itoa(i)

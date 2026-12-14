@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ordo-systems/keen-proxy/internal/model"
+	"github.com/n0namenull/axui/internal/model"
 )
 
 func TestCheckRetainsCommandFailure(t *testing.T) {
@@ -47,7 +47,7 @@ func TestCheckRetainsCommandFailure(t *testing.T) {
 			if got == nil {
 				t.Fatal("failed command reported healthy")
 			}
-			if got.Table != "nat" || got.Chain != "PREROUTING" || got.Target != "KEENPROXY_TCP" || got.ExitCode != tc.code || got.Reason != tc.reason {
+			if got.Table != "nat" || got.Chain != "PREROUTING" || got.Target != "AXUI_TCP" || got.ExitCode != tc.code || got.Reason != tc.reason {
 				t.Fatalf("failure context = %+v", got)
 			}
 			if got.Error == "" {
