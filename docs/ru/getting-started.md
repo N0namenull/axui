@@ -34,7 +34,7 @@ command -v opkg || command -v apk
 Затем выполните от имени root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
 Установщик размещает `/usr/bin/axui`, включает автозапуск `/etc/init.d/axui` через procd и запускает службу. Контрольные суммы и конфигурация проверяются до замены работающей версии. Затем на нативном OpenWrt установщик ставит недостающие пакеты межсетевого экрана — всё ещё до захвата блокировки службы и до её остановки; если установка пакетов не удалась, ничего не заменяется. После установки он ещё раз проверяет поддержку TPROXY, если план использует перехват UDP, и останавливается до замены файлов, если инструменты всё ещё недоступны. Установленные пакеты не откатываются: если на следующем шаге произойдёт ошибка и предыдущие файлы и служба будут восстановлены, пакеты останутся. Bootstrap из более старого релиза может не уметь ставить пакеты; если он останавливается из-за отсутствия утилит межсетевого экрана, запустите актуальный bootstrap из командной строки. При ошибке запуска восстанавливаются предыдущие файлы и служба.
@@ -123,7 +123,7 @@ opkg update && opkg install curl ca-bundle ca-certificates
 Перед установкой остановите другие службы, которые перехватывают трафик или DNS. При запуске AxUI начинает перехватывать DNS локальной сети даже с начальной конфигурацией. Запустите скрипт из `main`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh
 ```
 
 По умолчанию bootstrap устанавливает последний опубликованный стабильный релиз GitHub, а не версию, которая ещё готовится в `main`. Он определяет архитектуру, выбирает артефакт `axui-micro-linux-<arch>`, сверяет файлы с `SHA256SUMS`, устанавливает недостающие утилиты `iptables` из Entware, при необходимости создаёт начальную конфигурацию, регистрирует и запускает `S99axui`. Более старые релизы, которые содержат только артефакты `axui-lite-linux-*`, отклоняются до замены работающей установки. После установки или обновления из командной строки установщик выводит адрес панели, если сборка может его определить. Чтобы получить текущий токен, выполните `axui --key` в оболочке Entware; установщик не печатает токен автоматически. См. [доступ к панели](user-guide.md#access-the-panel).
@@ -139,7 +139,7 @@ curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstra
 Чтобы выбрать версию, замените `vX.Y.Z` на опубликованный тег. Релизы без артефакта Micro и сохранённые конфигурации с неподдерживаемыми функциями отклоняются до замены работающей установки.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
 Дождитесь появления файлов установщика и контрольных сумм в релизе. Если они ещё публикуются, повторите команду позже. Для управления службой используйте `/opt/etc/init.d/S99axui` с командой `status`, `start`, `stop` или `restart`. Инструкции для ручной установки есть в корневом README. [Справка по установке](https://github.com/n0namenull/axui#configuration-and-router-installation)
@@ -189,7 +189,7 @@ gh attestation verify axui-micro-linux-arm64 --repo n0namenull/axui \
 Выполните в оболочке Entware от имени root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 Если скрипт сохранён локально, `/opt/bin/sh ./bootstrap.sh --uninstall` работает без сети и не ставит пакеты. Если `flock` нет, удаление использует старый способ блокировки и не снимает уже имеющиеся блокировки установщика или службы.

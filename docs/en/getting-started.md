@@ -34,7 +34,7 @@ This checks the architecture, free space, available memory, procd, and the HTTPS
 Then run as root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
 The bootstrap installs `/usr/bin/axui`, enables `/etc/init.d/axui` for boot through procd, and starts the service. It verifies checksums and validates the configuration before replacing a running version. On native OpenWrt it then installs any missing firewall packages, still before it takes the service lock or stops a running service; if package installation fails, nothing is replaced. After that, it verifies TPROXY support again when the plan uses UDP interception and stops before replacing anything if the tools are still unavailable. Packages installed by a run are not rolled back: if a later step fails and the previous files and service are restored, those packages remain installed. A bootstrap shipped with an older release may not install packages; if it stops because firewall tools are missing, rerun the current command-line bootstrap. A failed startup triggers restoration of the previous files and service. Micro embeds VLESS; no external helper is needed.
@@ -123,7 +123,7 @@ On install or update, the bootstrap uses `flock` from the shell environment, inc
 Stop competing traffic or DNS interception services before installation. AxUI begins intercepting LAN DNS when the daemon starts, including with the starter configuration. Run the bootstrap from `main`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh
 ```
 
 By default, the bootstrap installs GitHub's latest published stable release, not a version still being prepared on `main`. It detects the CPU, selects the `axui-micro-linux-<arch>` asset, verifies the release files against `SHA256SUMS`, installs missing Entware `iptables` tools, creates a starter configuration if needed, and registers and starts `S99axui`. Older releases that only carry `axui-lite-linux-*` assets are rejected before the working installation is replaced. After installation and command-line updates, the installer prints the panel URL when the binary can determine it. Run `axui --key` in the router's Entware shell to display the current token; the installer never prints it automatically. See [panel access](user-guide.md#access-the-panel).
@@ -139,7 +139,7 @@ For releases from `v0.10.2`, the installer can retry once with the selected rele
 To choose a release, replace `vX.Y.Z` with a published tag. Releases without the Micro asset and saved configurations that request unsupported features are rejected before the working installation is replaced.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
 The tag must have installer assets and checksums attached. If publication is still in progress, wait for the assets and rerun the command. Service commands are `status`, `start`, `stop`, and `restart` on `/opt/etc/init.d/S99axui`. See the root README for manual installation. [Installation reference](https://github.com/n0namenull/axui#configuration-and-router-installation)
@@ -189,7 +189,7 @@ Before starting a manually configured installation, run `axui --dry-run --config
 Run from the Entware root shell:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 With a local copy of the script, `/opt/bin/sh ./bootstrap.sh --uninstall` needs no network and installs no packages. If `flock` is absent, offline uninstall uses the older locking method and does not reclaim any existing installer or service lock.
