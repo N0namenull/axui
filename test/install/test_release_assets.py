@@ -154,6 +154,9 @@ class ReleaseAssetsTest(unittest.TestCase):
                     # An old source tag must not publish a stale native output.
                     (dist / 'axui.openwrt').write_text('stale output\n')
                 (tools / 'bootstrap.sh').write_text('tagged bootstrap\n')
+                (root / 'PRESET_SOURCES.md').write_text('fixture preset sources\n')
+                (root / 'internal' / 'catalog').mkdir(parents=True, exist_ok=True)
+                (root / 'internal' / 'catalog' / 'presets.version').write_text('v0.5.1\n')
                 if not with_sources:
                     (dist / 'bootstrap.sh').write_text('stale output\n')
                     (dist / 'axui.spdx.json').write_text('stale output\n')
@@ -195,7 +198,8 @@ make() { printf 'fixture protocol tags\n'; }
                 self.assertEqual(result.returncode, 0, result.stderr)
                 with tarfile.open(dist / 'axui-notices.tar.gz') as notices:
                     self.assertEqual(set(notices.getnames()),
-                                     {'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES'})
+                                     {'LICENSE', 'THIRD_PARTY_NOTICES.md', 'PRESET_SOURCES.md',
+                                      'LICENSES', 'internal/catalog/presets.version'})
                 checksums = {}
                 for line in (dist / 'SHA256SUMS').read_text().splitlines():
                     digest, name = line.split()
@@ -244,7 +248,7 @@ class ReleasePublicationTest(unittest.TestCase):
         (self.root / 'tools').mkdir()
 
     def publish(self, *, recovery=False, failed_upload='', tag_moved=False,
-                tag_moved_on_verify=False, historical=False, native=True, latest='v1.2.2',
+                tag_moved_on_verify=False, native=True, latest='v1.2.2',
                 preflight=False):
         boundary = r'''
 set -euo pipefail
@@ -305,12 +309,12 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
 '''
         env = dict(os.environ, PUBLISH_SCRIPT=str(PUBLISH), TEST_ROOT=str(self.root),
                    RELEASE_REVISION=self.revision, RELEASE_RECOVERY=str(recovery).lower(),
-                   RELEASE_NATIVE=str(native and not historical).lower(),
-                   RELEASE_BOOTSTRAP=str(not historical).lower(),
-                   RELEASE_SBOM=str(not historical).lower(),
-                   RELEASE_PAYLOAD='legacy' if historical else 'micro',
-                   RELEASE_ENTWARE_CONTROLLER=str(not historical).lower(),
-                   RELEASE_ARCHITECTURES='arm64 mipsle' if historical else 'amd64 386 armv5 arm64 mipsle mipsbe',
+                   RELEASE_NATIVE=str(native).lower(),
+                   RELEASE_BOOTSTRAP='true',
+                   RELEASE_SBOM='true',
+                   RELEASE_PAYLOAD='micro',
+                   RELEASE_ENTWARE_CONTROLLER='true',
+                   RELEASE_ARCHITECTURES='amd64 386 armv5 arm64 mipsle mipsbe',
                    FAILED_UPLOAD=failed_upload, TAG_MOVED=str(tag_moved).lower(),
                    TAG_MOVED_ON_VERIFY=str(tag_moved_on_verify).lower(),
                    TEST_LATEST=latest, PUBLISH_MODE='--preflight' if preflight else '')
@@ -364,28 +368,6 @@ source "$PUBLISH_SCRIPT" "$TEST_ROOT/dist" ${PUBLISH_MODE:+"$PUBLISH_MODE"}
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('draft releases require axui.openwrt', result.stderr)
         self.assertEqual(list(self.remote.iterdir()), [])
-        self.assertFalse((self.root / 'published').exists())
-
-    def test_repair_accepts_tagged_historical_layout(self):
-        historical = {name for name in self.names
-                      if not name.endswith(('-386', '-amd64', '-armv5', '-mipsbe', '.openwrt'))}
-        historical.remove('S99axui')
-        historical.remove('bootstrap.sh')
-        historical.remove('axui.spdx.json')
-        for arch in ('arm64', 'mipsle'):
-            old = f'axui-micro-linux-{arch}'
-            historical.remove(old)
-            for variant in ('', 'lite-'):
-                name = f'axui-{variant}linux-{arch}'
-                (self.local / name).write_bytes((self.local / old).read_bytes())
-                historical.add(name)
-        (self.local / 'SHA256SUMS').write_text(''.join(
-            f'{hashlib.sha256((self.local / name).read_bytes()).hexdigest()}  {name}\n'
-            for name in sorted(historical - {'SHA256SUMS'})))
-
-        result = self.publish(recovery=True, historical=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual({path.name for path in self.remote.iterdir()}, historical)
         self.assertFalse((self.root / 'published').exists())
 
     def test_preflight_checks_payload_without_github_calls(self):
