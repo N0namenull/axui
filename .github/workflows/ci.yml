@@ -212,9 +212,6 @@ jobs:
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
           FULL_PLATFORM_MATRIX: ${{ inputs.full_platform_matrix }}
-          # Last main commit before KP_OPENWRT_VERSION=24.10.6 and both Entware
-          # architectures. Revisions at or before it keep the old contract.
-          BOUNDARY: 52f71565b311ac7859e06f042f6fec7a81acf6b2
         run: |
           if [[ -z "$SOURCE_REF" ]]; then
             # Direct CI runs the checked revision's own full workflow.
@@ -227,15 +224,9 @@ jobs:
             exit 0
           fi
           test "$(git rev-parse HEAD)" = "$SOURCE_REF"
-          git cat-file -e "$BOUNDARY^{commit}"
-          if git merge-base --is-ancestor HEAD "$BOUNDARY"; then
-            echo 'expanded=false' >> "$GITHUB_OUTPUT"
-          else
-            # Any status but "not an ancestor" is indeterminate and fails closed.
-            status=$?
-            test "$status" -eq 1
-            echo 'expanded=true' >> "$GITHUB_OUTPUT"
-          fi
+          # AxUI is a fresh repository; every verified revision uses the
+          # expanded platform matrix.
+          echo 'expanded=true' >> "$GITHUB_OUTPUT"
 
   openwrt:
     name: OpenWrt TPROXY integration
