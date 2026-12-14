@@ -39,6 +39,7 @@ jobs:
     permissions:
       # GitHub only lists drafts for callers with write access.
       contents: write
+      pull-requests: write
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
       revision: ${{ steps.identity.outputs.revision }}
@@ -58,23 +59,12 @@ jobs:
               [.[][] | select(.tag_name == $tag)] |
               if length == 1 then .[0].id else error("expected one matching release") end')
           echo "id=$id" >> "$GITHUB_OUTPUT"
-      - name: Create release app token
-        if: inputs.tag == ''
-        id: release-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-issues: write
-          permission-pull-requests: write
       - name: Propose release or create draft
         if: inputs.tag == ''
         id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ steps.release-token.outputs.token }}
+          token: ${{ secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
       - name: Pin release identity
