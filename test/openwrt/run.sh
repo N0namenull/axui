@@ -46,6 +46,7 @@ cleanup() {
             rmdir "$work/$legacy" || rc=1
     fi
     rm -f "$work/$rootfs" "$work/keenproxy" "$work/keenproxy-detour-test" "$work/udp-probe" "$work/probe" "$work/peer" &&
+        rm -rf "$work/geo-inputs" &&
         rmdir "$work" || rc=1
     exit "$rc"
 }
@@ -68,7 +69,16 @@ done
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -tags "$tags" -o "$work/keenproxy" ./cmd/keenproxy
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/probe" ./test/netns/microprobe
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/peer" ./test/netns/sbserver
+"$@" run ./test/memory/testdata/geoip "$work/geo-inputs"
+geo_sums=$PWD/test/memory/testdata/geoip/SHA256SUMS
+(
+    cd "$work/geo-inputs"
+    shasum -a 256 -c "$geo_sums"
+)
 docker import --platform linux/arm64 --change "LABEL keenproxy.openwrt.owner=$owner" "$work/$rootfs" "$image" >/dev/null
 docker run --rm --init --privileged --name "$owner" --label "keenproxy.openwrt.owner=$owner" \
     -e "KP_OPENWRT_VERSION=$version" -v "$work:/binaries:ro" \
-    -v "$PWD/test/netns/micro.sh:/micro.sh:ro" "$image" /bin/sh /micro.sh openwrt
+    -v "$PWD/test/netns/micro.sh:/micro.sh:ro" \
+    -v "$PWD/test/openwrt/geo-service.sh:/platform-service.sh:ro" \
+    -v "$PWD/tools/keenproxy.openwrt:/platform-controller:ro" \
+    "$image" /bin/sh /micro.sh openwrt

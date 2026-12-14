@@ -33,6 +33,10 @@ esac
 ip -n lan link set lo up
 ip -n wan link set lo up
 ip -n wan addr add 203.0.113.81/32 dev lo
+for fixture_ip in 203.0.113.83 203.0.113.84 203.0.113.85; do
+    ip -n wan addr add "$fixture_ip/32" dev lo
+    ip route add "$fixture_ip/32" via 198.51.100.2 dev kp-wan
+done
 ip route add unreachable 203.0.113.81/32
 umask 077
 mkdir /tmp/micro
@@ -56,12 +60,27 @@ networks:
 YAML
 ip netns exec wan /binaries/peer /tmp/micro/peer.json &
 peer=$!
-ip netns exec wan /binaries/probe serve &
+ip netns exec wan /binaries/probe serve-geo &
 server=$!
 /binaries/keenproxy -config /tmp/micro/config.yaml -rule-sets /tmp/micro/rules -watch 1s \
     -iptables "$ipt" -iptables-restore "$ipt-restore" &
 daemon=$!
-trap 'kill "$daemon" "$peer" "$server" 2>/dev/null || :; wait' EXIT
+managed=
+cleanup() {
+    rc=$?
+    trap - EXIT
+    if [ -n "$managed" ]; then
+        service_cmd stop || rc=1
+        service_cleanup || rc=1
+    fi
+    if [ -n "$daemon" ]; then
+        kill "$daemon" 2>/dev/null || :
+    fi
+    kill "$peer" "$server" 2>/dev/null || :
+    wait
+    exit "$rc"
+}
+trap cleanup EXIT
 ready() {
     curl -fsS --max-time 3 -H "Authorization: Bearer $(cat token)" http://127.0.0.1:8086/api/status | grep -Eq '"firewall"[[:space:]]*:[[:space:]]*true' &&
         "$ipt" -w -t mangle -C PREROUTING -j KEENPROXY_UDP && test -s /tmp/leaf.der
@@ -82,3 +101,36 @@ ip netns exec lan /binaries/probe
 "$ipt" -w -t nat -nvxL KEENPROXY_TCP | awk '$1+0>0 && $3=="REDIRECT" {hit=1} END {exit !hit}'
 "$ipt" -w -t mangle -nvxL KEENPROXY_UDP | awk '$1+0>0 && $3=="TPROXY" {hit=1} END {exit !hit}'
 echo 'PASS: micro VLESS, DNS, HTTP, HTTPS, TCP/UDP interception and firewall recovery'
+
+# Use the platform controller for the Geo lifecycle, with the installed YAML
+# and snapshot locations. The direct-launch smoke above remains independent.
+kill -TERM "$daemon"
+wait "$daemon"
+daemon=
+case "$1" in
+    openwrt) config_dir=/etc/keenproxy ;;
+    entware) config_dir=/opt/etc/keenproxy ;;
+esac
+. /platform-service.sh
+managed=1
+service_prepare
+mkdir -p "$config_dir"
+cp config.yaml "$config_dir/config.yaml"
+service_cmd start
+active_pid() {
+    read -r state pid </var/run/keenproxy/startup-state || return 1
+    [ "$state" = active ] && [ -n "$pid" ] && kill -0 "$pid" && ready || return 1
+    printf '%s\n' "$pid"
+}
+before=$(active_pid)
+ip netns exec lan /binaries/probe geo-check off
+/binaries/probe geo-apply initial
+ip netns exec lan /binaries/probe geo-check initial
+/binaries/probe geo-apply refresh
+ip netns exec lan /binaries/probe geo-check refresh
+service_cmd restart
+after=$(active_pid)
+[ "$before" != "$after" ]
+ip netns exec lan /binaries/probe geo-check refresh
+ip netns exec lan /binaries/probe
+echo "PASS: $1 GeoSite and GeoIP Apply, refreshed routing and service restart ($before -> $after)"

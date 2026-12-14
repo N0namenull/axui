@@ -58,8 +58,13 @@ fi
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -tags "$tags" -o "$work/keenproxy" ./cmd/keenproxy
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/probe" ./test/netns/microprobe
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/peer" ./test/netns/sbserver
+"$@" run ./test/memory/testdata/geoip "$work/geo-inputs"
+geo_sums=$PWD/test/memory/testdata/geoip/SHA256SUMS
+(cd "$work/geo-inputs" && shasum -a 256 -c "$geo_sums")
 docker run --rm --init --privileged --platform "$platform" \
     -e "KP_ENTWARE_FEED=$feed" -e "KP_ENTWARE_ARCH=$arch" \
     -v "$work:/binaries:ro" -v "$PWD/test/entware:/work:ro" \
     -v "$PWD/test/netns/micro.sh:/micro.sh:ro" \
+    -v "$PWD/test/entware/geo-service.sh:/platform-service.sh:ro" \
+    -v "$PWD/tools/S99keenproxy:/platform-controller:ro" \
     debian:bookworm-slim sh /micro.sh entware

@@ -62,8 +62,26 @@ func serve() {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "serve" {
-		serve()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "serve-geo":
+			serveGeo()
+			serve()
+		case "serve":
+			serve()
+		case "geo-apply":
+			if len(os.Args) != 3 || (os.Args[2] != "initial" && os.Args[2] != "refresh") {
+				log.Fatal("usage: probe geo-apply initial|refresh")
+			}
+			geoApply(os.Args[2])
+		case "geo-check":
+			if len(os.Args) != 3 || (os.Args[2] != "off" && os.Args[2] != "initial" && os.Args[2] != "refresh") {
+				log.Fatal("usage: probe geo-check off|initial|refresh")
+			}
+			geoCheck(os.Args[2])
+		default:
+			log.Fatal("unknown probe command")
+		}
 		return
 	}
 	for _, network := range []string{"udp", "tcp"} {
