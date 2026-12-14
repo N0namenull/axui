@@ -22,9 +22,11 @@ coverage.out
 /web/target/
 /web/.metrics/
 
-# Share only the reviewed Serena project memories
-/.serena/*
-!/.serena/memories/
+# Local launch settings, history rewrite backups and scratch files
+/.claude/
+/.serena/
+/.git-rewrite/
+/tmp/
 
 # Private agent worktrees, plans, investigations and verification logs
 /.agents-work/

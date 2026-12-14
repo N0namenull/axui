@@ -9,19 +9,19 @@
 ## Language and documentation
 
 - Whenever a new feature or behavior change requires documentation, add or update the affected documentation and user guides in the same change. Keep the English and Russian versions in sync.
-- Write developer documentation, code comments, and shared Serena memories in concise English.
+- Write developer documentation and code comments in concise English.
 - Keep runtime errors, logs, generated comments, and code text in English. Literal Cyrillic belongs only in `docs/ru/` and Russian localization resources. Use Unicode escapes for essential Cyrillic test fixtures without changing their runtime values. Run `make check-language` to verify this boundary.
 - Explain the purpose, contract, ownership, or important constraint of significant types and functions. Avoid comments that merely repeat their names.
 - Preserve translated UI messages, test inputs, protocol examples, and original third-party data when their language is part of behavior or provenance.
 - Keep public project documentation in the repository: README.md, AGENTS.md, CONTRIBUTING.md, SECURITY.md, and LICENSE.
 - Store internal plans, investigations, work logs, deployment reports, and visual QA reports only in ignored `.agents-work/`. Use `.agents-work/design-qa.md` even when a skill suggests a root-level report.
-- Treat everything in [`.serena/memories/`](.serena/memories/core.md) as public. Store only durable project knowledge there. Keep credentials, private network addresses, device identifiers, production configuration, private transcripts, and deployment records out of shared memories. Keep local Serena configuration and caches ignored.
+- Keep local tool settings, caches and notes out of Git. Never publish credentials, private network addresses, device identifiers, production configuration, private transcripts or deployment records.
 
 ## Required workflow for AI agents
 
 1. For code changes, use the relevant [ub-mode](https://github.com/unclebob/ub-mode) principles: **First Make it Work → Then Make it Right → Follow Practice**. Read its `SKILL.md` before editing code. Make the smallest change that solves the problem, remove unnecessary complexity, and verify behavior at its normal entry point. Documentation-only changes, formatting, and read-only investigations do not require the code-quality toolchain. This repository's authorization, publication, and verification rules take precedence over generic skill instructions.
 2. Choose verification by changed behavior and risk. Reuse existing tests; add a regression test when a bug is not already covered. For new or uncertain behavior, use a focused test or disposable smoke scenario. Tests must check observable results, not source text or incidental implementation details. Run the narrowest meaningful checks once after the affected changes are integrated; expand only for uncovered risks or repository-required gates. Record commands, results, and limitations briefly in `.agents-work/`.
-3. Before analyzing code, read [`core`](.serena/memories/core.md) and the relevant project memories. When [Serena](https://github.com/oraios/serena) is available, activate this checkout, check onboarding, and prefer it for memory reads. For symbol lookup, definitions, references, and other semantic code navigation, use the host's preferred LSP tooling when available; otherwise prefer Serena's semantic tools. Confirm that the selected tooling targets the current checkout. In a Git worktree, confirm that Serena points at the worktree and not at the main checkout before using its editing tools. If Serena is unavailable, open `.serena/memories/core.md` directly and follow relevant `mem:<name>` references by reading `.serena/memories/<name>.md` with the available file tools. Regardless of the tools used, verify memory claims against the current source.
+3. Read the relevant [development guide](docs/en/development.md) sections and verify assumptions against the current source. Prefer the host's LSP for semantic navigation. Confirm that tools target the current checkout, especially in a linked worktree.
 
 ### Targeted quality analysis
 
@@ -31,9 +31,9 @@ Use Crapper, Dryer, and Mutator only when they answer a concrete question raised
 - **Dryer:** For substantial refactoring or suspected duplication. Run `dryer --threshold 0.8 <affected files>` and inspect candidates; do not deduplicate code solely to satisfy a score.
 - **Mutator:** For critical changed decisions whose test assertions are uncertain, such as configuration validation, routing, failover, update/rollback, or authorization. Use a bounded function or line selection and the narrowest relevant test command: `mutator --test-command '<project test command>' <affected files>`. Do not launch repository-wide mutation runs by default. Report executed, killed, survived, and uncovered sites; a scan, a failed baseline, or zero selected mutations is not mutation-resistance evidence.
 
-Install skills, Serena, and any selected quality tools using their upstream instructions outside the repository, in isolated tool environments. Use the official [Crapper](https://github.com/unclebob/crapper), [Dryer](https://github.com/unclebob/dryer), and [Mutator](https://github.com/unclebob/mutator) launchers; keep Mutator next to Crapper as required upstream. Check `--help` before a tool's first run. Do not install or run unneeded analyzers for the sake of completing a checklist.
+Install skills and selected quality tools using their upstream instructions outside the repository, in isolated tool environments. Use the official [Crapper](https://github.com/unclebob/crapper), [Dryer](https://github.com/unclebob/dryer), and [Mutator](https://github.com/unclebob/mutator) launchers; keep Mutator next to Crapper as required upstream. Check `--help` before a tool's first run. Do not install or run unneeded analyzers for the sake of completing a checklist.
 
-If a selected skill, Serena, or analyzer is unavailable or cannot read an affected format, report the specific limitation and use applicable repository checks instead. Do not broaden testing merely to compensate for an irrelevant analyzer. Use [the verification memory](.serena/memories/task_completion.md) for project test entry points. Required build, memory, integration, and release gates remain mandatory where applicable.
+If a selected skill or analyzer is unavailable or cannot read an affected format, report the specific limitation and use applicable repository checks instead. Do not broaden testing merely to compensate for an irrelevant analyzer. Use the [Makefile](Makefile) for test entry points. Required build, memory, integration, and release gates remain mandatory where applicable.
 
 ## Engineering
 

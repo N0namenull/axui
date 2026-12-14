@@ -47,7 +47,7 @@ func TestMicroValidateVariant(t *testing.T) {
 			c.Connections[0].Type = ConnWireGuard
 		}, "connections[0]"},
 		{"amneziawg type", func(c *Config) {
-			c.Connections[0] = Connection{ID: "proxy", Type: ConnAmneziaWG, AmneziaWG: "[Interface]\nPrivateKey = yAnPBz8MfwAAcP/TeWzYt7qo0JfOgOEh2t8Qn7QzpU0=\nAddress = 10.77.0.2/32\nMTU = 1280\n\n[Peer]\nPublicKey = wMjIyiHEwH6BmG3jZ0hR8YyY4JzP4b0YcJ0Y0b0YpU0=\nEndpoint = 203.0.113.10:51820\nAllowedIPs = 0.0.0.0/0\n"}
+			c.Connections[0] = Connection{ID: "proxy", Type: ConnAmneziaWG, AmneziaWG: awgProfile}
 		}, "connections[0]"},
 		{"non-VLESS link", func(c *Config) {
 			c.Connections[0].Link = "trojan://pw@203.0.113.10:443#x"

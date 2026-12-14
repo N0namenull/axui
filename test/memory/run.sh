@@ -5,7 +5,7 @@ set -eu
 
 MODE=micro
 # Same pre-Geo tree as the original control, in the published history.
-GEO_CONTROL=15e596cc17325dc12d266d9545db7873645484c7
+GEO_CONTROL=c9a35a3da2c165a97544a92b5df6df6bd3b461fc
 geo_matrix=0
 if [ "$#" -ne 0 ]; then
     if [ "$#" -eq 1 ] && [ "$1" = --geo-matrix ]; then

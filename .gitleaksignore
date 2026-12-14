@@ -1,10 +1,4 @@
-# Historical OpenWrt smoke fixture: a synthetic token used only on container loopback.
-4bd4fb75fc2b8fbd2f2b9a5f10e3ef290d25929c:test/openwrt/smoke.sh:curl-auth-header:33
-# Synthetic WireGuard test keys from a superseded PR commit; the tests now generate low-entropy keys.
-4580a2cfb073266d261c9ad664d09302f7c89864:internal/daemon/link_query_test.go:generic-api-key:25
-4580a2cfb073266d261c9ad664d09302f7c89864:internal/model/link_query_test.go:generic-api-key:11
-4580a2cfb073266d261c9ad664d09302f7c89864:internal/compile/link_query_test.go:generic-api-key:19
 # Same synthetic AmneziaWG rejection fixture (TEST-NET-3 peer) in three historical revisions.
-35a6c98740e17afc8f606f6cc7fa8a9bbf6ea192:internal/model/variant_test.go:generic-api-key:52
-eaca02a15d37330afa53f430fdfd6a8018c5c550:internal/model/variant_test.go:generic-api-key:15
-0269f136199398b3b1ace2272ece95517d36c915:internal/model/variant_test.go:generic-api-key:50
+806e87b51374cb961f53e5477a239a1e571cacd5:internal/model/variant_test.go:generic-api-key:52
+418e93a59841e5dfd84ae1645bd484f4ed5ca228:internal/model/variant_test.go:generic-api-key:15
+ca996083472e66adf32845e2db169fbf973afa22:internal/model/variant_test.go:generic-api-key:50
