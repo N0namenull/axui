@@ -1,12 +1,10 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to resume or repair (empty runs Release Please)
+        description: Existing release to resume or repair (empty creates a release from version.txt)
         required: false
         type: string
 
@@ -32,14 +30,13 @@ jobs:
       full_platform_matrix: ${{ needs.version.result != 'success' || needs.version.outputs.recovery != 'true' }}
 
   version:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
     permissions:
       # GitHub only lists drafts for callers with write access.
       contents: write
-      pull-requests: write
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
       revision: ${{ steps.identity.outputs.revision }}
@@ -65,12 +62,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(cat version.txt)
+          sha=$GITHUB_SHA
+          version=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/version.txt?ref=$sha")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
-          sha=$(git rev-parse HEAD)
+          # Drafts do not create a Git ref until publication. Never move an existing tag.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$tag" -f sha="$sha" --silent
           id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$tag" -f target_commitish="$sha" \
-            -f name="$tag" -f draft=true -f prerelease=false \
+            -f name="AxUI $tag" -F draft=true -F prerelease=false \
             --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "releases_created=true" >> "$GITHUB_OUTPUT"
@@ -106,7 +108,7 @@ jobs:
           if [[ "$recovery" == false ]]; then
             [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             [[ "$(jq -er .target_commitish <<< "$release")" == "$revision" ]]
-            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...main" --jq .status)
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...$GITHUB_SHA" --jq .status)
             [[ "$status" == ahead || "$status" == identical ]]
           fi
           printf 'tag=%s\nrevision=%s\nid=%s\nrecovery=%s\n' \
@@ -156,15 +158,8 @@ jobs:
             test "$RECOVERY" = true
             echo 'entware_controller=false' >> "$GITHUB_OUTPUT"
           fi
-          # Keep older published payloads byte-compatible during repair.
-          version=${RELEASE_TAG#v}
-          IFS=. read -r major minor patch <<< "${version%%-*}"
-          if (( 10#$major > 0 || 10#$minor > 10 || (10#$minor == 10 && 10#$patch >= 2) )); then
-            test -f tools/bootstrap.sh
-            echo 'bootstrap=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'bootstrap=false' >> "$GITHUB_OUTPUT"
-          fi
+          test -f tools/bootstrap.sh
+          echo 'bootstrap=true' >> "$GITHUB_OUTPUT"
           # Tags whose source has the generator publish an SBOM; older layouts stay unchanged.
           if [[ -f tools/generate-sbom.sh ]]; then
             echo 'sbom=true' >> "$GITHUB_OUTPUT"
@@ -371,7 +366,8 @@ jobs:
             echo 'attest=false' >> "$GITHUB_OUTPUT"
           fi
       - name: Attest build provenance of checksummed release files
-        if: steps.provenance.outputs.attest == 'true'
+        # GitHub's private attestation service requires Enterprise Cloud.
+        if: steps.provenance.outputs.attest == 'true' && !github.event.repository.private
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS

@@ -75,7 +75,7 @@ class ProvenanceSelectionTest(unittest.TestCase):
 
 
 class ReleaseBootstrapContractTest(unittest.TestCase):
-    def test_first_tag_with_bootstrap_is_v0_10_2(self):
+    def test_first_release_requires_bootstrap(self):
         boundary = r'''
 git() {
     case "$1" in
@@ -87,20 +87,20 @@ git() {
 }
 '''
         contract = release_step('Check version and select verification contract')
-        for tag, expected in (('v0.10.1', 'false'), ('v0.10.2', 'true'), ('v0.11.0', 'true')):
-            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                (root / 'tools').mkdir()
-                for name in ('bootstrap.sh', 'S99axui', 'axui.openwrt'):
-                    (root / 'tools' / name).touch()
-                (root / 'version.txt').write_text(tag[1:] + '\n')
-                output = root / 'outputs'
-                result = subprocess.run(['bash', '-ec', boundary + contract], cwd=root,
-                                        env=dict(os.environ, RELEASE_TAG=tag, RELEASE_REVISION='a' * 40,
-                                                 RECOVERY='false', GITHUB_OUTPUT=str(output)),
-                                        capture_output=True, text=True, timeout=10)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('bootstrap=' + expected, output.read_text().splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'tools').mkdir()
+            for name in ('S99axui', 'axui.openwrt'):
+                (root / 'tools' / name).touch()
+            (root / 'version.txt').write_text('0.1.0\n')
+            output = root / 'outputs'
+            env = dict(os.environ, RELEASE_TAG='v0.1.0', RELEASE_REVISION='a' * 40,
+                       RECOVERY='false', GITHUB_OUTPUT=str(output))
+            command = ['bash', '-ec', boundary + contract]
+            self.assertNotEqual(subprocess.run(command, cwd=root, env=env, timeout=10).returncode, 0)
+            (root / 'tools' / 'bootstrap.sh').touch()
+            subprocess.run(command, cwd=root, env=env, check=True, timeout=10)
+            self.assertIn('bootstrap=true', output.read_text().splitlines())
 
     def test_sbom_follows_the_tagged_generator(self):
         boundary = r'''
