@@ -96,7 +96,7 @@ make build-router
 
 ```sh
 opkg update && opkg install curl ca-bundle ca-certificates
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh
 ```
 
 Bootstrap по умолчанию выбирает последний опубликованный стабильный релиз GitHub и артефакт `axui-micro-linux-<arch>` для одной из шести архитектур релиза, сверяя файлы по `SHA256SUMS`. Более старые релизы, которые содержат только артефакты `axui-lite-linux-*`, отклоняются до замены работающей установки. На Entware bootstrap ставит недостающие утилиты iptables, регистрирует и запускает `S99axui`. При первом запуске DNS может перехватываться даже при пустой политике маршрутизации. Сначала остановите конкурирующие службы перехвата.
@@ -106,7 +106,7 @@ Bootstrap по умолчанию выбирает последний опубл
 Для обновления выполните команду установки снова: конфигурация и токен сохранятся. `--version` выбирает опубликованный релиз:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
 Замените `vX.Y.Z` реальным тегом. Для Entware релиз должен содержать бинарник, `install.sh`, `S99axui` и `SHA256SUMS`. Если файлы ещё публикуются, дождитесь завершения. Проверить или остановить службу можно через `/opt/etc/init.d/S99axui status` или `/opt/etc/init.d/S99axui stop`.
@@ -114,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstra
 На **нативном OpenWrt без Entware** установите `curl` и сертификаты CA, если их нет, затем выполните:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
 При установке или обновлении bootstrap ставит `flock` из настроенных репозиториев до загрузки релиза, если утилиты нет. Установщик также добавляет недостающие пользовательские пакеты межсетевого экрана из репозиториев прошивки: `iptables-nft`, `iptables-mod-tproxy` — если проверенный план использует UDP TPROXY, а поддержки нет, и `kmod-nft-nat` — если для iptables на nft нет поддержки NAT. Названия соответствуют семейству OpenWrt 24.10/25.12. Существующий backend iptables установщик сохраняет, конфигурацию firewall4 не меняет и Entware не трогает. Пакеты межсетевого экрана ставятся после проверки плана, до захвата блокировки службы и до её остановки. При ошибке пакета ничего не заменяется. Откат и удаление AxUI оставляют установленные пакеты на месте. Подробнее — в [инструкции по нативной установке](https://n0namenull.github.io/axui/ru/getting-started/#native-openwrt-installation).
@@ -124,7 +124,7 @@ curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstra
 Удаление установки Entware под управлением bootstrap:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 Команда останавливает службу, удаляет бинарник и init-скрипт, но оставляет конфигурацию, токен, журналы, наборы правил и ранее установленные внешние клиенты. Обычная повторная установка использует сохранённые настройки.

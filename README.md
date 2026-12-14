@@ -103,7 +103,7 @@ On a prepared Entware router, install `curl` and a CA bundle if needed. Run thes
 
 ```sh
 opkg update && opkg install curl ca-bundle ca-certificates
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh
 ```
 
 The bootstrap defaults to GitHub's latest published stable release, selects the `axui-micro-linux-<arch>` asset for one of the six release architectures, and verifies release files against `SHA256SUMS`. Older releases that only carry `axui-lite-linux-*` assets are rejected before the working installation is replaced. On Entware it installs missing `iptables` tools and registers and starts `/opt/etc/init.d/S99axui`. The first start enables LAN DNS interception even with an empty routing policy. Stop any competing interceptor first.
@@ -113,7 +113,7 @@ After successful installation or command-line update, the bootstrap prints the p
 Run the same command again to update. Existing configuration and tokens are preserved. Select a specific published release with `--version`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
 Replace `vX.Y.Z` with a real release tag. The release must contain the binary, `install.sh`, `S99axui`, and `SHA256SUMS`. If assets are still publishing, retry when they are available. Check or stop the service with `/opt/etc/init.d/S99axui status` or `/opt/etc/init.d/S99axui stop`.
@@ -123,7 +123,7 @@ For **native OpenWrt without Entware**, install `curl` and CA certificates if th
 Native releases must also contain the checksummed `axui.openwrt` service asset. A release predating that asset cannot be installed or selected as a native rollback target.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
 Use `axui --key -config /etc/axui/config.yaml` and `axui --url -config /etc/axui/config.yaml` for native configuration; the standalone CLI's default configuration path remains the Entware path. Service commands are `/etc/init.d/axui status`, `start`, `stop`, and `restart`. To uninstall, rerun the native command with `/bin/sh -s -- --uninstall`; settings, tokens, and updater preferences are retained. Existing managed Entware installations on OpenWrt are not automatically migrated.
@@ -131,7 +131,7 @@ Use `axui --key -config /etc/axui/config.yaml` and `axui --url -config /etc/axui
 To remove an installation managed by the bootstrap:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 This stops AxUI and removes its binary and Entware init script. It keeps the configuration, API token, logs, rule sets, and any previously installed external clients. Reinstall with the regular install command to reuse the saved settings.
