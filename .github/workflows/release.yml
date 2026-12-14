@@ -59,14 +59,22 @@ jobs:
               [.[][] | select(.tag_name == $tag)] |
               if length == 1 then .[0].id else error("expected one matching release") end')
           echo "id=$id" >> "$GITHUB_OUTPUT"
-      - name: Propose release or create draft
+      - name: Create the release draft
         if: inputs.tag == ''
         id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat version.txt)
+          tag="v$version"
+          sha=$(git rev-parse HEAD)
+          id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$tag" -f target_commitish="$sha" \
+            -f name="$tag" -f draft=true -f prerelease=false \
+            --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "releases_created=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Pin release identity
         id: identity
         env:
