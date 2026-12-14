@@ -16,7 +16,7 @@ A Linux CI gate checks the daemon against **64 MiB RSS and lifetime peak** in a 
 
 ## AxUI v0.1.2 memory use with GeoSite and GeoIP
 
-The [Linux container test](https://github.com/n0namenull/axui/actions/runs/49327761971) measured the AxUI daemon, not the whole router. Each mode ran three times with TCP and UDP traffic and 10 configuration changes per run. The table shows median RSS under load and the highest lifetime peak (VmHWM) across the three runs.
+The [Linux container test](docs/en/development.md#experimental-geosite-and-geoip) measured the AxUI daemon, not the whole router. Each mode ran three times with TCP and UDP traffic and 10 configuration changes per run. The table shows median RSS under load and the highest lifetime peak (VmHWM) across the three runs.
 
 | Mode | Under load (MiB) | Peak (MiB) |
 | --- | ---: | ---: |
