@@ -4,7 +4,8 @@
 set -eu
 
 MODE=micro
-GEO_CONTROL=845a0381f729511300d9d24048a171b4d5ed093f
+# Same pre-Geo tree as the original control, in the published history.
+GEO_CONTROL=15e596cc17325dc12d266d9545db7873645484c7
 geo_matrix=0
 if [ "$#" -ne 0 ]; then
     if [ "$#" -eq 1 ] && [ "$1" = --geo-matrix ]; then
@@ -16,7 +17,11 @@ if [ "$#" -ne 0 ]; then
     fi
 fi
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+FIXTURE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$FIXTURE/../.." && pwd)
+if [ "$geo_matrix" = 1 ]; then
+    ROOT=${GEO_SOURCE_ROOT:-$ROOT}
+fi
 mkdir -p "$ROOT/.agents-work/memory-regression"
 OUT=$(mktemp -d "$ROOT/.agents-work/memory-regression/run.XXXXXX")
 OWNER="$(basename "$OUT" | tr '[:upper:]' '[:lower:]')-$$"
@@ -297,7 +302,7 @@ build() {
     output=$3
     (cd "$source" && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOTOOLCHAIN="$TOOLCHAIN" \
         go build -buildvcs=false -trimpath -tags "$tags" -ldflags '-s -w -buildid=' \
-        -o "$output" ./cmd/axui)
+        -o "$output" "${4:-./cmd/axui}")
 }
 
 claim_container() {
@@ -582,7 +587,7 @@ esac
 if [ "$NCPU" -lt 2 ]; then
     fail "micro gate requires a Docker engine with at least 2 CPUs, got $NCPU; refusing to weaken affinity or quota"
 fi
-cp -R "$ROOT/test/memory" "$OUT/fixture"
+cp -R "$FIXTURE" "$OUT/fixture"
 [ -f "$OUT/fixture/micro.py" ] || fail "immutable fixture is missing micro.py"
 
 BUILD_ROOT=$ROOT
@@ -607,7 +612,7 @@ fi
     printf 'gate=tcp+udp\napply_count=10\nrss_limit_bytes=67108864\n'
 } >"$OUT/manifest.txt"
 if [ "$geo_matrix" = 1 ]; then
-    build "$BUILD_ROOT" "$MICRO_TAGS" "$OUT/bin/control" >"$OUT/control-build.log" 2>&1
+    build "$BUILD_ROOT" "$MICRO_TAGS" "$OUT/bin/control" ./cmd/keenproxy >"$OUT/control-build.log" 2>&1
     build "$ROOT" "$CANDIDATE_TAGS,ui" "$OUT/bin/candidate" >"$OUT/candidate-build.log" 2>&1
     binary_names="control candidate sbserver"
     candidate_revision=$(git -C "$ROOT" rev-parse HEAD)

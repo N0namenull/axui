@@ -696,7 +696,7 @@ def wait_drained(fixture):
 def wait_port(fixture, tcp_port):
     def applied():
         fixture.healthy()
-        output = fixture.execute(fixture.router, "iptables", "-t", "nat", "-S", "AXUI_TCP")
+        output = fixture.execute(fixture.router, "iptables", "-t", "nat", "-S", fixture.chain_prefix + "_TCP")
         # The REDIRECT target emits --to-ports, not --dport.
         return f"--to-ports {tcp_port}" in output
     scenario.wait_for(applied, 15, "interception on the freshly applied TCP port " + str(tcp_port))

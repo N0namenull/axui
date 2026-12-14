@@ -98,6 +98,9 @@ class MicroFixture(protocol.ProtocolFixture):
 
     def __init__(self, args, directory, handshake, cleanup):
         super().__init__(args, directory, handshake, cleanup)
+        # The pinned pre-Geo control predates the firewall chain rename.
+        if args.geo_matrix and args.binary == "/binaries/control":
+            self.chain_prefix = "KEENPROXY"
         self.geo_evidence = None
         self.cold_samples = []
         self._boot_errors = []

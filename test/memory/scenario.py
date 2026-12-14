@@ -219,6 +219,8 @@ class ProcSampler:
 
 
 class Fixture:
+    chain_prefix = "AXUI"
+
     def __init__(self, args, directory, cleanup):
         self.args, self.directory, self.cleanup = args, directory, cleanup
         token = uuid.uuid4().hex[:10]
@@ -362,8 +364,8 @@ class Fixture:
     def ready(self):
         self.healthy()
         self.api("config")
-        self.execute(self.router, "iptables", "-t", "nat", "-C", "PREROUTING", "-j", "AXUI_TCP")
-        self.execute(self.router, "iptables", "-t", "mangle", "-C", "PREROUTING", "-j", "AXUI_UDP")
+        self.execute(self.router, "iptables", "-t", "nat", "-C", "PREROUTING", "-j", self.chain_prefix + "_TCP")
+        self.execute(self.router, "iptables", "-t", "mangle", "-C", "PREROUTING", "-j", self.chain_prefix + "_UDP")
         return True
 
     def stats(self):
