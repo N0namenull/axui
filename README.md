@@ -1,6 +1,6 @@
-<img src="docs/assets/logo.png" alt="AxUI logo" width="128" align="middle">
+# Axui - awesome extended UI
 
-# AxUI
+<img src="docs/assets/logo.png" alt="AxUI logo" width="128" align="middle">
 
 [Russian](docs/ru/readme-ru.md)
 
@@ -13,6 +13,22 @@ AxUI is an independent fork of [KeenProxy](https://github.com/ordo-systems/keen-
 **What changed in AxUI (2026-12-14):** To target routers with **128 MiB of RAM**, we simplified the Vue panel, reduced cache sizes and limited the embedded [sing-box-lx](https://github.com/Leadaxe/sing-box-lx) engine to one VLESS connection. AxUI is experimental. Compatibility depends on firmware and kernel modules.
 
 A Linux CI gate checks the daemon against **64 MiB RSS and lifetime peak** in a 128 MiB container without swap under a fixed workload. This does not certify individual routers or firmware; leave headroom for other services. Builds target x86-64, 32-bit x86 with SSE2, ARM32, ARM64, and both MIPS byte orders. [Router requirements](docs/en/getting-started.md#memory-requirements)
+
+## AxUI v0.1.2 memory use with GeoSite and GeoIP
+
+The [Linux container test](https://github.com/n0namenull/axui/actions/runs/49327761971) measured the AxUI daemon, not the whole router. Each mode ran three times with TCP and UDP traffic and 10 configuration changes per run. The table shows median RSS under load and the highest lifetime peak (VmHWM) across the three runs.
+
+| Mode | Under load (MiB) | Peak (MiB) |
+| --- | ---: | ---: |
+| Geo off | 29.90 | 31.70 |
+| GeoSite, small | 30.73 | 32.53 |
+| GeoSite, maximum | 32.88 | 37.68 |
+| GeoIP, small | 30.23 | 31.86 |
+| GeoIP, maximum | 31.77 | 34.78 |
+| Both, small | 30.63 | 32.22 |
+| **Both, maximum** | **34.16** | **41.01** |
+
+The synthetic selections used one rule per enabled source for the small case and 4,096 per source for the maximum. With both sources at maximum, that means 4,096 domain rules and 4,096 IP prefixes.
 
 ## Documentation
 
