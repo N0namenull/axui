@@ -19,9 +19,6 @@ rootfs=openwrt-$version-armsr-armv8-rootfs.tar.gz
 url=https://downloads.openwrt.org/releases/$version/targets/armsr/armv8/$rootfs
 echo "OpenWrt userspace: $version"
 
-legacy=v0.14.4
-legacy_url=https://github.com/n0namenull/axui/releases/download/$legacy
-legacy_sha=762699fe294bce0cf301964b7caf6c4f1fd6de775f380e3eba8f217e076f7f59
 work=$(mktemp -d)
 owner=axui-openwrt-$(basename "$work" | tr '[:upper:]' '[:lower:]')
 image=$owner:$version
@@ -40,11 +37,6 @@ cleanup() {
         echo "Could not verify Docker cleanup for $owner" >&2
         rc=1
     fi
-    if [ -d "$work/$legacy" ]; then
-        rm -f "$work/$legacy/SHA256SUMS" "$work/$legacy/bootstrap.sh" \
-            "$work/$legacy/axui-linux-arm64" "$work/$legacy/axui.openwrt" &&
-            rmdir "$work/$legacy" || rc=1
-    fi
     rm -f "$work/$rootfs" "$work/axui" "$work/axui-detour-test" "$work/udp-probe" "$work/probe" "$work/peer" &&
         rm -rf "$work/geo-inputs" &&
         rmdir "$work" || rc=1
@@ -56,16 +48,6 @@ trap 'exit 143' TERM
 
 curl -fsSL --retry 3 --max-time 90 -o "$work/$rootfs" "$url"
 (cd "$work" && printf '%s  %s\n' "$sha" "$rootfs" | shasum -a 256 -c -)
-# Fetch the pinned old release outside the container; upgrades use the local mirror.
-mkdir "$work/$legacy"
-for asset in SHA256SUMS bootstrap.sh axui-linux-arm64 axui.openwrt; do
-    curl -fsSL --retry 3 --max-time 90 -o "$work/$legacy/$asset" "$legacy_url/$asset"
-done
-(
-    cd "$work/$legacy"
-    printf '%s  %s\n' "$legacy_sha" SHA256SUMS | shasum -a 256 -c -
-    awk '$2 ~ /^(bootstrap\.sh|axui\.openwrt|axui-linux-arm64)$/' SHA256SUMS | shasum -a 256 -c -
-)
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -tags "$tags" -o "$work/axui" ./cmd/axui
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/probe" ./test/netns/microprobe
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$@" build -o "$work/peer" ./test/netns/sbserver

@@ -32,29 +32,6 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-# Release downloads retry transient failures; checksum checks run once.
-. test/entware/download.sh
-fetch_release() {
-    tag=$1
-    manifest_sha=$2
-    shift 2
-    release="$work/releases/$tag"
-    mkdir -p "$release"
-    base="https://github.com/n0namenull/axui/releases/download/$tag"
-    download "$base/SHA256SUMS" "$release/SHA256SUMS"
-    (cd "$release" && printf '%s  SHA256SUMS\n' "$manifest_sha" | shasum -a 256 -c -)
-    for asset in axui-linux-arm64 S99axui install.sh "$@"; do
-        download "$base/$asset" "$release/$asset"
-        (cd "$release" && awk -v asset="$asset" '$2 == asset' SHA256SUMS | shasum -a 256 -c -)
-    done
-}
-
-if [ "$arch" = arm64 ]; then
-    # Pin the SHA256SUMS digests published by the GitHub release asset API.
-    fetch_release v0.9.2 272fb8393c1b2c332bbf8ba719ac81d338bb79a8679666dafa39c2ac3d733506
-    fetch_release v0.14.4 762699fe294bce0cf301964b7caf6c4f1fd6de775f380e3eba8f217e076f7f59 bootstrap.sh
-fi
-
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -tags "$tags" -o "$work/axui" ./cmd/axui
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/probe" ./test/netns/microprobe
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch "$@" build -o "$work/peer" ./test/netns/sbserver
