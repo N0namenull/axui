@@ -6,14 +6,17 @@
 
 [![CI](https://github.com/n0namenull/axui/actions/workflows/ci.yml/badge.svg)](https://github.com/n0namenull/axui/actions/workflows/ci.yml)
 
-Selective traffic routing for Keenetic/Netcraze routers running Entware and for native OpenWrt. AxUI embeds [sing-box-lx](https://github.com/Leadaxe/sing-box-lx) and provides a Vue web panel.
+AxUI lets you route traffic through a VLESS tunnel, send it directly or block it on Keenetic/Netcraze routers with Entware and on native OpenWrt. You can set rules by device, domain, IP range or UDP port.
 
-AxUI chooses which devices, domains, IP ranges and UDP ports use one VLESS tunnel, connect directly or are blocked. The panel shows bounded router telemetry and edits the shared configuration draft. Release installation and rollback use the command line. Router compatibility depends on firmware and kernel modules. The project is experimental.
+AxUI is an independent fork of [KeenProxy](https://github.com/ordo-systems/keen-proxy). Thank you to Ordo Systems and everyone who contributed to KeenProxy for the routing logic and web panel that made AxUI possible.
 
-AxUI Micro is designed for Keenetic/Netcraze and OpenWrt routers with **128 MiB of total RAM**. It supports one VLESS connection. A Linux CI gate checks the daemon against **64 MiB RSS and lifetime peak** in a 128 MiB container without swap under a fixed workload; it does not certify individual routers or firmware. Leave headroom for the router's other services. Builds target x86-64, 32-bit x86 with SSE2, ARM32, ARM64, and both MIPS byte orders. [Router requirements](docs/en/getting-started.md#memory-requirements)
+**What changed in AxUI (2026-12-14):** To target routers with **128 MiB of RAM**, we simplified the Vue panel, reduced cache sizes and limited the embedded [sing-box-lx](https://github.com/Leadaxe/sing-box-lx) engine to one VLESS connection. AxUI is experimental. Compatibility depends on firmware and kernel modules.
+
+A Linux CI gate checks the daemon against **64 MiB RSS and lifetime peak** in a 128 MiB container without swap under a fixed workload. This does not certify individual routers or firmware; leave headroom for other services. Builds target x86-64, 32-bit x86 with SSE2, ARM32, ARM64, and both MIPS byte orders. [Router requirements](docs/en/getting-started.md#memory-requirements)
+
 ## Documentation
 
-- [English documentation](https://n0namenull.github.io/axui/) · [Russian documentation](https://n0namenull.github.io/axui/ru/)
+- [English documentation](docs/en/index.md) · [Russian documentation](docs/ru/index.md)
 
 ## What works today
 
@@ -82,6 +85,8 @@ CI exposes the independent **Micro 128 MiB** memory certification and the compil
 
 ## Configuration and router installation
 
+For manual installation, download the files for your router from [GitHub Releases](https://github.com/n0namenull/axui/releases/latest) and verify them against `SHA256SUMS` before transferring them to the router.
+
 The bilingual documentation source is in [docs/en/](docs/en/index.md) and [docs/ru/](docs/ru/index.md), including an illustrated user guide. See [documentation build instructions](docs/en/development.md).
 
 Start with [examples/micro-demo.yaml](examples/micro-demo.yaml). Example keys, addresses, and credentials are placeholders and must be replaced. Keep real configuration files and support exports out of Git.
@@ -106,7 +111,7 @@ opkg update && opkg install curl ca-bundle ca-certificates
 curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh
 ```
 
-The bootstrap defaults to GitHub's latest published stable release, selects the `axui-micro-linux-<arch>` asset for one of the six release architectures, and verifies release files against `SHA256SUMS`. Older releases that only carry `axui-lite-linux-*` assets are rejected before the working installation is replaced. On Entware it installs missing `iptables` tools and registers and starts `/opt/etc/init.d/S99axui`. The first start enables LAN DNS interception even with an empty routing policy. Stop any competing interceptor first.
+The bootstrap selects `axui-micro-linux-<arch>` from the latest stable release and verifies the files against `SHA256SUMS`. On Entware it installs missing `iptables` tools and registers and starts `/opt/etc/init.d/S99axui`. The first start enables LAN DNS interception even with an empty routing policy. Stop any competing interceptor first.
 
 After successful installation or command-line update, the bootstrap prints the panel URL when available. Run `axui --url` to display it again and `axui --key` to print the current login token from the configured token file. These commands do not start the service or generate a token; use `--config /path/to/config.yaml` for a non-default configuration. Keep token output private. See [panel access](docs/en/user-guide.md#access-the-panel).
 
@@ -136,7 +141,7 @@ curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/b
 
 This stops AxUI and removes its binary and Entware init script. It keeps the configuration, API token, logs, rule sets, and any previously installed external clients. Reinstall with the regular install command to reuse the saved settings.
 
-For offline or manual setup, `tools/install.sh` copies a supplied executable. It preserves configuration and leaves service setup to the operator. After copying the binary and installer to the router, run:
+For offline or manual setup, `tools/install.sh` only stages a supplied executable. It preserves configuration and leaves service setup to the operator. After copying the binary and installer to the router, run:
 
 ```sh
 /opt/bin/sh /opt/tmp/install.sh \
@@ -183,6 +188,6 @@ Internal work reports and local agent memories are intentionally excluded from t
 
 ## License and acknowledgements
 
-AxUI's original source code is licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [LICENSE](LICENSE) for the complete terms. You may use, study, modify, and redistribute it under those terms; distributions must preserve applicable notices and satisfy the license's corresponding-source requirements. The software comes without warranty.
+AxUI and the KeenProxy code it is based on are licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). When redistributing the software, preserve applicable copyright and license notices and meet the corresponding-source requirements. The software comes without warranty.
 
 Third-party software retains its own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). In particular, sing-box is GPL-3.0-or-later.
