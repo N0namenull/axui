@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
-  "bootstrap-sha": "ROOT_PLACEHOLDER",
+  "bootstrap-sha": "0269f136199398b3b1ace2272ece95517d36c915",
   "draft": true,
   "force-tag-creation": true,
   "packages": {
