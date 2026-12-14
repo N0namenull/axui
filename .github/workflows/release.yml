@@ -32,7 +32,7 @@ jobs:
       full_platform_matrix: ${{ needs.version.result != 'success' || needs.version.outputs.recovery != 'true' }}
 
   version:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
