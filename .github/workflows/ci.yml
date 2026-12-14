@@ -126,8 +126,6 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: 128 MiB gate
         run: make memory
-      - name: Remeasure the fixed Micro checkpoint
-        run: sh test/memory/run.sh --reference
       - name: Preserve memory evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

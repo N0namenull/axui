@@ -84,7 +84,7 @@ If a local gate run fails while the CI **Micro 128 MiB** job passes:
 3. Investigate the failed phase and distinguish a reproducible increase from an identified environmental cause. If such a cause is corrected, record a separate measurement and retain the original failure and explanation. Do not retry merely until a run passes, force GC, or change thresholds to hide the result.
 4. If the discrepancy remains unexplained, keep the local build blocked and review the evidence. Do not bypass the local gate with `-o`, `build-router-ci`, direct build commands, or a previously successful CI result. A passing **Router builds** check does not certify memory.
 
-CI also runs `sh test/memory/run.sh --reference` to remeasure Micro checkpoint `ed76b58` with the same fixture, toolchain, architecture, and limits. Compare binary size, loaded RSS, and lifetime `VmHWM` in the two runs identified by `measured` in their manifests. Earlier Full/Lite comparison artifacts remain historical; the gate does not rerun them.
+The memory gate measures the current revision only. Historical comparison artifacts remain historical evidence; the gate does not rerun them.
 
 
 ### Experimental GeoSite and GeoIP { #experimental-geosite-and-geoip }
