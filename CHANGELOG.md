@@ -1,5 +1,13 @@
 # Changelog
 
+## AxUI 0.1.3
+
+Maintenance release for OpenWrt and Entware. No configuration migration is required from v0.1.2.
+
+- Document measured memory use with GeoSite and GeoIP, separately and together, in both README versions.
+- Restore the pre-Geo control for reproducible comparisons against tagged releases.
+- Avoid intermittent TCP port conflicts in the DNS transport tests.
+
 ## AxUI 0.1.2
 
 Adapted security and reliability fixes from [KeenProxy v1.1.1](https://github.com/ordo-systems/keen-proxy/releases/tag/v1.1.1) for the VLESS-only Micro build.
