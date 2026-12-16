@@ -174,7 +174,7 @@ Releases that include `axui.spdx.json` also ship an SPDX software bill of materi
 
 ## Native packages
 
-**No packages are available yet.** `https://n0namenull.github.io/axui-packages/` contains only public keys. Wait for the next stable release with [build attestations](#verify-release-provenance) and its signed indexes. There is no package for `v0.1.4`. Packages contain the release binary and service script, not a second build. The feed serves the current release and, after the second publication, one older snapshot under `previous/`.
+Starting with `v0.2.0`, signed packages are published after the [attested binary release](#verify-release-provenance). Check the [current feed version](https://n0namenull.github.io/axui-packages/version.txt) before switching. Packages contain the release binary and service script, not a second build. The feed serves the current release and, after the second publication, one older snapshot under `previous/`.
 
 ### Before switching installation methods
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## AxUI 0.2.0
+
+- Install signed native packages on Entware, OpenWrt 24.10 (IPK) and OpenWrt 25.12 (APK). The Entware client checks the signature and requested version before passing a local IPK to opkg.
+- Keep settings, tokens and Geo snapshots when removing packages. Fresh package installations leave the service stopped and autostart disabled.
+- Use the `main` branch for bootstrap installation links. Existing bootstrap installations can continue using bootstrap.
+
+No configuration migration is required from v0.1.4. To switch installation methods, back up your settings and follow the [migration guide](docs/en/getting-started.md#native-packages). Do not install a package over a bootstrap installation.
+
 ## AxUI 0.1.4
 
 - Use the new rounded AxUI logo in the panel, sign-in screen, browser tab and documentation.
