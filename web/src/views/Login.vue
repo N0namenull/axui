@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { NButton, NCard, NInput, NAlert } from 'naive-ui'
 import { KeyRound } from '@lucide/vue'
+import mark from '../assets/axui-mark.png'
 import { api } from '../api'
 import { store } from '../store'
 
@@ -43,7 +44,7 @@ async function submit() {
 <template>
   <div class="login">
     <NCard class="box" :bordered="false">
-      <div class="brand"><span class="logo">K</span><b>axUI</b></div>
+      <div class="brand"><img :src="mark" alt="" width="36" height="36" /><b>AxUI</b></div>
       <h2>{{ t('login.title') }}</h2>
       <i18n-t keypath="login.hint" tag="p" class="muted">
         <template #file><span class="mono">/opt/etc/axui/token</span></template>
@@ -78,15 +79,10 @@ async function submit() {
   gap: 10px;
   font-size: 18px;
 }
-.logo {
+.brand img {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #172339;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
+  object-fit: contain;
 }
 h2 {
   margin: 18px 0 6px;

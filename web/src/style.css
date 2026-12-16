@@ -16,7 +16,6 @@
   --bad: #f28e8e;
 }
 :root[data-theme='light'] {
-  --brand-filter: brightness(0.48) saturate(1.4);
   --sidebar: #f6f8f4;
   --sidebar-border: #cdd7ce;
   --sidebar-text: #202d27;

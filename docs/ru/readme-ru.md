@@ -1,5 +1,7 @@
 # Axui - awesome extended UI
 
+<img src="../assets/logo.png" alt="Логотип AxUI" width="128" align="middle">
+
 [English](../../README.md)
 
 [![CI](https://github.com/n0namenull/axui/actions/workflows/ci.yml/badge.svg)](https://github.com/n0namenull/axui/actions/workflows/ci.yml)

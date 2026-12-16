@@ -359,9 +359,6 @@ async function logout() {
 .mobile-nav .active {
   color: var(--accent);
 }
-.brand img {
-  filter: var(--brand-filter, none);
-}
 @media (max-width: 1200px) {
   .topbar {
     gap: 16px;

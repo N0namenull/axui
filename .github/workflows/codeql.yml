@@ -3,7 +3,7 @@ name: CodeQL
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [micro-128mb]
   schedule:
     # Weekly rerun picks up new CodeQL queries without code changes.
     - cron: '41 4 * * 1'
@@ -15,9 +15,11 @@ permissions:
 jobs:
   analyze:
     name: CodeQL (${{ matrix.language }})
+    if: ${{ github.event.repository.visibility == 'public' || vars.CODEQL_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
       security-events: write
     strategy:
@@ -61,3 +63,23 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
+
+  # Code scanning upload needs Advanced Security. When it is unavailable, the
+  # run must say so explicitly instead of pretending an analysis happened.
+  unavailable:
+    name: CodeQL unavailable notice
+    if: ${{ github.event.repository.visibility != 'public' && vars.CODEQL_ENABLED != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Report unavailability in the run summary
+        env:
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        run: |
+          {
+            echo "## CodeQL did not run"
+            echo
+            echo "CodeQL analysis is unavailable for this repository (\`$VISIBILITY\`): uploading results requires Advanced Security, and no \`CODEQL_ENABLED\` license override is set. No CodeQL analysis was performed; the vulnerability scans in the **Security scans** workflow remain the active checks."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::CodeQL analysis unavailable for a $VISIBILITY repository without Advanced Security; no analysis was performed."
