@@ -377,9 +377,15 @@ jobs:
     # Only a successfully promoted, same-commit release has new provenance.
     needs: [version, publish]
     if: needs.version.outputs.recovery == 'false' && needs.version.outputs.revision == github.sha && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
-      contents: read
-      attestations: read
-    uses: ./.github/workflows/packages.yml
-    with:
-      release_tag: ${{ needs.version.outputs.tag }}
+      actions: write
+    steps:
+      # Start a separate run so the packages environment supplies its own
+      # secrets. The release workflow never needs access to signing keys.
+      - name: Dispatch native package verification and signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: gh workflow run packages.yml --repo "$GITHUB_REPOSITORY" --ref main -f "release_tag=$RELEASE_TAG"

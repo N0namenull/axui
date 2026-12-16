@@ -15,11 +15,12 @@ on:
   pull_request:
     paths: *package_paths
   workflow_dispatch:
-  workflow_call:
     inputs:
       release_tag:
+        description: Latest attested release to publish (empty checks keys only)
         type: string
-        required: true
+        required: false
+        default: ''
 
 permissions:
   contents: read

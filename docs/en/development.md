@@ -99,7 +99,7 @@ These limits are experimental. Run **Geo memory comparison** in GitHub Actions, 
 
 **Native packages** uses Linux x86-64, Docker, Python 3.12+, OpenSSL, CMake and the pinned tools from `bash tools/packages/toolchain.sh /path/to/bin`. Put that directory on `PATH`, run `make test-packages`, then `bash test/packages/run.sh` with an authenticated GitHub CLI. The latter uses checksum-pinned historical release fixtures and disposable keys, never production keys. It exercises package transactions under a separate 128 MiB container limit. These measurements do not replace the daemon memory gate or certify router firmware.
 
-A manual run on `main` also checks the production key pairs and read access with the feed deploy key, without publishing. Only a successful same-commit release with provenance can publish. The signing job verifies the public release independently. If it fails, leave the last feed intact, resolve the cause and rerun the failed job. Do not repair a feed by reissuing a release or skipping attestation checks.
+A manual run on `main` with `release_tag` empty checks the production key pairs and read access with the feed deploy key, without publishing. After binary publication, **Release** dispatches a separate run with the tag. The signing job independently verifies the latest stable release and its provenance. If it fails, leave the last feed intact, resolve the cause and dispatch **Native packages** on `main` with that exact tag. Do not reissue the release or skip attestation checks.
 
 The [feed repository](https://github.com/N0namenull/axui-packages) serves the current snapshot and, from the second publication, `previous/`. Each snapshot includes source and notices. This is separate from the documentation site below.
 

@@ -14,7 +14,7 @@ Keep **Tests and builds**, **Network integration**, **Micro 128 MiB**, and **Rou
 
 ## Signed package publication
 
-A successful same-commit public release calls [Native packages](.github/workflows/packages.yml) after binary publication. Historical repairs and unattested drafts do not update feeds. Confirm the new `version.txt`, package indexes and public keys at `https://n0namenull.github.io/axui-packages/` after Pages deploys. The previous snapshot remains under `previous/`. A failed package job does not retract the binary release.
+A successful same-commit public release dispatches a separate [Native packages](.github/workflows/packages.yml) run after binary publication. Historical repairs and unattested drafts do not update feeds. Check the separate run and confirm the new `version.txt`, package indexes and public keys at `https://n0namenull.github.io/axui-packages/` after Pages deploys. The previous snapshot remains under `previous/`. A failed package job does not retract the binary release. To recover after a tooling fix, dispatch **Native packages** on `main` with `release_tag` set to the latest attested tag.
 
 Restrict the `packages` environment to the `main` branch. Its `FEED_USIGN_KEY` and `FEED_APK_KEY` must match the pinned public keys under `tools/packages/keys/`. `FEED_DEPLOY_KEY` is a write deploy key for the package repository only. Never expose these secrets to a pull request or use them for test packages. Coordinate key rotation with clients through independently verified fingerprints before replacing either public key. An ordinary manual **Native packages** run checks the keys without publishing.
 
