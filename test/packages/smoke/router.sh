@@ -143,8 +143,8 @@ if [ "$manager" = apk ]; then
     ln -s /current/*.apk /tampered/
     cp /deps/packages.adb /tampered/
     echo /tampered/packages.adb >/etc/apk/repositories.d/customfeeds.list
-    if apk verify /tampered/packages.adb; then fail 'accepted unsigned index'; fi
-    if apk add axui; then fail 'installed from unsigned index'; fi
+    if apk verify /tampered/packages.adb; then fail 'accepted foreign signature'; fi
+    if apk add axui; then fail 'installed from foreign index'; fi
 else
     sed 's/^Version: .*/Version: 999.0.0-1/' /current/Packages >/tampered/Packages
     if [ "$mode" = entware ]; then

@@ -29,11 +29,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 bash "$smoke/fixtures.sh" "$work"
 
-# Strip just the index signature, leaving a valid ADB and signed package.
-mkdir -p "$work/apk/etc/apk/keys"
-cp "$site/keys/axui.pem" "$work/apk/etc/apk/keys/"
-cp "$site/openwrt/25.12/x86_64/packages.adb" "$work/apk/packages.adb"
-APK_CONFIG=/dev/null apk adbsign --root "$work/apk" --reset-signatures "$work/apk/packages.adb"
+# Construct a valid index with a foreign signer, keeping the real signed package.
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$work/foreign.key"
+APK_CONFIG=/dev/null apk mkndx --keys-dir "$site/keys" --sign-key "$work/foreign.key" \
+    --output "$work/apk/packages.adb" "$site/openwrt/25.12/x86_64/"*.apk
 
 for release in 24 25; do
     image=$(docker import --platform linux/amd64 --change "LABEL axui.packages.owner=${work##*/}" "$work/$release.tar.gz")

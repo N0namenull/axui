@@ -2,7 +2,7 @@
 set -eu
 umask 077
 fail() { echo "AxUI: $*" >&2; exit 1; }
-[ -z "${IPKG_INSTROOT:-}" ] || fail 'offline root installation is unsupported'
+case "${IPKG_INSTROOT:-}" in ''|/) ;; *) fail 'offline root installation is unsupported' ;; esac
 if [ "$platform" = entware ]; then
     prefix=/opt
     bin=/opt/bin/axui
