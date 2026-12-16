@@ -27,6 +27,10 @@ test-install:
 	python3 -B -m unittest discover -s test/install -v
 	python3 -B -m unittest discover -s test/entware -v
 
+.PHONY: test-packages
+test-packages:
+	PYTHONPATH=tools/packages python3 -B -m unittest discover -s test/packages -v
+
 test-secrets:
 	python3 -B -m unittest discover -s test/secrets -v
 

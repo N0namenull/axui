@@ -1,0 +1,99 @@
+name: Native packages
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths: &package_paths
+      - '.github/workflows/packages.yml'
+      - '.github/workflows/release.yml'
+      - 'tools/packages/**'
+      - 'test/packages/**'
+      - 'tools/bootstrap.sh'
+      - 'tools/install.sh'
+      - 'tools/axui.openwrt'
+      - 'tools/S99axui'
+  pull_request:
+    paths: *package_paths
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install pinned package tools
+        run: |
+          bash tools/packages/toolchain.sh "$RUNNER_TEMP/feed-bin"
+          echo "$RUNNER_TEMP/feed-bin" >> "$GITHUB_PATH"
+      - name: Test package formats and ownership
+        run: make test-packages
+      - name: Exercise native managers with ephemeral signing keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: bash test/packages/run.sh
+
+  check-keys:
+    needs: verify
+    if: github.repository == 'N0namenull/axui' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
+    environment: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          bash tools/packages/toolchain.sh "$RUNNER_TEMP/feed-bin"
+          echo "$RUNNER_TEMP/feed-bin" >> "$GITHUB_PATH"
+      - name: Validate key pairs without signing packages
+        env:
+          FEED_APK_KEY: ${{ secrets.FEED_APK_KEY }}
+          FEED_USIGN_KEY: ${{ secrets.FEED_USIGN_KEY }}
+        run: bash tools/packages/sign.sh --check
+      - name: Check deploy access without pushing
+        env:
+          FEED_DEPLOY_KEY: ${{ secrets.FEED_DEPLOY_KEY }}
+        run: bash tools/packages/publish.sh --check
+
+  publish:
+    needs: verify
+    if: github.repository == 'N0namenull/axui' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    environment: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency: axui-feed-publication
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify the published release again on the signing runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python3 tools/packages/fetch.py "$RELEASE_TAG" "$RUNNER_TEMP/payload"
+          bash tools/packages/toolchain.sh "$RUNNER_TEMP/feed-bin"
+          echo "$RUNNER_TEMP/feed-bin" >> "$GITHUB_PATH"
+      - name: Sign packages and indexes
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          FEED_APK_KEY: ${{ secrets.FEED_APK_KEY }}
+          FEED_USIGN_KEY: ${{ secrets.FEED_USIGN_KEY }}
+        run: bash tools/packages/sign.sh
+      - name: Promote the signed snapshot
+        env:
+          FEED_DEPLOY_KEY: ${{ secrets.FEED_DEPLOY_KEY }}
+        run: bash tools/packages/publish.sh

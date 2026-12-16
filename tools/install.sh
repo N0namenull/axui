@@ -26,6 +26,8 @@ done
 case "$prefix" in /*) ;; *) fail 'prefix must be an absolute path' ;; esac
 [ -n "$binary" ] && [ -f "$binary" ] && [ -x "$binary" ] || fail '--binary must name an executable AxUI build for this router'
 
+owner="$prefix/share/axui/package-owner"
+[ ! -e "$owner" ] && [ ! -L "$owner" ] || fail 'package-managed installation; use opkg'
 dest="$prefix/bin/axui"
 if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then
     fail "destination must be absent or a regular file (not a symlink): $dest"

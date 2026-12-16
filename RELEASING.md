@@ -12,6 +12,12 @@ This guide is for maintainers preparing an initial public repository or a later 
 
 Keep **Tests and builds**, **Network integration**, **Micro 128 MiB**, and **Router builds** as merge requirements. Release CI uses its payload build instead of a duplicate router build.
 
+## Signed package publication
+
+A successful same-commit public release calls [Native packages](.github/workflows/packages.yml) after binary publication. Historical repairs and unattested drafts do not update feeds. Confirm the new `version.txt`, package indexes and public keys at `https://n0namenull.github.io/axui-packages/` after Pages deploys. The previous snapshot remains under `previous/`. A failed package job does not retract the binary release.
+
+Restrict the `packages` environment to the `main` branch. Its `FEED_USIGN_KEY` and `FEED_APK_KEY` must match the pinned public keys under `tools/packages/keys/`. `FEED_DEPLOY_KEY` is a write deploy key for the package repository only. Never expose these secrets to a pull request or use them for test packages. Coordinate key rotation with clients through independently verified fingerprints before replacing either public key. An ordinary manual **Native packages** run checks the keys without publishing.
+
 ## Review the material being published
 
 1. Choose a specific, reviewed commit. Inspect the full tracked tree and every intended release artifact.

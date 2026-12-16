@@ -101,6 +101,8 @@ CI exposes the independent **Micro 128 MiB** memory certification and the compil
 
 ## Configuration and router installation
 
+Use the bootstrap below for current releases. The [signed Entware and OpenWrt feeds](docs/en/getting-started.md#native-packages) contain only public keys until the next attested stable release. Do not install a package over a bootstrap installation.
+
 For manual installation, download the files for your router from [GitHub Releases](https://github.com/n0namenull/axui/releases/latest) and verify them against `SHA256SUMS` before transferring them to the router.
 
 The bilingual documentation source is in [docs/en/](docs/en/index.md) and [docs/ru/](docs/ru/index.md), including an illustrated user guide. See [documentation build instructions](docs/en/development.md).

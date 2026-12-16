@@ -506,6 +506,19 @@ esac
         return subprocess.run(self.stop_command(), env=dict(self.env, **env),
                               text=True, capture_output=True, timeout=5)
 
+    def test_controller_waits_for_the_apk_executable_on_stop(self):
+        target = self.prefix / 'usr/lib/axui/axui'
+        target.parent.mkdir(parents=True)
+        self.binary.rename(target)
+        self.binary.symlink_to(target)
+        result = subprocess.run(self.stop_command('''
+pidof() { echo 42; }
+readlink() { [ "$1" = /proc/42/exe ] && echo "$AXUI_PREFIX/usr/lib/axui/axui"; }
+service_stopped
+'''), env=self.env, text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('process did not stop cleanly', result.stderr)
+
     def test_controller_reclaims_an_interrupted_stop(self):
         body = 'printf "%s\\n" locked\nread -r proceed\nservice_stopped'
         self.state.mkdir(parents=True)

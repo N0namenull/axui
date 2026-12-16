@@ -1,5 +1,7 @@
 # Getting started
 
+For current releases, use the bootstrap for [OpenWrt](#native-openwrt-installation) or [Entware](#install-or-update-from-github). [Native packages](#native-packages) are a separate installation method, not an update to run over the bootstrap.
+
 **Upgrading to AxUI 0.1.2.** This release adapts fixes from [KeenProxy 1.1.1](https://github.com/ordo-systems/keen-proxy/releases/tag/v1.1.1). Back up your configuration and any local Geo snapshots. An invalid GeoIP database can prevent routing from starting. Replace the snapshot or disable its rules and apply the configuration. Micro still supports one VLESS connection; do not import a full KeenProxy configuration.
 
 On OpenWrt and Entware, pass `--no-pkg-install` to the 0.1.2 bootstrap to prevent automatic package installation. If a dependency is missing, the installer stops before replacing the running service. Install the reported packages manually and retry. Omit the flag for the usual automatic setup.
@@ -170,9 +172,142 @@ Resuming a draft from a later `main` commit creates no new attestations. Files t
 
 Releases that include `axui.spdx.json` also ship an SPDX software bill of materials for all binaries and the embedded panel. Verify it with the same command, then feed it to an SBOM-aware scanner, for example `grype sbom:axui.spdx.json`. See [Software bill of materials](development.md#software-bill-of-materials).
 
+## Native packages
+
+**No packages are available yet.** `https://n0namenull.github.io/axui-packages/` contains only public keys. Wait for the next stable release with [build attestations](#verify-release-provenance) and its signed indexes. There is no package for `v0.1.4`. Packages contain the release binary and service script, not a second build. The feed serves the current release and, after the second publication, one older snapshot under `previous/`.
+
+### Before switching installation methods
+
+Keep SSH access from the LAN. Before migration, upgrade or removal, isolate client traffic: it can bypass AxUI while the service is stopped. Save a private off-router copy of the **entire** `/opt/etc/axui/` (Entware) or `/etc/axui/` (OpenWrt) directory, any external token and Geo snapshots, the installed binary and service script. Record the working release tag and boot settings. Check free space for both the download and installed files.
+
+Choose **one owner**. Do not mix Entware with native OpenWrt, force an overwrite, or delete `package-owner` under `/opt/share/axui/` or `/usr/share/axui/`. If switching from bootstrap, first confirm that the signed feed has your version and architecture. Then use a trusted local copy of `tools/bootstrap.sh` to uninstall on the same platform, keeping settings:
+
+- Entware: `/opt/bin/sh ./bootstrap.sh --uninstall`
+- OpenWrt: `AXUI_PLATFORM=openwrt /bin/sh ./bootstrap.sh --uninstall`
+
+Proceed only after successful removal. Run the following commands as root for **one** platform. Stop on any error or unexpected version. Never disable TLS or signature checks.
+
+### Entware: verified local IPK
+
+Stock Entware `opkg` may not verify repository signatures. **Do not add this feed to `opkg.conf` or install a downloaded IPK directly.** Use the AxUI client from trusted `main`. Check `opkg print-architecture` against the table; the client selects the directory under `entware/`, not by `uname -m`.
+
+| Entware architecture | Directory |
+| --- | --- |
+| `x64-3.2` | `x64-k3.2` |
+| `aarch64-3.10` | `aarch64-k3.10` |
+| `armv7-3.2` | `armv7sf-k3.2` |
+| `mipsel-3.4` | `mipselsf-k3.4` |
+| `mips-3.4` | `mipssf-k3.4` |
+
+Install the prerequisites from your usual Entware repositories. Download and review the client separately before running it:
+
+```sh
+opkg update && opkg install curl ca-bundle ca-certificates openssl-util iptables
+work=$(mktemp -d /opt/tmp/axui.XXXXXX) && cd "$work" &&
+curl -fsSL --proto '=https' -o axui-entware.sh https://raw.githubusercontent.com/n0namenull/axui/main/tools/packages/axui-entware.sh
+```
+
+In that directory, replace `vX.Y.Z` with the exact published tag for **both installation and updates**:
+
+```sh
+/opt/bin/sh axui-entware.sh vX.Y.Z
+```
+
+The client pins the SHA-256 of `keys/axui.pem` (shown below), verifies `Packages.pem.sig` over the uncompressed `Packages` with OpenSSL, and checks the package name, architecture, version `X.Y.Z-1` and IPK SHA-256 before handing a local file to `opkg`. A different tag is not permission to install whatever version is available.
+
+### OpenWrt: signed package repositories
+
+Check `cat /etc/openwrt_release`. Use the firmware's **exact** `DISTRIB_ARCH`: `x86_64`, `aarch64_generic`, `aarch64_cortex-a53`, `arm_cortex-a7_neon-vfpv4`, `mipsel_24kc` or `mips_24kc`. For any other architecture or release series, do not substitute a similar feed. Use the bootstrap if supported.
+
+Install `curl` and CA certificates first. The package requires `iptables-nft` and `kmod-nft-nat` from matching firmware feeds. For UDP TPROXY also install `iptables-mod-tproxy` with `opkg install iptables-mod-tproxy` or `apk add iptables-mod-tproxy`. Check kernel support and disable flow offloading before activation.
+
+Run **one** setup block once. It checks the public key file's SHA-256 against this guide before granting system-wide package trust. Do not replace the fingerprint with a value from the download site.
+
+**OpenWrt 24.10 (`opkg`, usign key `f47bb4bcb933df36`):**
+
+```sh
+(
+  set -eu
+  . /etc/openwrt_release
+  case "$DISTRIB_RELEASE" in 24.10.*) ;; *) exit 1 ;; esac
+  grep -Eq '^option[[:space:]]+check_signature([[:space:]]+1)?[[:space:]]*$' /etc/opkg.conf
+  test ! -e /etc/opkg/axui.conf
+  base=https://n0namenull.github.io/axui-packages
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsS "$base/keys/axui.pub" -o "$key"
+  printf '%s  %s\n' 3f4ff666648e3a4496f044708076dc7f2b964c56a336040260307ef4be2cedac "$key" | sha256sum -c -
+  opkg-key add "$key"
+  printf 'src/gz axui %s/openwrt/24.10/%s\n' "$base" "$DISTRIB_ARCH" > /etc/opkg/axui.conf
+)
+```
+
+Run `opkg update && test -s /var/opkg-lists/axui && opkg list axui`. Check that `Packages.sig` passed verification and `X.Y.Z-1` is the release you expect. `opkg update` can return success even when it discards a bad index. Install with `opkg install axui`; for updates refresh and check the index again, then run `opkg upgrade axui`.
+
+**OpenWrt 25.12 (`apk` v3, EC P-256 key shared with the Entware client):**
+
+```sh
+(
+  set -eu
+  . /etc/openwrt_release
+  case "$DISTRIB_RELEASE" in 25.12.*) ;; *) exit 1 ;; esac
+  test ! -e /etc/apk/repositories.d/axui.list
+  test ! -e /etc/apk/keys/axui.pem
+  base=https://n0namenull.github.io/axui-packages
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsS "$base/keys/axui.pem" -o "$key"
+  printf '%s  %s\n' 2261ff4b6814c696f8e1e03fbeec3a698e1ddc2fc9021ba2514bf6b136ed98b8 "$key" | sha256sum -c -
+  cp "$key" /etc/apk/keys/axui.pem
+  printf '%s/openwrt/25.12/%s/packages.adb\n' "$base" "$DISTRIB_ARCH" > /etc/apk/repositories.d/axui.list
+)
+```
+
+Run `apk update && apk policy axui` and check for the expected `X.Y.Z-r1`. `apk` verifies both `packages.adb` and the APK. Install with `apk add axui`; for updates refresh and check the index again, then run `apk add --upgrade axui`. If an ownership conflict leaves a registered APK without an active installation, use `apk del axui` to remove it before resolving the conflict.
+
+### Start the packaged service
+
+A fresh package creates missing starter settings but **does not start AxUI or enable it at boot**. Review `config.yaml`, especially the LAN interface. Stop competing DNS and traffic interceptors: the starter configuration intercepts LAN DNS on port 53 on first start, even with no routing groups.
+
+**Entware** (run the non-executable script through the shell):
+
+```sh
+/opt/bin/axui --dry-run --config /opt/etc/axui/config.yaml &&
+/opt/bin/sh /opt/etc/init.d/S99axui start &&
+/opt/bin/sh /opt/etc/init.d/S99axui status
+```
+
+**OpenWrt**:
+
+```sh
+/usr/bin/axui --dry-run --config /etc/axui/config.yaml --rule-sets /var/lib/axui/rule-sets &&
+/etc/init.d/axui start &&
+/etc/init.d/axui status
+```
+
+Use `axui --url` and `axui --key` privately; on OpenWrt append `--config /etc/axui/config.yaml` to each. Check the [panel](user-guide.md#access-the-panel) and test DNS over UDP and TCP and actual client routing. A running process or accessible panel alone does not prove interception. Only then enable autostart if wanted:
+
+| Platform | Enable at boot | Disable at boot | Stop now |
+| --- | --- | --- | --- |
+| Entware | `chmod 755 /opt/etc/init.d/S99axui` | `chmod 644 /opt/etc/init.d/S99axui` | `/opt/bin/sh /opt/etc/init.d/S99axui stop` |
+| OpenWrt | `/etc/init.d/axui enable` | `/etc/init.d/axui disable` | `/etc/init.d/axui stop` |
+
+Upgrades preserve the running and autostart settings. Recheck status, DNS and routing after each change before reconnecting clients.
+
+### Remove a package or roll back
+
+On Entware, to return to the **previous published package** without changing owners, run `/opt/bin/sh axui-entware.sh --rollback vX.Y.Z` with the exact previous tag. This uses the signed `previous/` snapshot, not an arbitrary older release.
+
+To remove the package or return to bootstrap, stop AxUI and use `opkg remove axui` on Entware or OpenWrt 24.10, or `apk del axui` on OpenWrt 25.12. This keeps your settings, token and local Geo snapshots. If retiring the OpenWrt feed, also remove only the files added above: `/etc/opkg/axui.conf` and `/etc/opkg/keys/f47bb4bcb933df36`, or `/etc/apk/repositories.d/axui.list` and `/etc/apk/keys/axui.pem`.
+
+For rollback to a known-good bootstrap release, confirm package removal succeeded, restore compatible settings from the backup if needed, then use the saved tag in place of `vX.Y.Z`. The bootstrap starts the service and enables autostart:
+
+- Entware: `/opt/bin/sh ./bootstrap.sh --version vX.Y.Z`
+- OpenWrt: `AXUI_PLATFORM=openwrt /bin/sh ./bootstrap.sh --version vX.Y.Z`
+
 ## Updates and recovery { #updates-and-recovery }
 
-The panel does not manage releases. Use the same command-line bootstrap for installation, update and rollback. Keep a private off-router copy of the configuration, token, exact installed binary and service controller. For native OpenWrt, retain the matching `axui.openwrt` asset.
+The panel does not manage releases. For [native packages](#native-packages), use the package instructions above. For bootstrap installations, use the same command-line bootstrap for installation, update and rollback. Keep a private off-router copy of the configuration, token, exact installed binary and service controller. For native OpenWrt, retain the matching `axui.openwrt` asset.
 
 Select the destination with `--version vX.Y.Z`. For a scripted update or rollback, also pass `--expect-current vX.Y.Z`; a missing or mismatched installation record aborts before replacement. The installer validates the configuration and target files before replacing the running version and restores the previous files and service when startup fails. It rejects incompatible legacy configurations instead of discarding unsupported settings.
 
@@ -190,7 +325,7 @@ Before starting a manually configured installation, run `axui --dry-run --config
 
 ## Uninstall
 
-Run from the Entware root shell:
+For a [native package](#native-packages), use the package manager. To uninstall a bootstrap installation, run from the Entware root shell:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall

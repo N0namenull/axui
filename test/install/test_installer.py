@@ -67,6 +67,15 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(tmp.read_text(), 'not a staging directory')
         self.assertEqual(list(installed.parent.iterdir()), [installed])
 
+    def test_package_owner_blocks_manual_replacement(self):
+        owner = self.prefix / 'share/axui/package-owner'
+        owner.parent.mkdir(parents=True)
+        owner.write_text('opkg\n')
+        result = self.run_install('--binary', str(self.source))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('package-managed', result.stderr)
+        self.assertFalse((self.prefix / 'bin/axui').exists())
+
     def test_rejects_directory_destination(self):
         installed = self.prefix / 'bin/axui'
         installed.mkdir(parents=True)

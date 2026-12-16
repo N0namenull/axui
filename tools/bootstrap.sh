@@ -853,6 +853,11 @@ uninstall_release() {
 
 service="$prefix/$service_path"
 payload="$binary_path $service_path $release_record"
+check_package_owner() {
+    owner="$prefix/${release_record%/*}/package-owner"
+    [ ! -e "$owner" ] && [ ! -L "$owner" ] || fail 'package-managed installation; use the native package manager'
+}
+check_package_owner
 # Reject linked ancestors too: an isolated root must never redirect writes.
 for path in $payload etc/axui/config.yaml; do
     parent=$path
@@ -888,6 +893,7 @@ planned_udp=unknown
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
 lock_installer
+check_package_owner
 if [ "$platform" = openwrt ]; then work_dir="$prefix/usr/share/axui"; else work_dir="$prefix/tmp"; fi
 mkdir -p "$work_dir"
 work_dir=$(cd "$work_dir" && pwd -P)

@@ -7,6 +7,10 @@ USE_PROCD=1
 axui_root=${AXUI_PREFIX:-/}
 axui_root=${axui_root%/}
 axui_binary="$axui_root/usr/bin/axui"
+# /proc reports the real executable, not the APK activation symlink.
+if [ -L "$axui_binary" ] && [ "$(readlink "$axui_binary")" = "$axui_root/usr/lib/axui/axui" ]; then
+    axui_binary="$axui_root/usr/lib/axui/axui"
+fi
 axui_state="$axui_root/var/run/axui"
 axui_startup_state="$axui_state/startup-state"
 

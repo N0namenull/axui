@@ -95,6 +95,14 @@ The candidate limits are 8 MiB per snapshot, eight category selections and eight
 
 These limits are experimental. Run **Geo memory comparison** in GitHub Actions, or run `make web` followed by `sh test/memory/run.sh --geo-matrix` on Linux with privileged Docker and cgroup v2. The comparison builds the unchanged `c9a35a3` control and the candidate on the same runner. It uses three fresh processes per case: control, candidate with Geo off, and small and maximum selections for GeoSite only, GeoIP only, and both. It records routing probes, traffic, refresh/unload samples and router cgroup peak without changing the 64 MiB daemon limit. Results for the pinned synthetic catalogs are not evidence about every external catalog, a release, or a physical router.
 
+## Native package feeds
+
+**Native packages** uses Linux x86-64, Docker, Python 3.12+, OpenSSL, CMake and the pinned tools from `bash tools/packages/toolchain.sh /path/to/bin`. Put that directory on `PATH`, run `make test-packages`, then `bash test/packages/run.sh` with an authenticated GitHub CLI. The latter uses checksum-pinned historical release fixtures and disposable keys, never production keys. It exercises package transactions under a separate 128 MiB container limit. These measurements do not replace the daemon memory gate or certify router firmware.
+
+A manual run on `main` also checks the production key pairs and read access with the feed deploy key, without publishing. Only a successful same-commit release with provenance can publish. The signing job verifies the public release independently. If it fails, leave the last feed intact, resolve the cause and rerun the failed job. Do not repair a feed by reissuing a release or skipping attestation checks.
+
+The [feed repository](https://github.com/N0namenull/axui-packages) serves the current snapshot and, from the second publication, `previous/`. Each snapshot includes source and notices. This is separate from the documentation site below.
+
 ## Edit and translate
 
 Maintain matching Markdown filenames under `docs/en/` and `docs/ru/`. Navigation is configured in `mkdocs.yml`; the i18n plugin creates language switching and localized search/navigation.
