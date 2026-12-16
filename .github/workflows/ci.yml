@@ -125,6 +125,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: 128 MiB gate
+        # Public Debian images must not depend on the runner's Docker Hub login.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/axui-docker
         run: make memory
       - name: Preserve memory evidence
         if: always()
@@ -193,6 +196,8 @@ jobs:
           go-version: ${{ steps.go-version.outputs.version }}
           cache-dependency-path: go.sum
       - run: make integration
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/axui-docker
 
   platform:
     name: Platform matrix scope
@@ -288,6 +293,7 @@ jobs:
           sudo ip6tables-legacy -w -t filter -S
       - env:
           KP_ENTWARE_ARCH: ${{ matrix.arch }}
+          DOCKER_CONFIG: ${{ runner.temp }}/axui-docker
         run: make integration-entware
 
   # Pull requests scan only their own commits. main scans every commit
