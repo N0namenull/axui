@@ -124,17 +124,17 @@ On a prepared Entware router, install `curl` and a CA bundle if needed. Run thes
 
 ```sh
 opkg update && opkg install curl ca-bundle ca-certificates
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
 ```
 
-The bootstrap selects `axui-micro-linux-<arch>` from the latest stable release and verifies the files against `SHA256SUMS`. On Entware it installs missing `iptables` tools and registers and starts `/opt/etc/init.d/S99axui`. The first start enables LAN DNS interception even with an empty routing policy. Stop any competing interceptor first.
+The bootstrap downloads the prebuilt `axui-micro-linux-<arch>` binary from the latest stable release and verifies the files against `SHA256SUMS`. Nothing is compiled on the router. `opkg` installs dependencies, not AxUI itself. On Entware the bootstrap installs missing `iptables` tools and registers and starts `/opt/etc/init.d/S99axui`. The first start enables LAN DNS interception even with an empty routing policy. Stop any competing interceptor first.
 
 After successful installation or command-line update, the bootstrap prints the panel URL when available. Run `axui --url` to display it again and `axui --key` to print the current login token from the configured token file. These commands do not start the service or generate a token; use `--config /path/to/config.yaml` for a non-default configuration. Keep token output private. See [panel access](docs/en/user-guide.md#access-the-panel).
 
 Run the same command again to update. Existing configuration and tokens are preserved. Select a specific published release with `--version`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
 Replace `vX.Y.Z` with a real release tag. The release must contain the binary, `install.sh`, `S99axui`, and `SHA256SUMS`. If assets are still publishing, retry when they are available. Check or stop the service with `/opt/etc/init.d/S99axui status` or `/opt/etc/init.d/S99axui stop`.
@@ -144,7 +144,7 @@ For **native OpenWrt without Entware**, install `curl` and CA certificates if th
 Native releases must also contain the checksummed `axui.openwrt` service asset. A release predating that asset cannot be installed or selected as a native rollback target.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
 Use `axui --key -config /etc/axui/config.yaml` and `axui --url -config /etc/axui/config.yaml` for native configuration; the standalone CLI's default configuration path remains the Entware path. Service commands are `/etc/init.d/axui status`, `start`, `stop`, and `restart`. To uninstall, rerun the native command with `/bin/sh -s -- --uninstall`; settings, tokens, and updater preferences are retained. Existing managed Entware installations on OpenWrt are not automatically migrated.
@@ -152,14 +152,15 @@ Use `axui --key -config /etc/axui/config.yaml` and `axui --url -config /etc/axui
 To remove an installation managed by the bootstrap:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 This stops AxUI and removes its binary and Entware init script. It keeps the configuration, API token, logs, rule sets, and any previously installed external clients. Reinstall with the regular install command to reuse the saved settings.
 
-For offline or manual setup, `tools/install.sh` only stages a supplied executable. It preserves configuration and leaves service setup to the operator. After copying the binary and installer to the router, run:
+For manual or offline installation on Entware, `install.sh` copies only the binary. It preserves configuration and does not register or start the service. Copy the script and the binary for your architecture to `/opt/tmp`. For example, on ARM64:
 
 ```sh
+chmod +x /opt/tmp/axui-micro-linux-arm64
 /opt/bin/sh /opt/tmp/install.sh \
   --binary /opt/tmp/axui-micro-linux-arm64
 ```

@@ -3,7 +3,7 @@ name: Security scans
 on:
   pull_request:
   push:
-    branches: [micro-128mb]
+    branches: [main]
   schedule:
     # Daily rescan for vulnerabilities disclosed after a merge or release.
     - cron: '23 4 * * *'

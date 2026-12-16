@@ -3,7 +3,7 @@ name: CodeQL
 on:
   pull_request:
   push:
-    branches: [micro-128mb]
+    branches: [main]
   schedule:
     # Weekly rerun picks up new CodeQL queries without code changes.
     - cron: '41 4 * * 1'

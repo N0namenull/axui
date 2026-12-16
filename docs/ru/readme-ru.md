@@ -118,17 +118,17 @@ make build-router
 
 ```sh
 opkg update && opkg install curl ca-bundle ca-certificates
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh
 ```
 
-По умолчанию установщик выбирает `axui-micro-linux-<arch>` из последнего стабильного релиза и сверяет файлы по `SHA256SUMS`. На Entware он ставит недостающие утилиты `iptables`, регистрирует и запускает `S99axui`. При первом запуске включается перехват DNS в локальной сети даже без правил маршрутизации. Сначала остановите конкурирующие службы перехвата.
+По умолчанию установщик скачивает готовый бинарник `axui-micro-linux-<arch>` из последнего стабильного релиза и сверяет файлы по `SHA256SUMS`. На роутере ничего не компилируется. Через `opkg` устанавливаются только зависимости, а не сам AxUI. На Entware установщик добавляет недостающие утилиты `iptables`, регистрирует и запускает `S99axui`. При первом запуске включается перехват DNS в локальной сети даже без правил маршрутизации. Сначала остановите конкурирующие службы перехвата.
 
 После установки или обновления bootstrap печатает адрес панели, если его можно определить. Позже `axui --url` покажет его снова, а `axui --key` напечатает текущий токен. Эти команды не запускают службу и не создают токен. Если путь к конфигурации нестандартный, укажите `--config /path/to/config.yaml`. [Доступ к панели](user-guide.md#access-the-panel)
 
 Для обновления выполните команду установки снова: конфигурация и токен сохранятся. `--version` выбирает опубликованный релиз:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --version vX.Y.Z
 ```
 
 Замените `vX.Y.Z` реальным тегом. Для Entware релиз должен содержать бинарник, `install.sh`, `S99axui` и `SHA256SUMS`. Если файлы ещё публикуются, дождитесь завершения. Проверить или остановить службу можно через `/opt/etc/init.d/S99axui status` или `/opt/etc/init.d/S99axui stop`.
@@ -136,7 +136,7 @@ curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/b
 На **нативном OpenWrt без Entware** установите `curl` и сертификаты CA, если их нет, затем выполните:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | AXUI_PLATFORM=openwrt /bin/sh
 ```
 
 При установке или обновлении bootstrap ставит `flock` из настроенных репозиториев до загрузки релиза, если утилиты нет. Установщик также добавляет недостающие пользовательские пакеты межсетевого экрана из репозиториев прошивки: `iptables-nft`, `iptables-mod-tproxy` — если проверенный план использует UDP TPROXY, а поддержки нет, и `kmod-nft-nat` — если для iptables на nft нет поддержки NAT. Названия соответствуют семейству OpenWrt 24.10/25.12. Существующий backend iptables установщик сохраняет, конфигурацию firewall4 не меняет и Entware не трогает. Пакеты межсетевого экрана ставятся после проверки плана, до захвата блокировки службы и до её остановки. При ошибке пакета ничего не заменяется. Откат и удаление AxUI оставляют установленные пакеты на месте. Подробнее — в [инструкции по нативной установке](getting-started.md#native-openwrt-installation).
@@ -146,14 +146,15 @@ curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/b
 Удаление установки Entware под управлением bootstrap:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/micro-128mb/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/n0namenull/axui/main/tools/bootstrap.sh | /opt/bin/sh -s -- --uninstall
 ```
 
 Команда останавливает службу, удаляет бинарник и init-скрипт, но оставляет конфигурацию, токен, журналы, наборы правил и ранее установленные внешние клиенты. Обычная повторная установка использует сохранённые настройки.
 
-Для ручной или офлайн-установки `tools/install.sh` только размещает предоставленный бинарник. Конфигурация сохраняется, а настройка службы остаётся администратору. После копирования бинарника и скрипта на роутер выполните:
+При ручной установке на Entware, в том числе без доступа к сети, `install.sh` копирует только бинарник. Скрипт сохраняет конфигурацию, но не регистрирует и не запускает службу. Скопируйте скрипт и бинарник для своей архитектуры в `/opt/tmp`. Пример для ARM64:
 
 ```sh
+chmod +x /opt/tmp/axui-micro-linux-arm64
 /opt/bin/sh /opt/tmp/install.sh \
   --binary /opt/tmp/axui-micro-linux-arm64
 ```
