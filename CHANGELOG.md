@@ -1,5 +1,12 @@
 # Changelog
 
+## AxUI 0.1.4
+
+- Use the new rounded AxUI logo in the panel, sign-in screen, browser tab and documentation.
+- Fix scheduled dependency checks for the latest release and report when CodeQL is unavailable.
+
+No configuration migration is required from v0.1.3.
+
 ## AxUI 0.1.3
 
 Maintenance release for OpenWrt and Entware. No configuration migration is required from v0.1.2.
