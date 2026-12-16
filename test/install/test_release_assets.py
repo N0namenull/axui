@@ -15,14 +15,36 @@ WORKFLOW = ROOT / '.github/workflows/release.yml'
 PUBLISH = ROOT / 'tools/publish-release-assets.sh'
 
 
-def release_step(name):
+def release_step(name, workflow=WORKFLOW):
     """Run the workflow's shell payload, not a separate packaging implementation."""
-    lines = WORKFLOW.read_text().splitlines()
+    lines = workflow.read_text().splitlines()
     start = lines.index('        run: |', lines.index('      - name: ' + name)) + 1
     end = start
     while end < len(lines) and (lines[end].startswith('          ') or not lines[end]):
         end += 1
     return textwrap.dedent('\n'.join(lines[start:end]))
+
+
+class PlatformScopeTest(unittest.TestCase):
+    def test_select_scope_without_a_checkout(self):
+        step = release_step('Select the platform matrix', WORKFLOW.with_name('ci.yml'))
+        for revision, full, expected in (
+            ('', '', 'true'), ('', 'false', 'true'),
+            ('a' * 40, 'true', 'true'), ('b' * 40, 'false', 'false'),
+            ('refs/heads/main', 'true', None), ('a' * 39, 'false', None),
+            ('G' * 40, 'true', None),
+        ):
+            with self.subTest(revision=revision, full=full), tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, SOURCE_REF=revision, FULL_PLATFORM_MATRIX=full,
+                           GITHUB_OUTPUT='outputs')
+                result = subprocess.run(['bash', '-ec', step], env=env, cwd=tmp, timeout=5)
+                output = Path(tmp) / 'outputs'
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0)
+                    self.assertEqual(output.read_text().strip(), f'expanded={expected}')
 
 
 @unittest.skipUnless(shutil.which('jq'), 'release identity pinning requires jq')
