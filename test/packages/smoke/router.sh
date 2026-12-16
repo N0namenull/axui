@@ -38,6 +38,27 @@ arch x64-3.2 160
 EOF
         [ "$(command -v opkg)" = /opt/bin/opkg ]
         opkg install /deps/*.ipk
+        # The container has no network. Serve the mounted files for the exact
+        # production URLs so the real client checks signatures and version pins.
+        cat >/opt/bin/curl <<'EOF'
+#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        https://*) url=$1 ;;
+        -o) shift; dest=$1 ;;
+    esac
+    shift
+done
+base=https://n0namenull.github.io/axui-packages
+case "$url" in
+    "$base/keys/axui.pem") cp /keys/axui.pem "$dest" ;;
+    "$base/entware/x64-k3.2/"*) cp "$TEST_FEED/${url##*/}" "$dest" ;;
+    "$base/previous/entware/x64-k3.2/"*) cp "/previous/${url##*/}" "$dest" ;;
+    *) exit 22 ;;
+esac
+EOF
+        chmod 755 /opt/bin/curl
         ;;
     opkg)
         cat >/etc/opkg/distfeeds.conf <<'EOF'
@@ -96,7 +117,11 @@ select_feed() {
 }
 install_axui() {
     case $mode in
-        entware) opkg install "$feed"/*.ipk ;;
+        entware)
+            tag=$current
+            if [ "$feed" = /previous ]; then tag=$previous; fi
+            TEST_FEED=$feed /bin/sh /deps/client.sh "v$tag"
+            ;;
         opkg) opkg install axui ;;
         apk) apk add axui ;;
     esac
@@ -150,6 +175,11 @@ else
     if [ "$mode" = entware ]; then
         cp /current/Packages.pem.sig /tampered/
         if verify_entware /tampered; then fail 'accepted forged index'; fi
+        if TEST_FEED=/tampered /bin/sh /deps/client.sh "v$current"; then fail 'client accepted forged index'; fi
+        if TEST_FEED=/current /bin/sh /deps/client.sh "v$previous"; then fail 'client ignored version pin'; fi
+        cp /current/Packages /tampered/
+        for package in /current/*.ipk; do echo corrupted > "/tampered/${package##*/}"; done
+        if TEST_FEED=/tampered /bin/sh /deps/client.sh "v$current"; then fail 'client accepted modified IPK'; fi
     else
         ln -s /current/*.ipk /tampered/
         cp /current/Packages.sig /tampered/
@@ -189,11 +219,11 @@ echo "Roll back to $previous"
 select_feed /previous
 if [ "$manager" = apk ]; then
     apk add "axui=$previous-r1"
+elif [ "$mode" = entware ]; then
+    TEST_FEED=/current /bin/sh /deps/client.sh --rollback "v$previous"
 else
-    if [ "$mode" = opkg ]; then
-        opkg-key verify /previous/Packages.sig /previous/Packages
-        check_ipk /previous
-    fi
+    opkg-key verify /previous/Packages.sig /previous/Packages
+    check_ipk /previous
     opkg --force-downgrade install /previous/*.ipk
 fi
 installed "$previous"
@@ -225,6 +255,9 @@ check_standalone() {
     retained
 }
 select_feed /current
+if [ "$mode" = entware ]; then
+    if opkg install /current/*.ipk; then fail 'opkg accepted owner conflict'; fi
+fi
 if install_axui; then
     [ "$manager" = apk ] || fail 'opkg accepted owner conflict'
 fi

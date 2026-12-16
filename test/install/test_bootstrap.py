@@ -15,6 +15,17 @@ ROOT = Path(__file__).resolve().parents[2]
 ACCESS_URL = 'http://192.0.2.10:8086'
 ACTION_GATE = '.axui-action-v1'
 
+class PackageOwnershipTest(unittest.TestCase):
+    def test_entware_and_openwrt_package_ownership(self):
+        from test_openwrt import NativeFixture
+        for fixture in (BootstrapFixture, NativeFixture):
+            with self.subTest(platform=fixture.prefix_name):
+                case = fixture()
+                self.addCleanup(case.doCleanups)
+                case.setUp()
+                case.assert_package_protected()
+
+
 class BootstrapFixture(unittest.TestCase):
     prefix_name = 'opt'
     bootstrap_script = ROOT / 'tools/bootstrap.sh'
@@ -77,6 +88,23 @@ cp "$FIXTURES/$path" "$out"
         self.executable(self.prefix / 'etc/init.d/rc.unslung', 'exit 0')
         (self.mirror / 'version.txt').write_text('1.2.3\n')
         self.latest_release('v1.2.3')
+
+    def assert_package_protected(self):
+        owner = self.binary.parent.parent / 'share/axui/package-owner'
+        owner.parent.mkdir(parents=True, exist_ok=True)
+        self.binary.write_text('installed by native manager')
+        for manager in ('opkg', 'apk'):
+            if manager == 'opkg':
+                owner.write_text('opkg\n')
+            else:
+                owner.unlink()
+                owner.symlink_to(self.root / 'missing')
+            for args in ((), ('--uninstall',)):
+                result = self.bootstrap(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('package-managed', result.stderr)
+                self.assertEqual(self.binary.read_text(), 'installed by native manager')
+                self.assertFalse(self.requests.exists())
 
     def latest_release(self, tag):
         (self.mirror / 'latest').write_text(
