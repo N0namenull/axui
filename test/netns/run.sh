@@ -35,7 +35,12 @@ JSON
 cat >config.yaml <<'YAML'
 lan: {interface: kp-lan, wan: kp-wan}
 api: {listen: '127.0.0.1:8086', token_file: /tmp/micro/token}
-dns: {listen: '0.0.0.0:5354', upstreams: ['udp://198.51.100.2:53']}
+dns:
+  listen: '0.0.0.0:5354'
+  upstreams: ['udp://198.51.100.2:53']
+  records:
+    - {name: '*.home.test', ip: 192.0.2.40}
+    - {name: printer.home.test, ip: 192.0.2.41}
 intercept: {mode: tproxy}
 geoip: {databases: [{id: dbip, enabled: false}]}
 connections:
@@ -77,6 +82,20 @@ wait_ready() {
     fail "interception did not become ready"
 }
 wait_ready
+
+# A matching mark on a router-originated socket must not route to the proxy.
+ip -4 rule show | grep -Eq '10100:.*iif kp-lan([[:space:]]|$)' || fail "TPROXY policy missing LAN selector"
+ip netns exec lan python3 - <<'PY'
+import socket, struct
+for name, expected in [('printer.home.test', '192.0.2.41'), ('other.home.test', '192.0.2.40')]:
+    labels = b''.join(bytes([len(part)]) + part.encode() for part in name.split('.'))
+    request = struct.pack('!HHHHHH', 42, 256, 1, 0, 0, 0) + labels + b'\0\0\1\0\1'
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(3)
+        sock.sendto(request, ('192.0.2.1', 53))
+        answer = sock.recv(512)
+        assert answer[:2] == request[:2] and answer[6:8] == b'\0\1' and answer[-4:] == socket.inet_aton(expected), answer
+PY
 
 # UDP/TCP DNS including NXDOMAIN, payload-verified HTTP/HTTPS and UDP echo.
 ip netns exec lan /work/microprobe

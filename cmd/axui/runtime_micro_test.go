@@ -87,7 +87,8 @@ func TestMicroRuntimeEnvironmentOverrides(t *testing.T) {
 
 // TestMicroJournals pins the bounded journal contract: 256 memory-only route
 // entries, 128 audit entries with a 256 KiB file, and 256 deduplicated system
-// entries with a 256 KiB file.
+// entries with a 256 KiB file. File-backed journals batch writes so steady
+// traffic does not hit flash.
 func TestMicroJournals(t *testing.T) {
 	set := journal.NewSet(t.TempDir())
 	for kind, j := range set {
@@ -95,13 +96,19 @@ func TestMicroJournals(t *testing.T) {
 			t.Errorf("%s journal exceeded Micro memory budget", kind)
 		}
 	}
-	if set[journal.Routes].Options().Memory != 256 || set[journal.Routes].Options().File != "" {
-		t.Errorf("routes journal = %+v, want 256 memory-only", set[journal.Routes].Options())
+	if got := set[journal.Routes].Options(); got.Memory != 256 || got.File != "" {
+		t.Errorf("routes journal = %+v, want 256 memory-only", got)
 	}
 	if got := set[journal.Audit].Options(); got.Memory != 128 || got.MaxBytes != 256<<10 || got.File == "" {
 		t.Errorf("audit journal = %+v, want 128 entries and a 256 KiB file", got)
 	}
+	if got := set[journal.Audit].Options(); got.FlushInterval <= 0 || got.FlushBytes <= 0 {
+		t.Errorf("audit journal = %+v, want batched buffered writes", got)
+	}
 	if got := set[journal.System].Options(); got.Memory != 256 || got.MaxBytes != 256<<10 || got.File == "" || !got.Dedup {
 		t.Errorf("system journal = %+v, want 256 deduplicated entries and a 256 KiB file", got)
+	}
+	if got := set[journal.System].Options(); got.FlushInterval <= 0 || got.FlushBytes <= 0 || !got.FlushOnError {
+		t.Errorf("system journal = %+v, want batched writes with ERROR fast flush", got)
 	}
 }

@@ -58,6 +58,8 @@ type Input struct {
 	NDMSMembers map[string]string
 	// RuleSetDir holds local rule-set files referenced by the generated configuration.
 	RuleSetDir string
+	// DNSRuleSetDir optionally keeps ephemeral DNS fallback sets on a separate filesystem.
+	DNSRuleSetDir string
 	// NativeRuleSetDir holds durable binary input assets, not derived files.
 	NativeRuleSetDir string
 	// Geo contains the verified selections prepared from immutable Micro snapshots.
@@ -221,6 +223,10 @@ func Compile(in Input) (Output, error) {
 	if in.IngressInterfaces != nil {
 		interfaces = in.IngressInterfaces
 	}
+	// A saved loopback configuration can still be opened for correction.
+	if c.Intercept.Mode == model.InterceptTProxy && c.LAN.Interface == "lo" {
+		interfaces = []string{}
+	}
 	plan := netfilter.Plan{
 		FakeIP:            len(fakeIPNames) != 0,
 		BlockEncryptedDNS: c.DNS.BlockEncrypted,
@@ -252,7 +258,10 @@ func Compile(in Input) (Output, error) {
 	if scope != nil && scope.guard == ScopeGuardDropTCP {
 		scope = nil
 	}
-	engineConfig, geo := singBox(c, in.RuleSetDir, in.NativeRuleSetDir, networks, classes, conns, chains, subChains, tags, scope, fakeIPNames, in.Micro, in.Geo)
+	if in.DNSRuleSetDir == "" {
+		in.DNSRuleSetDir = in.RuleSetDir
+	}
+	engineConfig, geo := singBox(c, in.RuleSetDir, in.DNSRuleSetDir, in.NativeRuleSetDir, networks, classes, conns, chains, subChains, tags, scope, fakeIPNames, in.Micro, in.Geo)
 	sb, err := json.MarshalIndent(engineConfig, "", "  ")
 	if err != nil {
 		return Output{}, err
@@ -308,13 +317,20 @@ func policies(in Input, plan *netfilter.Plan, splitClasses map[string]string) (c
 		allowedIngress[name] = true
 	}
 	var owners map[netip.Addr]string
-	if multiLAN && (len(c.Clients) != 0 || len(in.NDMSMembers) != 0) {
-		owners = devices.IPv4Owners(in.Neighbors)
+	singleLANAliases := !multiLAN && len(in.Neighbors.Aliases) != 0
+	if len(c.Clients) != 0 || len(in.NDMSMembers) != 0 {
+		if multiLAN {
+			owners = devices.IPv4Owners(in.Neighbors)
+		} else if singleLANAliases {
+			owners = devices.IPv4OwnersWithAliases(in.Neighbors)
+		}
 	}
 	// Off addresses are excluded only after every active source is known: the
 	// first matching network may be Off while another subnet or client still
 	// intercepts the same address.
 	var excluded []excludedPolicy
+	var aliasExclusions []devices.ARPBinding
+	var activePinned map[netip.Addr]bool
 	var scopedClients scopeClientSources
 	for cl, class := range routingClients(in, splitClasses) {
 		var ip netip.Addr
@@ -349,6 +365,13 @@ func policies(in Input, plan *netfilter.Plan, splitClasses map[string]string) (c
 						}
 					}
 					continue
+				}
+			} else if cl.Mode == model.ModeOff {
+				// Keep the legacy primary binding; only unambiguous aliases bypass interception.
+				for _, b := range in.Neighbors.Aliases[key] {
+					if allowedIngress[b.Interface] && owners[b.IP] == key {
+						aliasExclusions = append(aliasExclusions, b)
+					}
 				}
 			}
 			// The engine keys positive client policies by source IP. Do not
@@ -390,6 +413,12 @@ func policies(in Input, plan *netfilter.Plan, splitClasses map[string]string) (c
 		if mode != model.ModeSplit && mode != model.ModeFull {
 			continue
 		}
+		if singleLANAliases && cl.IP != "" {
+			if activePinned == nil {
+				activePinned = make(map[netip.Addr]bool)
+			}
+			activePinned[ip] = true
+		}
 		if len(bindings) == 0 {
 			plan.Sources = append(plan.Sources, pol.source)
 		} else {
@@ -419,6 +448,17 @@ func policies(in Input, plan *netfilter.Plan, splitClasses map[string]string) (c
 			(off.pinned && slices.ContainsFunc(plan.SourcesIngress, func(source netfilter.IngressSource) bool { return source.IP == addr })) {
 			plan.Excluded = append(plan.Excluded, addr)
 			clients = append(clients, off.policy)
+		}
+	}
+	for _, alias := range aliasExclusions {
+		// Respect pinned positives regardless of their position in the
+		// effective client list, and keep aliases out of the global Off class.
+		if activePinned[alias.IP] {
+			continue
+		}
+		plan.ExcludedIngress = append(plan.ExcludedIngress, netfilter.IngressSource(alias))
+		if plan.OpenWrtScope != nil && alias.Interface == plan.OpenWrtScope.Ingress {
+			scopedClients.add(alias.IP, model.ModeOff)
 		}
 	}
 	// Learned positives are suppressed on duplicate addresses, so only global
@@ -597,7 +637,7 @@ func subscriptions(c *model.Config, tags map[string]string) []SubscriptionChain 
 }
 
 // singBox orders global blocks, client policies, and network policies after sniffing.
-func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []policy, classes []clientSourceClass, conns connOut, chains []FailoverChain, subChains []SubscriptionChain, tags map[string]string, scope *compiledOpenWrtScope, fakeIPNames []string, micro bool, snapshot *microgeo.Rules) (obj, geoCodes) {
+func singBox(c *model.Config, ruleSetDir, dnsDir, nativeRuleSetDir string, networks []policy, classes []clientSourceClass, conns connOut, chains []FailoverChain, subChains []SubscriptionChain, tags map[string]string, scope *compiledOpenWrtScope, fakeIPNames []string, micro bool, snapshot *microgeo.Rules) (obj, geoCodes) {
 	inbounds := []obj{{"type": "redirect", "tag": tagTCPIn, "listen": "0.0.0.0", "listen_port": c.Intercept.TCPPort}}
 	sniffIn := []string{tagTCPIn}
 	if c.Intercept.Mode == model.InterceptTProxy {
@@ -609,7 +649,7 @@ func singBox(c *model.Config, ruleSetDir, nativeRuleSetDir string, networks []po
 		inbounds = append(inbounds, scopedTCPInbound(&scope.plan))
 		sniffIn = append(sniffIn, tagScopedTCPIn)
 	}
-	ruleSets, blockSets, groupSets, geo := groupRuleSets(c, ruleSetDir, nativeRuleSetDir, snapshot)
+	ruleSets, blockSets, groupSets, geo := groupRuleSets(c, ruleSetDir, dnsDir, nativeRuleSetDir, snapshot)
 	rules := []obj{{"inbound": sniffIn, "action": "sniff"}}
 	if len(fakeIPNames) != 0 {
 		// Before sniffing, only an already recovered FakeIP destination has a
@@ -751,7 +791,7 @@ type geoCodes struct{ countries, categories []string }
 
 // groupRuleSets shares match sets across sources. Routed tiers are explicit
 // entries, DNS-to-IP fallback, native binaries, then IP-database groups.
-func groupRuleSets(c *model.Config, dir, nativeDir string, snapshot *microgeo.Rules) (sets []obj, block, routed []groupSet, geo geoCodes) {
+func groupRuleSets(c *model.Config, dir, dnsDir, nativeDir string, snapshot *microgeo.Rules) (sets []obj, block, routed []groupSet, geo geoCodes) {
 	var countryBlock, countryRouted, nativeRouted []groupSet
 	seen := map[string]bool{}
 	for i, g := range ordinaryGroups(c) {
@@ -878,7 +918,7 @@ func groupRuleSets(c *model.Config, dir, nativeDir string, snapshot *microgeo.Ru
 		}
 		tag := DomainTag(*g)
 		if !declaredDNS[tag] {
-			sets = append(sets, obj{"type": "local", "tag": tag, "format": "source", "path": filepath.Join(dir, tag+".json")})
+			sets = append(sets, obj{"type": "local", "tag": tag, "format": "source", "path": filepath.Join(dnsDir, tag+".json")})
 			declaredDNS[tag] = true
 		}
 		dnsRouted = append(dnsRouted, groupSet{tags: []string{tag}, target: g.Target, group: i, dns: true})

@@ -291,8 +291,11 @@ export interface StatsSnapshot {
   system: { cpu: number; mem_pct: number; mem_mb: number; process?: { cpu?: number; rss_bytes: number } }
 }
 
+// Manual local DNS answer: an exact name or "*.suffix" answered with a fixed IPv4.
+export interface DnsRecord { name: string; ip: string }
+
 // Resolver endpoints, routing and interception policy, bootstrap addresses, and blocking options.
-export interface DNSConfig {listen:string;upstreams:string[];fallback:string;route?:''|'direct'|'connection';connection?:string;failure?:''|'strict'|'direct';bootstrap?:Record<string,string>;client_ip_upstream?:string;block_encrypted?:boolean;firefox_canary?:boolean;bypass_sources?:string[]}
+export interface DNSConfig {listen:string;upstreams:string[];fallback:string;route?:''|'direct'|'connection';connection?:string;failure?:''|'strict'|'direct';bootstrap?:Record<string,string>;client_ip_upstream?:string;block_encrypted?:boolean;firefox_canary?:boolean;bypass_sources?:string[];records?:DnsRecord[]}
 
 // Configured downloadable blocklist and its update policy.
 export interface FilterSource {id:string;name:string;url:string;enabled:boolean;auto_update:boolean}

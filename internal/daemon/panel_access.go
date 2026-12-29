@@ -36,6 +36,7 @@ func CheckPanelAccess(ctx context.Context, current, next *model.Config) error {
 		return nil
 	}
 	if current == nil || !reflect.DeepEqual(current.API, next.API) ||
+		!slices.Equal(current.DNS.Records, next.DNS.Records) ||
 		dnsClientIPNeedsToken(current.DNS, next.DNS) || !dnsDestinationsApproved(current, next) {
 		return ErrPanelAccess
 	}

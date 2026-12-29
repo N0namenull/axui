@@ -41,7 +41,7 @@ func (d *Daemon) prepareTopologyLocked(ctx context.Context, cfg *model.Config) (
 		if err != nil {
 			return netfilter.Topology{}, fmt.Errorf("%w: %w", errProtectionPreflight, err)
 		}
-		d.normalizeTopology(&topology, cfg.LAN)
+		d.normalizeTopology(&topology, cfg)
 		d.logIngress(topology.Ingress)
 	}
 	if topology.ScopeUnavailable != "" {
@@ -55,9 +55,13 @@ func (d *Daemon) prepareTopologyLocked(ctx context.Context, cfg *model.Config) (
 
 // normalizeTopology keeps compile-only stubs on the configured interface list
 // while preserving an explicitly empty eligible set from the real snapshot.
-func (d *Daemon) normalizeTopology(topology *netfilter.Topology, lan model.LAN) {
+func (d *Daemon) normalizeTopology(topology *netfilter.Topology, cfg *model.Config) {
 	if topology.Ingress.Interfaces == nil {
-		topology.Ingress.Interfaces = lan.IngressInterfaces()
+		topology.Ingress.Interfaces = cfg.LAN.IngressInterfaces()
+	}
+	if cfg.Intercept.Mode == model.InterceptTProxy && slices.Contains(topology.Ingress.Interfaces, "lo") {
+		topology.Ingress.Interfaces = slices.DeleteFunc(slices.Clone(topology.Ingress.Interfaces), func(name string) bool { return name == "lo" })
+		topology.Ingress.Skipped = append(topology.Ingress.Skipped, netfilter.IngressSkip{Interface: "lo", Reason: "loopback cannot receive TPROXY traffic"})
 	}
 }
 
@@ -120,7 +124,7 @@ func (d *Daemon) refreshTopologyLocked(ctx context.Context) (netfilter.Topology,
 }
 
 func (d *Daemon) reconcileTopologyLocked(ctx context.Context, topology netfilter.Topology, probeTCP scopeTCPProbe, startDNS func() error) (netfilter.Topology, bool) {
-	d.normalizeTopology(&topology, d.cfg.LAN)
+	d.normalizeTopology(&topology, d.cfg)
 	protectedChanged := !slices.Equal(topology.ProtectedPrefixes, d.plan.ProtectedPrefixes)
 	scope, err := d.prepareScopeRefreshLocked(ctx, topology, protectedChanged, probeTCP, startDNS)
 	if err != nil {
@@ -132,9 +136,17 @@ func (d *Daemon) reconcileTopologyLocked(ctx context.Context, topology netfilter
 	if topology.ScopeUnavailable != "" && topology.ScopeUnavailable != d.topology.ScopeUnavailable {
 		d.log.Warn("OpenWrt scoped DNS unavailable", "reason", topology.ScopeUnavailable)
 	}
-	// Legacy single-ingress does not depend on the runtime interface snapshot.
+	ingress := d.transitionIngress(d.cfg, topology.Ingress.Interfaces)
+	if d.cfg.Intercept.Mode == model.InterceptTProxy {
+		// Recreate lost policy objects even when the firewall plan did not change.
+		if err := d.reconcileRouteLocked(d.cfg, ingress); err != nil {
+			d.log.Error("refresh TPROXY policy route", "err", err)
+			d.discardUnsafePlanLocked(ctx)
+			return netfilter.Topology{}, false
+		}
+	}
 	multiLAN := len(d.cfg.LAN.AdditionalInterfaces) != 0
-	ingressChanged := (multiLAN || d.cfg.OpenWrtScope != nil) && !slices.Equal(topology.Ingress.Interfaces, d.plan.Interfaces)
+	ingressChanged := (multiLAN || d.cfg.OpenWrtScope != nil || d.cfg.Intercept.Mode == model.InterceptTProxy) && !slices.Equal(topology.Ingress.Interfaces, d.plan.Interfaces)
 	guardChanged := (scope.guard != compile.ScopeGuardNone) != d.plan.ScopeGuardOnly ||
 		(scope.guard == compile.ScopeGuardDropTCP && d.scopeBoundIfIndex != 0)
 	if !d.dependenciesPending && !protectedChanged && !ingressChanged && !guardChanged && !scope.dnsReopened {
@@ -180,6 +192,13 @@ func (d *Daemon) reconcileTopologyLocked(ctx context.Context, topology netfilter
 		}
 		d.discardUnsafePlanLocked(ctx)
 		return netfilter.Topology{}, false
+	}
+	if len(ingress) != len(topology.Ingress.Interfaces) {
+		if err := d.reconcileRouteLocked(d.cfg, out.Plan.Interfaces); err != nil {
+			d.log.Error("retire TPROXY ingress", "err", err)
+			d.discardUnsafePlanLocked(ctx)
+			return netfilter.Topology{}, false
+		}
 	}
 	if out.Plan.ScopeGuardOnly {
 		// A prior failed publication may have left a candidate DNS socket.
@@ -325,4 +344,61 @@ func (d *Daemon) applyTopologyCoreLocked(ctx context.Context, topology netfilter
 
 func lanIngressChanged(prev, next model.LAN) bool {
 	return prev.Interface != next.Interface || !slices.Equal(prev.AdditionalInterfaces, next.AdditionalInterfaces)
+}
+
+// transitionIngress keeps retiring interfaces routed until their firewall
+// rules are gone. Never mutate the caller's topology snapshot.
+func (d *Daemon) transitionIngress(cfg *model.Config, next []string) []string {
+	if cfg.Intercept.Mode != model.InterceptTProxy || d.plan.Mode != model.InterceptTProxy {
+		return next
+	}
+	original := len(next)
+	for _, name := range d.plan.Interfaces {
+		if !slices.Contains(next, name) {
+			if len(next) == original {
+				union := make([]string, original, original+len(d.plan.Interfaces))
+				copy(union, next)
+				next = union
+			}
+			next = append(next, name)
+		}
+	}
+	return next
+}
+
+// Inspect conflicts before replacing the running engine or DNS listener.
+func (d *Daemon) preflightRouteLocked(cfg *model.Config, interfaces []string) error {
+	next := netfilter.TProxyRoute{Mark: cfg.Intercept.FWMark, Table: cfg.Intercept.RouteTable, Interfaces: d.transitionIngress(cfg, interfaces)}
+	if len(next.Interfaces) == 0 {
+		return next.PreflightLegacyRetirement(d.routeLease)
+	}
+	if next.Mark == d.route.Mark && next.Table == d.route.Table {
+		return next.Preflight(nil)
+	}
+	return next.Preflight(d.routeLease)
+}
+
+// reconcileRouteLocked leases only LAN-scoped rules. Keep failed cleanup owned
+// so rollback or the next watchdog tick can finish it without deleting borrowed rules.
+func (d *Daemon) reconcileRouteLocked(cfg *model.Config, interfaces []string) error {
+	if cfg.Intercept.Mode != model.InterceptTProxy {
+		return d.removeRouteLocked()
+	}
+	next := netfilter.TProxyRoute{Mark: cfg.Intercept.FWMark, Table: cfg.Intercept.RouteTable, Interfaces: interfaces}
+	if d.routeLease != nil && len(interfaces) != 0 && next.Mark == d.route.Mark && next.Table == d.route.Table {
+		if err := d.routeLease.Reconcile(next); err != nil {
+			return err
+		}
+		d.route = next
+		return nil
+	}
+	if err := d.removeRouteLocked(); err != nil {
+		return err
+	}
+	if len(interfaces) == 0 {
+		return next.RetireLegacyUnscoped()
+	}
+	lease, err := next.AcquireLease()
+	d.route, d.routeLease = next, lease
+	return err
 }

@@ -75,6 +75,8 @@ type Config struct {
 	ClientIPUpstream *model.Upstream
 	Fallback         string // Legacy system resolver host:port over UDP.
 	Timeout          time.Duration
+	// LocalRecord owns all query types for a matching name, except the Firefox canary.
+	LocalRecord func(string) (netip.Addr, bool)
 	// Blocked reports whether a domain should receive a local block response.
 	Blocked func(name string) bool
 	// DropAAAA returns empty AAAA answers when IPv6 tunneling is unsupported.
@@ -441,6 +443,16 @@ func (s *Server) resolve(ctx context.Context, req *dns.Msg) (*dns.Msg, time.Time
 	reason := ""
 	if s.cfg.BlockReason != nil && s.cfg.BlockReason(q.Name) == "firefox-canary" {
 		return reply(req, dns.RcodeNameError), time.Time{}
+	}
+	if s.cfg.LocalRecord != nil {
+		if ip, ok := s.cfg.LocalRecord(q.Name); ok {
+			m := reply(req, dns.RcodeSuccess)
+			if q.Qtype == dns.TypeA && q.Qclass == dns.ClassINET {
+				hdr := dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}
+				m.Answer = []dns.RR{&dns.A{Hdr: hdr, A: ip.AsSlice()}}
+			}
+			return m, time.Time{}
+		}
 	}
 	if s.cfg.Blocked(q.Name) {
 		reason = "manual"

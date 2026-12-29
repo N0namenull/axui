@@ -114,7 +114,7 @@ start_service() {
         -rule-sets "$axui_root/var/lib/axui/rule-sets" \
         -iptables "$axui_root/usr/sbin/iptables" \
         -iptables-restore "$axui_root/usr/sbin/iptables-restore"
-    set -- "AXUI_STARTUP_STATE_FILE=$axui_startup_state"
+    set -- "AXUI_STARTUP_STATE_FILE=$axui_startup_state" "AXUI_DNS_RULE_SETS=$axui_state/dns-rule-sets"
     if [ -x "$axui_root/sbin/fw4" ]; then
         set -- "$@" "AXUI_FW4_EVENTS=1"
     fi

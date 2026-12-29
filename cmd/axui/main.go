@@ -39,7 +39,10 @@ import (
 )
 
 // main selects read-only disclosure, dry-run, synthetic demo, or the live router lifecycle.
-func main() {
+func main() { os.Exit(run()) }
+
+// Return an exit code so shutdown and journal cleanup run on startup errors too.
+func run() int {
 	configureRuntime()
 	configPath := flag.String("config", "/opt/etc/axui/config.yaml", "configuration file path")
 	arpPath := flag.String("arp", "/proc/net/arp", "ARP table path")
@@ -59,36 +62,36 @@ func main() {
 
 	if *showSensitive && !*dryRun {
 		fmt.Fprintln(os.Stderr, "-show-sensitive requires -dry-run")
-		os.Exit(1)
+		return 1
 	}
 
 	if *autoloadUpdateGuard && (*startupProtocol || *key || *showURL || *dryRun || *uiDemo) {
 		fmt.Fprintln(os.Stderr, "-autoload-update-guard cannot be combined with other operation modes")
-		os.Exit(1)
+		return 1
 	}
 	if *startupProtocol {
 		fmt.Println("1")
-		return
+		return 0
 	}
 
 	if err := rejectAccessConflict(*key, *showURL, *dryRun, *uiDemo); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
 	if *key || *showURL {
 		if err := discloseAccess(os.Stdout, *configPath, *key); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	if *dryRun {
 		if err := printDryRun(*configPath, *arpPath, *ruleSetDir, *showSensitive); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -100,9 +103,9 @@ func main() {
 		fw.IPTables = *iptables
 		if err := daemon.AutoloadUpdateGuard(ctx, *configPath, fw); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	// Keep journals beside derived rule sets; the UI demo uses memory only.
@@ -121,14 +124,14 @@ func main() {
 	cfg, err := configstore.Load(*configPath)
 	if err != nil {
 		log.Error("configuration", "stage", "load", "reason", configstore.DiagnosticReason(err))
-		os.Exit(1)
+		return 1
 	}
 	if *uiDemo {
 		if err := serveAPI(ctx, cfg.API, api.NewDemo(cfg), log, nil); err != nil {
 			log.Error("web interface", "err", err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	fw := netfilter.NewFirewall()
@@ -150,6 +153,7 @@ func main() {
 	panelConfig := cfg.API
 	d := daemon.New(daemon.Options{
 		ConfigPath: *configPath, ARPPath: *arpPath, RuleSetDir: *ruleSetDir, WatchInterval: *watch,
+		DNSRuleSetDir: os.Getenv("AXUI_DNS_RULE_SETS"),
 		InitialConfig: cfg,
 		Firewall:      fw, Log: log, Journals: journals, SingBoxLog: singBoxLog(journals[journal.System], log),
 		NativeOpenWrt:    nativeOpenWrt,
@@ -179,9 +183,9 @@ func main() {
 		}
 	}()
 	if err := d.Run(ctx); err != nil {
-		hook.Close()
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // singBoxLog exposes a retained pipe to each engine instance and mirrors its
@@ -332,7 +336,11 @@ func writeDryRun(w io.Writer, out compile.Output, ruleSetDir string, showSensiti
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			fmt.Fprintf(w, "\n# %s/%s\n%s\n", ruleSetDir, name, out.RuleSets[name])
+			dir := ruleSetDir
+			if volatile := os.Getenv("AXUI_DNS_RULE_SETS"); volatile != "" && compile.IsDNSRuleSetFilename(name) {
+				dir = volatile
+			}
+			fmt.Fprintf(w, "\n# %s/%s\n%s\n", dir, name, out.RuleSets[name])
 		}
 	}
 	fmt.Fprintln(w, "\n# iptables-restore --noflush")
@@ -382,6 +390,7 @@ func dryRunOutput(configPath, arpPath, ruleSetDir string, showSensitive bool, re
 	neighbors, _ := devices.ReadARP(arpPath, topology.Ingress.Interfaces, len(cfg.LAN.AdditionalInterfaces) != 0)
 	out, err := compile.Compile(compile.Input{
 		Config: cfg, Neighbors: neighbors, RuleSetDir: ruleSetDir,
+		DNSRuleSetDir:     os.Getenv("AXUI_DNS_RULE_SETS"),
 		NativeRuleSetDir:  model.NativeRuleSetDir(configPath),
 		ProtectedPrefixes: topology.ProtectedPrefixes, IngressInterfaces: topology.Ingress.Interfaces,
 		Micro: model.Micro, Geo: geo,

@@ -45,7 +45,13 @@ Open **Clients**:
 
 A client override is identified by MAC address and takes precedence over its network policy. Keep at least one known management client able to reach the panel while testing.
 
+On a single LAN, a MAC-only **Off** override covers additional IPv4 addresses learned for the same device, except conflicting or reserved addresses. Apply checks the ARP table before adding such an override. If the table cannot be read, retry after discovery recovers or assign a fixed address.
+
+VLESS TCP links with REALITY can include `spx`. The engine ignores the SpiderX path; it does not emulate Xray's path behavior.
+
 ## 5. Configure DNS and interception
+
+In **Settings → DNS**, add up to 64 local IPv4 records. Enter `printer.home.test` or `*.home.test` and a unicast address such as `192.0.2.10`, then **Apply**. Editing these records requires the panel token even on trusted networks. Exact names win, then the longest matching wildcard. A wildcard covers all descendants, not the suffix itself. Names must be unique after case and IDNA normalization.
 
 Under **Settings**, configure:
 

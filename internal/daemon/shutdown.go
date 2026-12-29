@@ -35,21 +35,24 @@ func (d *Daemon) stopInterceptionLocked() {
 			d.log.Warn("remove rules", "err", err)
 		}
 	}
-	d.removeRouteLocked()
+	if err := d.removeRouteLocked(); err != nil {
+		d.log.Warn("remove TPROXY route", "err", err)
+	}
 	d.closeDNSLocked()
 	d.eng.Close()
 	d.activeGeo, d.candidateGeo = preparedGeo{}, preparedGeo{}
 	d.scopeBoundIfIndex = 0
 }
 
-func (d *Daemon) removeRouteLocked() {
-	if d.routeRelease == nil {
-		return
+func (d *Daemon) removeRouteLocked() error {
+	if d.routeLease != nil {
+		if err := d.routeLease.Release(); err != nil {
+			return err
+		}
+		d.routeLease = nil
+		d.route.Interfaces = nil
 	}
-	if err := d.routeRelease(); err != nil {
-		d.log.Warn("remove TPROXY route", "err", err)
-	}
-	d.routeRelease = nil
+	return nil
 }
 
 // restoreInactiveLocked tears down a failed first activation without activating

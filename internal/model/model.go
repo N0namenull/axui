@@ -249,6 +249,7 @@ func (c *Config) boundMultiLANRules(add func(string, ...any)) {
 
 // DNS configures local interception, upstream transport, and failure policy.
 type DNS struct {
+	Records []DNSRecord `yaml:"records,omitempty" json:"records,omitempty"`
 	// Route is empty for legacy system fallback, or explicitly direct/connection.
 	Route      string `yaml:"route,omitempty" json:"route,omitempty"`
 	Connection string `yaml:"connection,omitempty" json:"connection,omitempty"`
@@ -659,6 +660,9 @@ func (c *Config) Validate() error {
 	default:
 		add("intercept.mode: unknown mode %q", c.Intercept.Mode)
 	}
+	if c.DNS.BlockEncrypted && c.Intercept.usesTCPRedirectPort(853) {
+		add("intercept.tcp_port: choose a TCP redirect range that excludes port 853 while dns.block_encrypted is enabled")
+	}
 	if c.Intercept.RouteTable < 1 || c.Intercept.RouteTable > 252 {
 		// Keenetic BusyBox ip accepts table IDs up to 255; 253–255 are reserved.
 		add("intercept.route_table: %d outside range 1–252", c.Intercept.RouteTable)
@@ -673,9 +677,13 @@ func (c *Config) Validate() error {
 		add("fake_ip: requires the IPv4 wildcard DNS listen address (0.0.0.0)")
 	} else if len(c.LAN.AdditionalInterfaces) != 0 && listen.Addr() != netip.IPv4Unspecified() {
 		add("dns.listen: multiple LAN interfaces require the IPv4 wildcard address (0.0.0.0)")
+	} else if c.Intercept.conflictsWithTCPRedirect(listen) {
+		add("dns.listen: port %d is reserved for TCP interception", listen.Port())
 	}
-	if _, err := netip.ParseAddrPort(c.API.Listen); err != nil {
+	if listen, err := netip.ParseAddrPort(c.API.Listen); err != nil {
 		add("api.listen: %v", err)
+	} else if c.Intercept.conflictsWithTCPRedirect(listen) {
+		add("api.listen: port %d is reserved for TCP interception", listen.Port())
 	}
 	for i, s := range c.API.NoTokenFrom {
 		if _, err := netip.ParsePrefix(strings.TrimSpace(s)); err != nil {
@@ -1280,6 +1288,10 @@ func (c *Config) ValidateDraft() error {
 		return err
 	}
 	var errs []string
+	// Keep pre-upgrade files loadable, but do not save a loopback policy rule.
+	if c.LAN.Interface == "lo" && c.Intercept.Mode == InterceptTProxy {
+		errs = append(errs, "lan.interface: loopback cannot be used with intercept.mode tproxy")
+	}
 	for i, raw := range c.DNS.Upstreams {
 		if u, err := ParseUpstream(raw); err == nil && u.Port == 0 {
 			errs = append(errs, fmt.Sprintf("dns.upstreams[%d]: port must be a number from 1 to 65535", i))

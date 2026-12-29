@@ -103,6 +103,8 @@ CI exposes the independent **Micro 128 MiB** memory certification and the compil
 
 From v0.2.0, choose the bootstrap below or [signed Entware and OpenWrt packages](docs/en/getting-started.md#native-packages). Do not install a package over a bootstrap installation.
 
+**Upgrading to 0.3.0?** Reserve TCP ports 7901–7932 with the default settings. See [upgrade notes](docs/en/getting-started.md) and [local DNS records](docs/en/user-guide.md).
+
 For manual installation, download the files for your router from [GitHub Releases](https://github.com/n0namenull/axui/releases/latest) and verify them against `SHA256SUMS` before transferring them to the router.
 
 The bilingual documentation source is in [docs/en/](docs/en/index.md) and [docs/ru/](docs/ru/index.md), including an illustrated user guide. See [documentation build instructions](docs/en/development.md).

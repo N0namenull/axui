@@ -1,5 +1,19 @@
 # Changelog
 
+## AxUI 0.3.0
+
+Selected changes from [KeenProxy 1.3.0](https://github.com/ordo-systems/keen-proxy/releases/tag/v1.3.0), adapted to AxUI Micro.
+
+- Add up to 64 local IPv4 DNS records through Settings and Apply. Exact names and wildcard suffixes stay local, including during background refresh.
+- Scope UDP TPROXY policy rules to LAN ingress. Check conflicts before Apply and restore missing rules without taking ownership of other services' routes.
+- Spread TCP redirects across a port range to avoid collisions between clients. Check that the entire range is free before upgrading: **7901–7932** by default, capped at 65535.
+- Reduce DNS refresh work and keep changing DNS fallback rules in the service runtime directory instead of persistent storage.
+- Batch audit and system journal writes. Shut down cleanly to save pending entries; a power failure can lose them.
+- Load explicitly enrolled firmware modules at startup in either interception mode.
+- Accept VLESS REALITY links with `spx` (the engine ignores the path), handle stale DoH connections and account for multiple IPv4 addresses per device.
+
+Keep the current installation method. Back up settings and Geo snapshots; remove `dns.records` before rolling back to 0.2.0. See the [upgrade guide](docs/en/getting-started.md). Micro remains limited to one VLESS connection.
+
 ## AxUI 0.2.0
 
 - Install signed native packages on Entware, OpenWrt 24.10 (IPK) and OpenWrt 25.12 (APK). The Entware client checks the signature and requested version before passing a local IPK to opkg.

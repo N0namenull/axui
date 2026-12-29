@@ -23,7 +23,15 @@ Domain routing uses TLS SNI or HTTP Host when available. DNS observations cannot
 
 UDP destination-port groups apply only with TPROXY interception. Ports 53 and 443 cannot be selected: port 53 remains DNS, and forwarded UDP/443 is rejected to encourage TCP fallback rather than silently routed as ordinary UDP.
 
+### TCP and UDP listeners
+
+Both modes reserve up to 32 consecutive TCP redirect ports (7901–7932 by default). Keep these internal listeners inaccessible from WAN. A remote destination using one of these ports is still routable. TPROXY restricts UDP policy rules to eligible LAN interfaces; `lo` is not eligible. A saved TPROXY configuration using `lo` stays editable but does not intercept traffic. Select a real LAN or switch to REDIRECT before applying.
+
+On supported firmware, startup now attempts explicitly enrolled kernel modules even in REDIRECT mode. This does not enable UDP interception. A failed TPROXY module load alone does not prevent REDIRECT startup.
+
 ## DNS
+
+Local records (`dns.records`, entries with `name` and `ip`) take precedence over DNS blocks except the enabled Firefox canary. They return A answers with TTL 60 seconds and empty successful answers for other types, without sending the query upstream. They do not create IP routing rules. A separate application traffic block still applies. The supplied services keep changing DNS fallback rules in the runtime directory (`AXUI_DNS_RULE_SETS`); standalone runs default to `-rule-sets`.
 
 The DNS listener accepts UDP and TCP on the LAN. Upstreams can use UDP, DNS-over-HTTPS or DNS-over-TLS. A hostname in a DoH/DoT URL needs a literal address or an explicit bootstrap IP; TLS still verifies the configured hostname.
 

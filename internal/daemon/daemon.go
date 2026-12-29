@@ -50,6 +50,7 @@ type Options struct {
 	InitialConfig *model.Config // optional validated startup snapshot; ownership transfers to the daemon
 	ARPPath       string        // /proc/net/arp
 	RuleSetDir    string        // local sing-box client address rule-sets
+	DNSRuleSetDir string        // volatile DNS fallback sets; defaults to RuleSetDir
 	WatchInterval time.Duration // watchdog interval for firewall and neighbor checks
 	Firewall      *netfilter.Firewall
 	Log           *slog.Logger
@@ -68,27 +69,29 @@ type Options struct {
 
 // Daemon owns runtime components and coordinates serialized configuration changes.
 type Daemon struct {
-	domainGeneration  atomic.Pointer[domainGeneration]
-	featureMu         sync.Mutex
-	dnsInfo           DNSInfo
-	domains           *domaincache.Cache
-	domainSlots       chan struct{}
-	domainWake        chan struct{}
-	domainUrgent      chan struct{}
-	domainUrgentMu    sync.Mutex
-	domainUrgentAt    time.Time     // earliest requested write deadline; zero means no deadline
-	domainPublished   atomic.Uint64 // cache revision last written to the rule files
-	domainMu          sync.Mutex
-	domainError       string
-	domainWritten     time.Time
-	domainFingerprint []byte
-	domainFirstQueued atomic.Bool // one first-answer wake until the next publication attempt
-	domainFallback    atomic.Pointer[compile.DNSFallbackMatcher]
-	opt               Options
-	log               *slog.Logger
-	tproxyProbe       func(context.Context) netfilter.TProxyReadiness
-	moduleDiagnostics func(context.Context) netfilter.KernelModules
-	moduleAutoload    func(context.Context, string) (bool, error)
+	domainGeneration   atomic.Pointer[domainGeneration]
+	featureMu          sync.Mutex
+	dnsInfo            DNSInfo
+	domains            *domaincache.Cache
+	domainSlots        chan struct{}
+	domainWake         chan struct{}
+	domainUrgent       chan struct{}
+	domainUrgentMu     sync.Mutex
+	domainUrgentAt     time.Time     // earliest requested write deadline; zero means no deadline
+	domainPublished    atomic.Uint64 // cache revision last written to the rule files
+	domainMu           sync.Mutex
+	domainError        string
+	domainWritten      time.Time
+	domainConfig       *model.Config // last published configuration, under d.mu
+	domainFiles        []string      // last published ephemeral filenames, under d.mu
+	domainPrunePending bool
+	domainFirstQueued  atomic.Bool // one first-answer wake until the next publication attempt
+	domainFallback     atomic.Pointer[compile.DNSFallbackMatcher]
+	opt                Options
+	log                *slog.Logger
+	tproxyProbe        func(context.Context) netfilter.TProxyReadiness
+	moduleDiagnostics  func(context.Context) netfilter.KernelModules
+	moduleAutoload     func(context.Context, string) (bool, error)
 
 	readTopology func(*model.Config) (netfilter.Topology, error)
 	readNDMS     func(context.Context) (ndmsSnapshot, string)
@@ -141,7 +144,7 @@ type Daemon struct {
 	dnsAdmission           dnsfront.Admission
 	dnsResumeAfterFirewall bool // rollback restored the previous dependencies, but not its firewall
 	route                  netfilter.TProxyRoute
-	routeRelease           func() error // non-nil while a TPROXY policy route is acquired
+	routeLease             *netfilter.TProxyRouteLease
 
 	plan           netfilter.Plan
 	planOn         bool           // entry jumps may be installed (also after a partial install)
@@ -364,7 +367,10 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 	tproxyEnrolled := false
 	if blocked == nil {
 		var autoloadErr error
-		tproxyEnrolled, autoloadErr = d.autoloadKernelModulesLocked(ctx, cfg.Intercept.Mode == model.InterceptTProxy)
+		tproxyEnrolled, autoloadErr = d.autoloadKernelModulesLocked(ctx)
+		if cfg.Intercept.Mode != model.InterceptTProxy {
+			tproxyEnrolled, autoloadErr = false, nil
+		}
 		blocked = d.tproxyPreflight(ctx, cfg, autoloadErr)
 	}
 	timing.end("interception preflight", phase, blocked == nil)
@@ -388,7 +394,7 @@ func (d *Daemon) startLocked(ctx context.Context, activate func(context.Context,
 			blocked = fmt.Errorf("%w: %w", errProtectionPreflight, topologyErr)
 		}
 	} else {
-		d.normalizeTopology(&topology, cfg.LAN)
+		d.normalizeTopology(&topology, cfg)
 		d.logIngress(topology.Ingress)
 		d.neighbors = d.readNeighbors(topology.Ingress.Interfaces, multiLAN)
 		if blocked == nil {
@@ -491,6 +497,9 @@ func (d *Daemon) dnsListenerConfig() dnsfront.Config {
 	}
 	m := lists.New(blocks)
 	cfg := d.dnsConfig(d.cfg.DNS, d.cfg)
+	if len(d.cfg.DNS.Records) != 0 {
+		cfg.LocalRecord = d.cfg.DNS.LocalDNS().Lookup
+	}
 	cfg.Admission = &d.dnsAdmission
 	if d.cfg.DNS.Route == "connection" {
 		cfg.SnapshotQuery = d.snapshotDNSQuery

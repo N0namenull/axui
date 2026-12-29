@@ -1,10 +1,10 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -262,8 +262,9 @@ func (d *Daemon) flushDomains() bool {
 		return false
 	}
 	ok := d.writeDNSLocked()
-	if ok && d.domainError == "" {
+	if ok && d.domainPrunePending {
 		d.cleanDNSFilesLocked()
+		d.domainPrunePending = false
 	}
 	return ok
 }
@@ -272,29 +273,58 @@ func (d *Daemon) flushDomains() bool {
 // write progress under domainMu. Promotion deadlines are acknowledged only
 // after the files reflect them; a failed write leaves them pending.
 func (d *Daemon) writeDNSLocked() bool {
-	view := d.domainView()
-	sets := compile.DNSRuleSets(d.cfg, recordsMap(view.records))
-	fingerprint, _ := json.Marshal(sets)
-	d.domainMu.Lock()
-	if bytes.Equal(fingerprint, d.domainFingerprint) && d.domainError == "" {
-		d.domainPublished.Store(view.revision)
-		d.domainMu.Unlock()
-		d.domains.AcknowledgePromotions(view.promotions)
+	dir := d.dnsRuleSetDir()
+	if d.cfg == d.domainConfig && d.domainError == "" && d.domainPublished.Load() == d.domains.RoutingRevision() && d.domainFilesPresent(dir) {
 		return true
 	}
-	for name, raw := range sets {
-		if err := writeFile(d.opt.RuleSetDir, name, raw, 0o644); err != nil {
+	view := d.domainViewWith(compile.NewDomainMatcher(d.cfg))
+	sets := compile.DNSRuleSets(d.cfg, recordsMap(view.records))
+	d.domainMu.Lock()
+	if len(sets) != 0 {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			d.domainError = err.Error()
 			d.domainMu.Unlock()
 			return false
 		}
 	}
-	d.domainFingerprint = fingerprint
+	for name, raw := range sets {
+		if err := writeFile(dir, name, raw, 0o644); err != nil {
+			d.domainError = err.Error()
+			d.domainMu.Unlock()
+			return false
+		}
+	}
+	if d.domainConfig != d.cfg {
+		d.domainPrunePending = true
+	}
+	d.domainConfig = d.cfg
+	d.domainFiles = d.domainFiles[:0]
+	for name := range sets {
+		d.domainFiles = append(d.domainFiles, name)
+	}
 	d.domainWritten = time.Now()
 	d.domainError = ""
 	d.domainPublished.Store(view.revision)
 	d.domainMu.Unlock()
 	d.domains.AcknowledgePromotions(view.promotions)
+	return true
+}
+
+func (d *Daemon) dnsRuleSetDir() string {
+	if dir := d.opt.DNSRuleSetDir; dir != "" {
+		return dir
+	}
+	return d.opt.RuleSetDir
+}
+
+// A tmpfs may disappear while the daemon still holds an unchanged cache.
+func (d *Daemon) domainFilesPresent(dir string) bool {
+	for _, name := range d.domainFiles {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
 	return true
 }
 
@@ -460,12 +490,16 @@ func (d *Daemon) RefreshDomains(ctx context.Context, names []string, preview boo
 	ctx, cancel := domainQueryContext(ctx, g, core)
 	defer cancel()
 	matcher := compile.NewDomainMatcher(cfg)
+	local := cfg.DNS.LocalDNS()
 	clean := make([]string, 0, len(names))
 	seen := map[string]bool{}
 	for _, name := range names {
 		e, err := model.ParseEntry(name)
 		if err != nil || e.Kind != model.EntryDomain {
 			return DomainStatus{}, fmt.Errorf("invalid domain: %s", name)
+		}
+		if _, ok := local.Lookup(e.Domain); ok {
+			continue
 		}
 		if !preview && !matcher.Match(e.Domain) {
 			return DomainStatus{}, fmt.Errorf("domain is not in the applied list: %s", e.Domain)
@@ -534,6 +568,10 @@ func (d *Daemon) runDomains(ctx context.Context) {
 	var resolver *dnsfront.Server
 	var generation *domainGeneration
 	var resolverCore engine.Generation
+	var indexed *model.Config
+	var matcher *compile.DomainMatcher
+	var roots []string
+	existing := make(map[string]domaincache.Record)
 	defer func() {
 		wg.Wait()
 		if resolver != nil {
@@ -586,9 +624,7 @@ func (d *Daemon) runDomains(ctx context.Context) {
 		cfg, gen, core := d.domainState()
 		free := cap(d.domainSlots) - len(d.domainSlots)
 		var deadlines domaincache.Deadlines
-		var view domainView
-		var haveView bool
-		var matcher *compile.DomainMatcher
+		haveView := false
 		if cfg == nil {
 			openingAt, openingUntil = time.Time{}, time.Time{}
 			urgentAt = time.Time{}
@@ -608,15 +644,15 @@ func (d *Daemon) runDomains(ctx context.Context) {
 				nextReclaim = time.Time{}
 				openingAt, openingUntil = time.Time{}, time.Time{}
 			}
-			matcher = compile.NewDomainMatcher(cfg)
+			if indexed != cfg {
+				indexed = cfg
+				matcher = compile.NewDomainMatcher(cfg)
+				roots = matcher.Roots()
+			}
 			if free > 0 {
-				view = d.domainViewWith(matcher)
+				clear(existing)
+				deadlines = d.domains.ScheduleMetadata(matcher.Match, existing)
 				haveView = true
-				deadlines = domaincache.Deadlines{
-					PromotionDeadline: view.promotionDeadline,
-					OpeningAt:         view.openingAt,
-					OpeningUntil:      view.openingUntil,
-				}
 			} else {
 				deadlines = d.domains.DeadlineMetadata(matcher.Match)
 			}
@@ -688,15 +724,11 @@ func (d *Daemon) runDomains(ctx context.Context) {
 			continue
 		}
 		if !haveView {
-			view = d.domainViewWith(matcher)
+			clear(existing)
+			d.domains.ScheduleMetadata(matcher.Match, existing)
 		}
-		records := view.records
 		now = time.Now()
-		names := refreshDomainNames(cfg, records, now)
-		existing := make(map[string]domaincache.Record, len(records))
-		for _, r := range records {
-			existing[r.Name] = r
-		}
+		names := scheduledDomainNames(roots, existing, now)
 		// A full cache can be dominated by records from an earlier
 		// configuration or by matching children the scheduler no longer
 		// renews. Reclaim those under the current generation before admission
@@ -713,13 +745,9 @@ func (d *Daemon) runDomains(ctx context.Context) {
 					continue
 				}
 				nextReclaim = time.Now().Add(domainFlushInterval)
-				view = d.domainViewWith(matcher)
-				records = view.records
-				openingAt, openingUntil = view.openingAt, view.openingUntil
-				existing = make(map[string]domaincache.Record, len(records))
-				for _, r := range records {
-					existing[r.Name] = r
-				}
+				clear(existing)
+				deadlines = d.domains.ScheduleMetadata(matcher.Match, existing)
+				openingAt, openingUntil = deadlines.OpeningAt, deadlines.OpeningUntil
 				now = time.Now()
 				openingFlush = openingFlushAt(openingAt, openingUntil, lastFlush, now)
 				if !openingFlush.IsZero() {
@@ -926,7 +954,7 @@ func domainRefreshQueue(names []string, existing map[string]domaincache.Record, 
 		at    time.Time
 		retry bool
 	}
-	due := make([]dueName, 0, len(names))
+	var due []dueName
 	for _, name := range names {
 		if _, busy := inflight[name]; busy {
 			continue
@@ -1027,19 +1055,15 @@ func domainRecentlyObserved(observedAt, now time.Time) bool {
 	return !observedAt.IsZero() && now.Sub(observedAt) < domainObservedWindow
 }
 
-// refreshDomainNames keeps configured roots and recently observed subdomains warm;
-// service refreshes do not count as device use.
-func refreshDomainNames(cfg *model.Config, records []domaincache.Record, now time.Time) []string {
-	names := compile.DomainNames(cfg)
-	matcher := compile.NewDomainMatcher(cfg)
-	seen := map[string]bool{}
-	for _, n := range names {
-		seen[n] = true
-	}
-	for _, r := range records {
-		if matcher.Match(r.Name) && !seen[r.Name] && domainRecentlyObserved(r.ObservedAt, now) {
-			names = append(names, r.Name)
-			seen[r.Name] = true
+// scheduledDomainNames reuses sorted immutable roots, extending them only for
+// recently observed matching children. Queue sorting supplies dispatch order.
+func scheduledDomainNames(roots []string, existing map[string]domaincache.Record, now time.Time) []string {
+	names := roots[:len(roots):len(roots)]
+	for name, r := range existing {
+		if domainRecentlyObserved(r.ObservedAt, now) {
+			if _, found := slices.BinarySearch(roots, name); !found {
+				names = append(names, name)
+			}
 		}
 	}
 	return names
@@ -1130,7 +1154,7 @@ func dnsRouteNote(cfg *model.Config, records []domaincache.Record, raw, ip strin
 // Called after Apply/rollback is finished, never while the old engine still uses its files.
 func (d *Daemon) cleanDNSFilesLocked() {
 	keep := compile.DNSRuleSets(d.cfg, nil)
-	d.pruneRuleSetFiles(func(_ int, name string) bool {
+	d.pruneRuleSetFiles(d.dnsRuleSetDir(), func(_ int, name string) bool {
 		_, active := keep[name]
 		return !active && compile.IsDNSRuleSetFilename(name)
 	})

@@ -248,8 +248,14 @@ func TestPersistenceKeepsOverlappingHistoryAfterFailedRescan(t *testing.T) {
 	opt := Options{File: filepath.Join(t.TempDir(), "system.jsonl")}
 	synctest.Test(t, func(t *testing.T) {
 		j := New(opt)
+		defer j.Close()
 		active := j.Add(Entry{Message: "active entry"})
-		j.Close()
+		j.mu.Lock()
+		closeErr := j.closeFileLocked()
+		j.mu.Unlock()
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if err := os.WriteFile(opt.File+".1", []byte("{\"id\":1,\"message\":\"backup entry\"}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -533,15 +539,18 @@ func TestPersistenceWarningsAppearOnceInSystemMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 		audit.Add(Entry{Message: "audit write fails"})
+		audit.Flush()
 		// If the audit warning went through persistence, system.jsonl now
 		// exists as a file and cannot be blocked by this directory.
 		if err := os.Mkdir(systemPath, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		sys.Add(Entry{Message: "system write fails too"})
+		sys.Flush()
 		time.Sleep(time.Minute)
 		audit.Add(Entry{Message: "audit retry still fails"})
 		pending := sys.Add(Entry{Message: "system retry still fails"})
+		set.Flush()
 		warnings := sys.Find(Query{Text: "journal persistence paused"}, nil).Entries
 		if len(warnings) != 2 || !strings.Contains(warnings[0].Message, systemPath) || !strings.Contains(warnings[1].Message, auditPath) {
 			t.Fatalf("expected one warning for each failed journal: %+v", warnings)
@@ -554,13 +563,15 @@ func TestPersistenceWarningsAppearOnceInSystemMemory(t *testing.T) {
 		defer cancel()
 		// A busy System journal can repeat the last message throughout an outage.
 		saved := sys.Add(Entry{Message: pending.Message})
+		if err := sys.Flush(); err != nil {
+			t.Fatal(err)
+		}
 		if update := <-ch; saved.ID != pending.ID || saved.Count != 2 || update.ID != saved.ID || update.Count != 2 {
 			t.Fatalf("retry replaced the repeated System entry: %+v %+v", saved, update)
 		}
 		if entries := New(Options{File: systemPath}).Find(Query{}, nil).Entries; len(entries) != 1 || entries[0].ID != saved.ID || entries[0].Count != 2 {
 			t.Fatalf("system warnings persisted or blocked recovery: %+v", entries)
 		}
-		sys.Close()
 		if err := os.Remove(systemPath); err != nil {
 			t.Fatal(err)
 		}
@@ -568,6 +579,7 @@ func TestPersistenceWarningsAppearOnceInSystemMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 		sys.Add(Entry{Message: "new storage outage"})
+		sys.Flush()
 		if warnings := sys.Find(Query{Text: "journal persistence paused"}, nil).Entries; len(warnings) != 3 || !strings.Contains(warnings[0].Message, systemPath) {
 			t.Fatalf("new outage was not reported after recovery: %+v", warnings)
 		}

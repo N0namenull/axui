@@ -3,10 +3,10 @@
 package netfilter
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netlink/nl"
@@ -17,16 +17,31 @@ import (
 // rules (priorities 0 and 1158 on Netcraze Titan SE).
 const RulePriority = 10100
 
-// TProxyRoute installs a fwmark policy rule and a local default route via lo.
-// These deliver marked TPROXY packets to the sing-box socket.
-type TProxyRoute struct {
-	Mark  uint32
-	Table int
+// scopedRules builds one policy rule per ingress interface. It never falls
+// back to an unscoped rule, which would capture router-originated traffic.
+func (r TProxyRoute) scopedRules() ([]*netlink.Rule, error) {
+	names := r.ingressInterfaces()
+	if len(names) == 0 {
+		return nil, errors.New("TPROXY policy route requires at least one ingress interface")
+	}
+	// The kernel routes locally generated packets as if they arrived on lo.
+	if slices.Contains(names, "lo") {
+		return nil, errors.New("TPROXY policy route cannot use loopback interface \"lo\"")
+	}
+	rules := make([]*netlink.Rule, len(names))
+	for i, name := range names {
+		rules[i] = r.legacyUnscopedRule()
+		rules[i].IifName = name
+	}
+	return rules, nil
 }
 
-func (r TProxyRoute) rule() *netlink.Rule {
+// legacyUnscopedRule is the single rule installed through AxUI v0.2.0. It is only
+// used to recognize and remove a copy left behind by an unclean stop.
+func (r TProxyRoute) legacyUnscopedRule() *netlink.Rule {
 	rule := netlink.NewRule()
 	rule.Family = unix.AF_INET
+	rule.Type = unix.FR_ACT_TO_TBL
 	rule.Mark = r.Mark
 	mask := r.Mark
 	rule.Mask = &mask
@@ -47,24 +62,314 @@ func (r TProxyRoute) route() (*netlink.Route, error) {
 	}, nil
 }
 
-// Apply installs the policy rule and local route idempotently.
+// Apply installs the policy rules and local route idempotently, replacing a
+// legacy unscoped rule.
 func (r TProxyRoute) Apply() error {
 	rt, err := r.route()
 	if err != nil {
 		return err
 	}
-	if err := netlink.RouteReplace(rt); err != nil {
+	return r.apply(&kernelRouteOps{}, rt)
+}
+
+func (r TProxyRoute) apply(ops routeOps, rt *netlink.Route) error {
+	rules, err := r.scopedRules()
+	if err != nil {
+		return err
+	}
+	// A refused migration must leave the routing table untouched.
+	if err := r.removeLegacyRules(ops); err != nil {
+		return err
+	}
+	if err := ops.RouteReplace(rt); err != nil {
 		return fmt.Errorf("local default route in table %d: %w", r.Table, err)
 	}
-	if err := netlink.RuleAdd(r.rule()); err != nil && !errors.Is(err, unix.EEXIST) {
+	for _, rule := range rules {
+		if err := ops.RuleAdd(rule); err != nil && !errors.Is(err, unix.EEXIST) {
+			return fmt.Errorf("%s: %w", describeRule(rule), err)
+		}
+	}
+	return nil
+}
+
+// removeLegacyRules deletes every legacy unscoped copy, or none if a delete
+// request could remove another rule instead.
+func (r TProxyRoute) removeLegacyRules(ops routeOps) error {
+	legacy := r.legacyUnscopedRule()
+	view := routeInspection{ops: ops}
+	count, err := view.removableUnscopedRules(legacy)
+	if err != nil {
+		return fmt.Errorf("inspect legacy %s: %w", describeRule(legacy), err)
+	}
+	return deleteLegacyRules(ops, legacy, count)
+}
+
+// RetireLegacyUnscoped removes the rule left by an older release when there is
+// no ingress to acquire scoped rules for. It ignores Interfaces, leaves routes
+// and scoped rules alone, and refuses if a deletion would be ambiguous.
+func (r TProxyRoute) RetireLegacyUnscoped() error {
+	return r.removeLegacyRules(&kernelRouteOps{})
+}
+
+func deleteLegacyRules(ops routeOps, legacy *netlink.Rule, count int) error {
+	for range count {
+		if err := ops.RuleDel(legacy); err != nil && !alreadyAbsent(err) {
+			return fmt.Errorf("remove legacy %s: %w", describeRule(legacy), err)
+		}
+	}
+	return nil
+}
+
+func describeRule(rule *netlink.Rule) string {
+	if rule.IifName == "" {
+		return fmt.Sprintf("ip rule fwmark 0x%x", rule.Mark)
+	}
+	return fmt.Sprintf("ip rule fwmark 0x%x iif %s", rule.Mark, rule.IifName)
+}
+
+// alreadyAbsent recognizes deletion of a missing object: the kernel reports
+// ESRCH for routes and ENOENT for policy rules.
+func alreadyAbsent(err error) bool {
+	return errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT)
+}
+
+// Ready inspects both halves of the policy route without acquiring either.
+func (r TProxyRoute) Ready() (bool, error) {
+	rt, err := r.route()
+	if err != nil {
+		return false, err
+	}
+	return r.ready(&kernelRouteOps{}, rt)
+}
+
+func (r TProxyRoute) ready(ops routeOps, rt *netlink.Route) (bool, error) {
+	rules, err := r.scopedRules()
+	if err != nil {
+		return false, err
+	}
+	view := routeInspection{ops: ops}
+	for _, rule := range rules {
+		if found, err := view.existingPolicyRule(rule); err != nil || !found {
+			return false, err
+		}
+	}
+	found, _, err := view.localDefault(rt)
+	return found, err
+}
+
+// Preflight checks for conflicts without requiring either policy object to exist.
+// A retiring lease projects only objects that its release would remove. A
+// legacy unscoped rule is accepted if acquisition could safely replace it.
+func (r TProxyRoute) Preflight(retiring *TProxyRouteLease) error {
+	rt, err := r.route()
+	if err != nil {
+		return err
+	}
+	return r.preflight(&kernelRouteOps{}, rt, retiring)
+}
+
+func (r TProxyRoute) preflight(ops routeOps, rt *netlink.Route, retiring *TProxyRouteLease) error {
+	rules, err := r.scopedRules()
+	if err != nil {
+		return err
+	}
+	view := routeInspection{ops: ops, allowLegacyUnscoped: true}
+	if retiring != nil {
+		view.retireRules, view.retireRoute = retiring.rules, retiring.route
+	}
+	if _, _, err := r.inspectRules(&view, rules); err != nil {
+		return err
+	}
+	found, occupied, err := view.localDefault(rt)
+	if err != nil {
+		return fmt.Errorf("inspect local default route in table %d: %w", r.Table, err)
+	}
+	if occupied && !found {
+		return fmt.Errorf("conflicting default route in table %d: %w", r.Table, unix.EEXIST)
+	}
+	return nil
+}
+
+// PreflightLegacyRetirement checks whether RetireLegacyUnscoped could remove an
+// older release's rule once the retiring lease, if any, has been released. It
+// ignores Interfaces and does not inspect routes.
+func (r TProxyRoute) PreflightLegacyRetirement(retiring *TProxyRouteLease) error {
+	return r.preflightLegacyRetirement(&kernelRouteOps{}, retiring)
+}
+
+func (r TProxyRoute) preflightLegacyRetirement(ops routeOps, retiring *TProxyRouteLease) error {
+	view := routeInspection{ops: ops}
+	if retiring != nil {
+		view.retireRules = retiring.rules
+	}
+	if _, err := view.removableUnscopedRules(r.legacyUnscopedRule()); err != nil {
 		return fmt.Errorf("ip rule fwmark 0x%x: %w", r.Mark, err)
 	}
 	return nil
 }
 
+// inspectRules returns the wanted rules missing from the kernel and the number
+// of legacy unscoped copies that must be removed before adding them.
+func (r TProxyRoute) inspectRules(view *routeInspection, rules []*netlink.Rule) (missing []*netlink.Rule, legacy int, err error) {
+	for _, rule := range rules {
+		found, err := view.existingPolicyRule(rule)
+		if err != nil {
+			return nil, 0, fmt.Errorf("%s: %w", describeRule(rule), err)
+		}
+		if !found {
+			missing = append(missing, rule)
+		}
+	}
+	unscoped := r.legacyUnscopedRule()
+	legacy, err = view.removableUnscopedRules(unscoped)
+	if err != nil {
+		return nil, 0, fmt.Errorf("inspect legacy %s: %w", describeRule(unscoped), err)
+	}
+	return missing, legacy, nil
+}
+
+// TProxyRouteLease tracks only the route and rules created by its acquisition.
+// Compatible borrowed objects are omitted and never released.
+type TProxyRouteLease struct {
+	ops   routeOps
+	mark  uint32 // with table, identifies the policy even if every object is borrowed
+	table int
+	rules []*netlink.Rule
+	route *netlink.Route
+}
+
+// Release removes only acquired objects, retaining cleanup on failure.
+func (l *TProxyRouteLease) Release() error {
+	err := l.deleteRules(func(*netlink.Rule) bool { return true })
+	if l.route != nil {
+		if routeErr := l.ops.RouteDel(l.route); routeErr != nil && !alreadyAbsent(routeErr) {
+			err = errors.Join(err, fmt.Errorf("remove local default route in table %d: %w", l.route.Table, routeErr))
+		} else {
+			l.route = nil
+		}
+	}
+	return err
+}
+
+// Reconcile changes the leased ingress to target.Interfaces without touching
+// rules that stay wanted or the shared local route. The mark and table must not
+// change. After an error the lease still tracks everything it owns, possibly
+// including rules outside both ingress sets, so the caller must reconcile again
+// or release it.
+func (l *TProxyRouteLease) Reconcile(target TProxyRoute) error {
+	rt, err := target.route()
+	if err != nil {
+		return err
+	}
+	return l.reconcile(target, rt)
+}
+
+func (l *TProxyRouteLease) reconcile(target TProxyRoute, rt *netlink.Route) error {
+	rules, err := target.scopedRules()
+	if err != nil {
+		return err
+	}
+	if target.Mark != l.mark || target.Table != l.table {
+		return errors.New("cannot change the mark or table of an acquired TPROXY policy route")
+	}
+	view := routeInspection{ops: l.ops, allowLegacyUnscoped: true}
+	missing, legacy, err := target.inspectRules(&view, rules)
+	if err != nil {
+		return err
+	}
+	if err := l.restoreRoute(&view, rt); err != nil {
+		return err
+	}
+	if err := deleteLegacyRules(l.ops, target.legacyUnscopedRule(), legacy); err != nil {
+		return err
+	}
+	// Add before deleting, so a failed addition leaves the old ingress working.
+	if err := l.addRules(missing); err != nil {
+		return err
+	}
+	obsolete := func(rule *netlink.Rule) bool { return !containsIngress(rules, rule.IifName) }
+	return l.deleteRules(obsolete)
+}
+
+// restoreRoute recreates the local default route if it was removed externally.
+func (l *TProxyRouteLease) restoreRoute(view *routeInspection, rt *netlink.Route) error {
+	found, _, err := view.localDefault(rt)
+	if err != nil {
+		return fmt.Errorf("inspect local default route in table %d: %w", rt.Table, err)
+	}
+	if found {
+		return nil
+	}
+	created, err := addLocalDefault(view, rt)
+	if created {
+		l.route = rt
+	}
+	return err
+}
+
+// addRules installs missing rules. On failure it removes the ones it created,
+// except those the lease already owned and had lost to an external change.
+func (l *TProxyRouteLease) addRules(missing []*netlink.Rule) error {
+	var added []*netlink.Rule
+	for _, rule := range missing {
+		if err := l.ops.RuleAdd(rule); err != nil {
+			isAdded := func(rule *netlink.Rule) bool { return slices.Contains(added, rule) }
+			return errors.Join(fmt.Errorf("%s: %w", describeRule(rule), err), l.deleteRules(isAdded))
+		}
+		if !containsIngress(l.rules, rule.IifName) {
+			added = append(added, rule)
+			l.rules = append(l.rules, rule)
+		}
+	}
+	return nil
+}
+
+// deleteRules removes the selected owned rules, retaining failed deletions.
+func (l *TProxyRouteLease) deleteRules(selected func(*netlink.Rule) bool) error {
+	var errs []error
+	var retained []*netlink.Rule
+	for _, rule := range l.rules {
+		if selected(rule) {
+			err := l.ops.RuleDel(rule)
+			if err == nil || alreadyAbsent(err) {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("remove %s: %w", describeRule(rule), err))
+		}
+		retained = append(retained, rule)
+	}
+	l.rules = retained
+	return errors.Join(errs...)
+}
+
+func containsIngress(rules []*netlink.Rule, name string) bool {
+	return slices.ContainsFunc(rules, func(rule *netlink.Rule) bool { return rule.IifName == name })
+}
+
+// rollBack undoes a failed acquisition. It returns the lease only if some
+// objects could not be removed, so that the caller can retry their release.
+func (l *TProxyRouteLease) rollBack(cause error) (*TProxyRouteLease, error) {
+	if err := l.Release(); err != nil {
+		return l, errors.Join(cause, err)
+	}
+	return nil, cause
+}
+
 // Acquire creates the policy objects without replacing existing routes. Its
-// release function removes only objects created by this acquisition.
-func (r TProxyRoute) Acquire() (release func() error, err error) {
+// release function removes only objects created by this acquisition. If it is
+// returned with an error, some objects remain and still need to be released.
+func (r TProxyRoute) Acquire() (func() error, error) {
+	lease, err := r.AcquireLease()
+	if lease == nil {
+		return nil, err
+	}
+	return lease.Release, err
+}
+
+// AcquireLease retains the ownership information needed to preflight
+// replacements. A lease returned with an error owns only the objects that a
+// failed rollback left behind; the caller must keep retrying its release.
+func (r TProxyRoute) AcquireLease() (*TProxyRouteLease, error) {
 	rt, err := r.route()
 	if err != nil {
 		return nil, err
@@ -77,8 +382,10 @@ type routeOps interface {
 	RuleDel(*netlink.Rule) error
 	dumpIPv4Rules(func([]byte) bool) error
 	RouteAdd(*netlink.Route) error
+	RouteReplace(*netlink.Route) error
 	RouteDel(*netlink.Route) error
 	RouteListFiltered(int, *netlink.Route, uint64) ([]netlink.Route, error)
+	LinkByIndex(int) (netlink.Link, error)
 }
 
 type kernelRouteOps struct{ netlink.Handle }
@@ -91,164 +398,85 @@ func (*kernelRouteOps) dumpIPv4Rules(visit func([]byte) bool) error {
 	return req.ExecuteIter(unix.NETLINK_ROUTE, unix.RTM_NEWRULE, visit)
 }
 
-func (r TProxyRoute) acquire(ops routeOps, rt *netlink.Route) (func() error, error) {
-	rule := r.rule()
-	rule.Type = unix.FR_ACT_TO_TBL
-	borrowRule, err := existingPolicyRule(ops, rule)
+func (r TProxyRoute) acquire(ops routeOps, rt *netlink.Route) (*TProxyRouteLease, error) {
+	rules, err := r.scopedRules()
 	if err != nil {
-		return nil, fmt.Errorf("ip rule fwmark 0x%x: %w", r.Mark, err)
+		return nil, err
 	}
-	routeErr := ops.RouteAdd(rt)
+	view := routeInspection{ops: ops, allowLegacyUnscoped: true}
+	missing, legacy, err := r.inspectRules(&view, rules)
+	if err != nil {
+		return nil, err
+	}
+	created, err := addLocalDefault(&view, rt)
+	if err != nil {
+		return nil, err
+	}
+	lease := &TProxyRouteLease{ops: ops, mark: r.Mark, table: r.Table}
+	if created {
+		lease.route = rt
+	}
+	// Remove the legacy rule before adding scoped rules: a delete request
+	// without an interface could otherwise match one of them.
+	if err := deleteLegacyRules(ops, r.legacyUnscopedRule(), legacy); err != nil {
+		return lease.rollBack(err)
+	}
+	for _, rule := range missing {
+		if err := ops.RuleAdd(rule); err != nil {
+			return lease.rollBack(fmt.Errorf("%s: %w", describeRule(rule), err))
+		}
+		lease.rules = append(lease.rules, rule)
+	}
+	return lease, nil
+}
+
+// addLocalDefault creates the route or accepts a compatible existing one, and
+// reports whether it was created.
+func addLocalDefault(view *routeInspection, rt *netlink.Route) (created bool, err error) {
+	routeErr := view.ops.RouteAdd(rt)
+	if routeErr == nil {
+		return true, nil
+	}
 	if errors.Is(routeErr, unix.EEXIST) {
-		found, err := matchingLocalDefault(ops, rt)
+		found, _, err := view.localDefault(rt)
 		if err != nil {
-			return nil, fmt.Errorf("inspect local default route in table %d: %w", r.Table, err)
+			return false, fmt.Errorf("inspect local default route in table %d: %w", rt.Table, err)
 		}
-		if !found {
-			return nil, fmt.Errorf("local default route in table %d: %w", r.Table, routeErr)
+		if found {
+			return false, nil
 		}
-	} else if routeErr != nil {
-		return nil, fmt.Errorf("local default route in table %d: %w", r.Table, routeErr)
 	}
-	releaseRoute := func() error {
-		if routeErr == nil {
-			if err := ops.RouteDel(rt); err != nil && !errors.Is(err, unix.ESRCH) {
-				return fmt.Errorf("remove local default route in table %d: %w", r.Table, err)
-			}
-		}
-		return nil
-	}
-	if borrowRule {
-		return releaseRoute, nil
-	}
-	if err := ops.RuleAdd(rule); err != nil {
-		return nil, errors.Join(fmt.Errorf("ip rule fwmark 0x%x: %w", r.Mark, err), releaseRoute())
-	}
-	return func() error {
-		err := ops.RuleDel(rule)
-		if err != nil && !errors.Is(err, unix.ESRCH) {
-			return errors.Join(fmt.Errorf("remove ip rule fwmark 0x%x: %w", r.Mark, err), releaseRoute())
-		}
-		return releaseRoute()
-	}, nil
+	return false, fmt.Errorf("local default route in table %d: %w", rt.Table, routeErr)
 }
 
-func existingPolicyRule(ops routeOps, want *netlink.Rule) (bool, error) {
-	var found bool
-	var ruleErr error
-	err := ops.dumpIPv4Rules(func(data []byte) bool {
-		matched, err := matchingPolicyRule(data, want)
-		if err != nil {
-			ruleErr = err
-			return false
-		}
-		found = found || matched
-		return true
-	})
-	if err != nil {
-		return false, err
-	}
-	return found && ruleErr == nil, ruleErr
-}
-
-var errInvalidPolicyRule = errors.New("invalid policy rule in netlink dump")
-
-func matchingPolicyRule(data []byte, want *netlink.Rule) (bool, error) {
-	if len(data) < unix.SizeofRtMsg {
-		return false, errInvalidPolicyRule
-	}
-	// fib_rule_hdr shares the rtmsg layout; its action occupies rtmsg.Type.
-	hdr := nl.DeserializeRtMsg(data)
-	if int(hdr.Family) != want.Family {
-		return false, nil
-	}
-	const disabled = ^uint32(0)
-	table := uint32(hdr.Table)
-	suppressPrefixlen, suppressIfgroup := disabled, disabled
-	var priority, mark, mask uint32
-	var maskSet, extra bool
-	for attrs := data[unix.SizeofRtMsg:]; len(attrs) > 0; {
-		if len(attrs) < unix.SizeofRtAttr {
-			return false, errInvalidPolicyRule
-		}
-		length := int(binary.NativeEndian.Uint16(attrs[:2]))
-		aligned := (length + unix.NLA_ALIGNTO - 1) &^ (unix.NLA_ALIGNTO - 1)
-		if length < unix.SizeofRtAttr || aligned > len(attrs) {
-			return false, errInvalidPolicyRule
-		}
-		kind, value := binary.NativeEndian.Uint16(attrs[2:4]), attrs[unix.SizeofRtAttr:length]
-		attrs = attrs[aligned:]
-		var field *uint32
-		switch kind {
-		case unix.FRA_PRIORITY:
-			field = &priority
-		case unix.FRA_TABLE:
-			field = &table
-		case unix.FRA_FWMARK:
-			field = &mark
-		case unix.FRA_FWMASK:
-			field, maskSet = &mask, true
-		case unix.FRA_SUPPRESS_PREFIXLEN:
-			field = &suppressPrefixlen
-		case unix.FRA_SUPPRESS_IFGROUP:
-			field = &suppressIfgroup
-		case unix.FRA_PROTOCOL, unix.FRA_PAD:
-			continue // Provenance and padding do not affect the lookup.
-		default:
-			extra = true // Do not borrow rules with extra or unknown selectors.
-			continue
-		}
-		if len(value) != 4 {
-			return false, errInvalidPolicyRule
-		}
-		*field = binary.NativeEndian.Uint32(value)
-	}
-	if priority != uint32(want.Priority) {
-		return false, nil
-	}
-	if !maskSet && mark != 0 {
-		mask = ^uint32(0) // A legacy fwmark without a mask compares all bits.
-	}
-	// A different mask can still match a socket mark we produce. Inverted
-	// selectors are conservatively treated as overlapping.
-	if hdr.Flags&unix.FIB_RULE_INVERT == 0 && (mark^want.Mark)&(mask&*want.Mask) != 0 {
-		return false, nil
-	}
-	if hdr.Type != want.Type || table != uint32(want.Table) || mark != want.Mark || mask != *want.Mask ||
-		hdr.Src_len != 0 || hdr.Dst_len != 0 || hdr.Tos != 0 || hdr.Flags&^unix.FIB_RULE_PERMANENT != 0 ||
-		extra || suppressPrefixlen != disabled || suppressIfgroup != disabled {
-		// A delete on older kernels can also match a rule with extra selectors.
-		return false, errors.New("conflicting policy rule already exists")
-	}
-	return true, nil
-}
-
-func matchingLocalDefault(ops routeOps, want *netlink.Route) (bool, error) {
-	routes, err := ops.RouteListFiltered(unix.AF_INET, &netlink.Route{Table: want.Table}, netlink.RT_FILTER_TABLE)
-	if err != nil {
-		return false, err
-	}
-	for _, rt := range routes {
-		// A dumped IPv4 default can omit RTA_DST entirely.
-		if (rt.Dst == nil || rt.Dst.String() == want.Dst.String()) &&
-			rt.Type == want.Type && rt.Scope == want.Scope && rt.LinkIndex == want.LinkIndex &&
-			rt.Priority == want.Priority && rt.Tos == want.Tos && len(rt.Gw) == 0 && len(rt.MultiPath) == 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// Remove deletes every copy of the policy rule and removes the local route.
+// Remove deletes every copy of the scoped and legacy policy rules and removes
+// the local route.
 func (r TProxyRoute) Remove() error {
-	for netlink.RuleDel(r.rule()) == nil {
-	}
 	rt, err := r.route()
 	if err != nil {
 		return err
 	}
-	if err := netlink.RouteDel(rt); err != nil && !errors.Is(err, unix.ESRCH) {
+	return r.remove(&kernelRouteOps{}, rt)
+}
+
+func (r TProxyRoute) remove(ops routeOps, rt *netlink.Route) error {
+	rules, err := r.scopedRules()
+	if err != nil {
 		return err
 	}
-	return nil
+	var errs []error
+	for _, rule := range rules {
+		var err error
+		for err == nil {
+			err = ops.RuleDel(rule)
+		}
+		if !alreadyAbsent(err) {
+			errs = append(errs, fmt.Errorf("remove %s: %w", describeRule(rule), err))
+		}
+	}
+	errs = append(errs, r.removeLegacyRules(ops))
+	if err := ops.RouteDel(rt); err != nil && !alreadyAbsent(err) {
+		errs = append(errs, fmt.Errorf("remove local default route in table %d: %w", r.Table, err))
+	}
+	return errors.Join(errs...)
 }

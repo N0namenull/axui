@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -132,16 +134,38 @@ func (d *Daemon) applyConfigLocked(ctx context.Context, cfg *model.Config, save 
 		d.audit(by, "Configuration rejected", "config", "error", configFailureReason(err)+from)
 		return err
 	}
+	if cfg.Intercept.Mode == model.InterceptTProxy {
+		if err := d.preflightRouteLocked(cfg, topology.Ingress.Interfaces); err != nil {
+			d.audit(by, "Configuration rejected", "config", "error", configFailureReason(err)+from)
+			return fmt.Errorf("%w: %w", errPolicyRouteAcquisition, err)
+		}
+	}
 	prev := d.cfg
 	changes := configChanges(prev, cfg)
 	activation := d.startupBlocked
 	neighbors := d.neighbors
 	ingressChanged := prev != nil && lanIngressChanged(prev.LAN, cfg.LAN)
 	runtimeIngressChanged := prev == nil || !slices.Equal(topology.Ingress.Interfaces, d.plan.Interfaces)
-	// First activation, a rejected neighbor update, or any ingress change
-	// needs a fresh snapshot.
-	if activation != nil || prev == nil || ingressChanged || runtimeIngressChanged || d.neighborUpdatePending {
-		d.neighbors = d.readNeighbors(topology.Ingress.Interfaces, len(cfg.LAN.AdditionalInterfaces) != 0)
+	multiLAN := len(cfg.LAN.AdditionalInterfaces) != 0
+	if save && addsMACOnlyOff(prev, cfg.Clients) {
+		// A new exclusion must not use a stale binding or be saved without
+		// checking for one. This supersedes any other reason to refresh ARP.
+		observed, err := d.observeNeighbors(topology.Ingress.Interfaces, multiLAN)
+		if err != nil {
+			const reason = "cannot apply MAC-only Off without a readable ARP table; retry when device discovery is available or set a static IPv4 address"
+			var pathErr *fs.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err // The system log is also exposed in the panel.
+			}
+			d.log.Warn("ARP read failed during device Apply", "err", err)
+			d.audit(by, "Configuration rejected", "config", "error", reason+from)
+			return errors.New(reason)
+		}
+		d.neighbors = observed
+	} else if activation != nil || prev == nil || ingressChanged || runtimeIngressChanged || d.neighborUpdatePending {
+		// Preserve best-effort refreshes for activation, ingress changes, and
+		// pending neighbor reconciliation when no new MAC-only Off is requested.
+		d.neighbors = d.readNeighbors(topology.Ingress.Interfaces, multiLAN)
 	}
 	routing, _ := d.ndms.candidate(cfg)
 	if err := d.applyProtectedLocked(ctx, cfg, topology, routing); err != nil {
@@ -288,6 +312,33 @@ func (d *Daemon) restoreConfigurationLocked(ctx context.Context, cfg *model.Conf
 	return err
 }
 
+// addsMACOnlyOff reports whether a client now needs an ARP-derived exclusion.
+func addsMACOnlyOff(prev *model.Config, after []model.Client) bool {
+	var before []model.Client
+	if prev != nil {
+		before = prev.Clients
+	}
+	if slices.Equal(before, after) {
+		return false
+	}
+	old := make(map[string]bool)
+	for _, cl := range before {
+		if cl.Mode == model.ModeOff && cl.IP == "" {
+			if mac, err := net.ParseMAC(cl.MAC); err == nil {
+				old[mac.String()] = true
+			}
+		}
+	}
+	for _, cl := range after {
+		if cl.Mode == model.ModeOff && cl.IP == "" {
+			if mac, err := net.ParseMAC(cl.MAC); err == nil && !old[mac.String()] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // applyLocked reconciles runtime state with cfg while d.mu is held.
 func (d *Daemon) applyLocked(ctx context.Context, cfg *model.Config) error {
 	topology, err := d.prepareTopologyLocked(ctx, cfg)
@@ -401,19 +452,12 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 		}
 	}
 
-	newRoute := netfilter.TProxyRoute{Mark: cfg.Intercept.FWMark, Table: cfg.Intercept.RouteTable}
-	wantRoute := cfg.Intercept.Mode == model.InterceptTProxy
-	if d.routeRelease != nil && (!wantRoute || newRoute != d.route) {
-		d.removeRouteLocked()
-	}
-	if wantRoute && d.routeRelease == nil {
-		phase = timing.begin("TPROXY policy route")
-		release, err := newRoute.Acquire()
-		timing.end("TPROXY policy route", phase, err == nil)
-		if err != nil {
-			return fmt.Errorf("%w: %w", errPolicyRouteAcquisition, err)
-		}
-		d.route, d.routeRelease = newRoute, release
+	phase = timing.begin("TPROXY policy route")
+	ingress := d.transitionIngress(cfg, out.Plan.Interfaces)
+	err = d.reconcileRouteLocked(cfg, ingress)
+	timing.end("TPROXY policy route", phase, err == nil)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errPolicyRouteAcquisition, err)
 	}
 
 	d.plan = out.Plan
@@ -431,6 +475,11 @@ func (d *Daemon) applyProtectedLocked(ctx context.Context, cfg *model.Config, to
 		}
 		d.planPending = true
 		return fmt.Errorf("%w: %w", errInstallInterception, err)
+	}
+	if len(ingress) != len(out.Plan.Interfaces) {
+		if err := d.reconcileRouteLocked(cfg, out.Plan.Interfaces); err != nil {
+			return fmt.Errorf("%w: %w", errPolicyRouteAcquisition, err)
+		}
 	}
 	if d.startupBlocked == nil {
 		d.commitMemoryLimit(cfg)
@@ -452,6 +501,9 @@ func (d *Daemon) applyCoreLocked(ctx context.Context, raw []byte) (bool, error) 
 // dnsFrontendChanged ignores the firewall-only source exemptions.
 func dnsFrontendChanged(prev, next model.DNS) bool {
 	prev.BypassSources, next.BypassSources = nil, nil
+	if len(prev.Records) == 0 && len(next.Records) == 0 {
+		prev.Records, next.Records = nil, nil
+	}
 	// The serialized config can contain an empty list for omitted upstreams.
 	if len(prev.Upstreams) == 0 && len(next.Upstreams) == 0 {
 		prev.Upstreams, next.Upstreams = nil, nil

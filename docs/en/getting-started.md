@@ -2,9 +2,13 @@
 
 For current releases, use the bootstrap for [OpenWrt](#native-openwrt-installation) or [Entware](#install-or-update-from-github). [Native packages](#native-packages) are a separate installation method, not an update to run over the bootstrap.
 
-**Upgrading to AxUI 0.1.2.** This release adapts fixes from [KeenProxy 1.1.1](https://github.com/ordo-systems/keen-proxy/releases/tag/v1.1.1). Back up your configuration and any local Geo snapshots. An invalid GeoIP database can prevent routing from starting. Replace the snapshot or disable its rules and apply the configuration. Micro still supports one VLESS connection; do not import a full KeenProxy configuration.
+**Upgrading to AxUI 0.3.0.** This release adapts selected changes from [KeenProxy 1.3.0](https://github.com/ordo-systems/keen-proxy/releases/tag/v1.3.0). Stay with your current installation method. Back up the configuration and local Geo snapshots. Micro still accepts one VLESS connection, not a full KeenProxy configuration. Replace invalid Geo snapshots or disable their rules before applying.
 
-On OpenWrt and Entware, pass `--no-pkg-install` to the 0.1.2 bootstrap to prevent automatic package installation. If a dependency is missing, the installer stops before replacing the running service. Install the reported packages manually and retry. Omit the flag for the usual automatic setup.
+Check the TCP listener range before upgrading: `intercept.tcp_port` through the next 31 ports, capped at 65535 (default **7901–7932**). Both modes need the range free of other services, including panel and DNS listeners. UDP uses a separate socket. For TPROXY choose the actual LAN interface, never `lo`. Remove `dns.records` before downgrading to a version that does not understand it.
+
+On OpenWrt and Entware, pass `--no-pkg-install` to the bootstrap to prevent automatic package installation. If a dependency is missing, the installer stops before replacing the running service. Install the reported packages manually and retry. Omit the flag for the usual automatic setup.
+
+To reduce flash writes, audit entries are saved in batches after 10 seconds or 16 KiB, and system entries after 30 minutes or 64 KiB. System errors request an earlier write, at most once every 30 seconds. A clean stop flushes pending entries; a power failure can lose them. Route history stays in RAM.
 
 ## OpenWrt support { #experimental-openwrt-support }
 

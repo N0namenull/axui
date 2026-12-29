@@ -43,7 +43,7 @@ func (d *Daemon) compileWithTopologyLocked(cfg *model.Config, topology netfilter
 		return compile.Output{}, err
 	}
 	return compile.Compile(compile.Input{
-		Config: cfg, Neighbors: d.neighbors, RuleSetDir: d.opt.RuleSetDir,
+		Config: cfg, Neighbors: d.neighbors, RuleSetDir: d.opt.RuleSetDir, DNSRuleSetDir: d.dnsRuleSetDir(),
 		NDMSMembers:       routing.members,
 		ProtectedPrefixes: topology.ProtectedPrefixes, IngressInterfaces: topology.Ingress.Interfaces,
 		AcceptedScope: acceptedScope, ScopeGuard: guard, Micro: model.Micro, Geo: geo,
@@ -72,7 +72,7 @@ func (d *Daemon) publishCompiledLocked(out compile.Output) error {
 }
 
 func (d *Daemon) pruneClientClassFiles(ruleSets map[string][]byte) {
-	d.pruneRuleSetFiles(func(dirFD int, name string) bool {
+	d.pruneRuleSetFiles(d.opt.RuleSetDir, func(dirFD int, name string) bool {
 		if _, active := ruleSets[name]; active {
 			return false
 		}
@@ -92,8 +92,7 @@ func (d *Daemon) pruneClientClassFiles(ruleSets map[string][]byte) {
 
 // pruneRuleSetFiles works relative to a pinned directory and only unlinks
 // regular, recognized children. Unlink cannot delete a directory.
-func (d *Daemon) pruneRuleSetFiles(remove func(dirFD int, name string) bool) {
-	path := d.opt.RuleSetDir
+func (d *Daemon) pruneRuleSetFiles(path string, remove func(dirFD int, name string) bool) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return

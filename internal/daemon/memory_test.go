@@ -23,6 +23,7 @@ import (
 	"github.com/n0namenull/axui/internal/journal"
 	"github.com/n0namenull/axui/internal/model"
 	"github.com/n0namenull/axui/internal/netfilter"
+	"github.com/n0namenull/axui/internal/testutil"
 )
 
 const memoryMiB = 1024 * 1024
@@ -73,12 +74,19 @@ func freeTCPPort(t *testing.T) uint16 {
 const linkA = "vless://11111111-2222-3333-4444-555555555555@a.example:443?security=tls#A"
 const linkB = "vless://22222222-3333-4444-5555-666666666666@b.example:443?security=tls#B"
 
+func freeRedirectTCPPort(t *testing.T) uint16 {
+	t.Helper()
+	base, sockets := testutil.ReserveTCPRange(t, 32)
+	testutil.CloseTCPRange(sockets)
+	return uint16(base)
+}
+
 func quietConfig(t *testing.T) *model.Config {
 	t.Helper()
 	cfg := &model.Config{}
 	cfg.Defaults()
 	cfg.DNS.Listen = "127.0.0.1:0"
-	cfg.Intercept.TCPPort = freeTCPPort(t)
+	cfg.Intercept.TCPPort = freeRedirectTCPPort(t)
 	for i := range cfg.GeoIP.Databases {
 		cfg.GeoIP.Databases[i].Enabled = false
 	}

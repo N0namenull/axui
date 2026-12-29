@@ -65,6 +65,7 @@ func (c *Config) validateFeatures(add func(string, ...any)) {
 		add("schema_version: version 1 is supported, got %d", c.SchemaVersion)
 	}
 	d := c.DNS
+	d.validateRecords(add)
 	for i, source := range d.BypassSources {
 		ip, err := netip.ParseAddr(source)
 		if err != nil || !ip.Is4() || !(ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast()) {

@@ -34,20 +34,34 @@ func IsDNSRuleSetFilename(name string) bool {
 	return isDigestRuleSetFilename(name, dnsTagPrefix, dnsDigestSize)
 }
 
-// DomainNames returns sorted, unique domain roots from ordinary enabled routing groups.
-func DomainNames(c *model.Config) []string {
+// groupDomainRoots keeps local roots too: their children need not be local.
+func groupDomainRoots(c *model.Config) map[string]bool {
 	seen := map[string]bool{}
-	out := []string{}
 	for _, g := range ordinaryGroups(c) {
 		if !hasDNSFallback(g) {
 			continue
 		}
 		for raw := range g.ActiveEntries() {
 			e, err := model.ParseEntry(raw)
-			if err == nil && e.Kind == model.EntryDomain && !seen[e.Domain] {
+			if err == nil && e.Kind == model.EntryDomain {
 				seen[e.Domain] = true
-				out = append(out, e.Domain)
 			}
+		}
+	}
+	return seen
+}
+
+// DomainNames returns the sorted roots that require upstream resolution.
+func DomainNames(c *model.Config) []string {
+	return NewDomainMatcher(c).Roots()
+}
+
+// Roots excludes locally owned names from background refresh.
+func (m *DomainMatcher) Roots() []string {
+	out := make([]string, 0, len(m.names))
+	for name := range m.names {
+		if _, ok := m.local.Lookup(name); !ok {
+			out = append(out, name)
 		}
 	}
 	sort.Strings(out)
@@ -55,19 +69,21 @@ func DomainNames(c *model.Config) []string {
 }
 
 // DomainMatcher normalizes a configuration once, then matches by label suffix.
-type DomainMatcher struct{ names map[string]bool }
+type DomainMatcher struct {
+	names map[string]bool
+	local model.LocalDNS
+}
 
 // NewDomainMatcher indexes normalized group domains for repeated suffix checks.
 func NewDomainMatcher(c *model.Config) *DomainMatcher {
-	m := &DomainMatcher{names: map[string]bool{}}
-	for _, n := range DomainNames(c) {
-		m.names[n] = true
-	}
-	return m
+	return &DomainMatcher{names: groupDomainRoots(c), local: c.DNS.LocalDNS()}
 }
 
 // Match accepts an exact domain or any label-delimited subdomain.
 func (m *DomainMatcher) Match(name string) bool {
+	if _, ok := m.local.Lookup(name); ok {
+		return false
+	}
 	for suffix := range domainSuffixes(name) {
 		if m.names[suffix] {
 			return true

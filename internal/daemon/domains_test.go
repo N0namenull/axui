@@ -68,6 +68,65 @@ func TestDomainsObserveAndReconcile(t *testing.T) {
 	}
 }
 
+func TestVolatileDNSRecoversWithoutAChangedAnswer(t *testing.T) {
+	dir := t.TempDir()
+	volatile := filepath.Join(dir, "run", "dns")
+	d := New(Options{RuleSetDir: filepath.Join(dir, "persistent"), DNSRuleSetDir: volatile})
+	cfg := &model.Config{Groups: []model.Group{{Name: "test", Target: "direct", Entries: []string{"example.test"}}}}
+	cfg.Defaults()
+	d.cfg = cfg
+	d.live.Store(cfg)
+	d.observeDomain("host.example.test.", dnsAnswer("host.example.test.", 600, "203.0.113.42"), time.Now())
+	out, err := d.compileLocked(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := compile.DomainTag(cfg.Groups[0]) + ".json"
+	path := filepath.Join(volatile, name)
+	if !strings.Contains(string(out.SingBox), path) {
+		t.Fatal("engine does not use volatile DNS path")
+	}
+	if _, err := os.Stat(filepath.Join(d.opt.RuleSetDir, name)); !os.IsNotExist(err) {
+		t.Fatal("DNS results written to persistent storage")
+	}
+	if err := os.RemoveAll(volatile); err != nil {
+		t.Fatal(err)
+	}
+	if !d.flushDomains() {
+		t.Fatal(d.domainError)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(raw), "203.0.113.42") {
+		t.Fatalf("volatile file was not restored: %s %v", raw, err)
+	}
+}
+
+func TestLocalRecordRemovesCachedUpstreamAddress(t *testing.T) {
+	d := New(Options{RuleSetDir: t.TempDir()})
+	cfg := &model.Config{Groups: []model.Group{{Name: "test", Target: "direct", Entries: []string{"example.test"}}}}
+	cfg.Defaults()
+	d.cfg = cfg
+	d.live.Store(cfg)
+	d.observeDomain("host.example.test.", dnsAnswer("host.example.test.", 600, "203.0.113.42"), time.Now())
+	if !d.flushDomains() {
+		t.Fatal(d.domainError)
+	}
+	next := *cfg
+	next.DNS.Records = []model.DNSRecord{{Name: "*.example.test", IP: "192.0.2.1"}}
+	if err := CheckPanelAccess(RestrictPanelAccess(t.Context()), cfg, &next); err != ErrPanelAccess {
+		t.Fatalf("token-exempt session could redirect names: %v", err)
+	}
+	// The draft owns the new files before Apply advances the live view.
+	d.cfg = &next
+	if !d.writeDNSLocked() {
+		t.Fatal(d.domainError)
+	}
+	raw, err := os.ReadFile(filepath.Join(d.opt.RuleSetDir, compile.DomainTag(cfg.Groups[0])+".json"))
+	if err != nil || strings.Contains(string(raw), "203.0.113.42") {
+		t.Fatalf("stale upstream route: %s %v", raw, err)
+	}
+}
+
 func TestLongObservedCNAMEPublishesAliasRuleSet(t *testing.T) {
 	d := New(Options{RuleSetDir: t.TempDir()})
 	cfg := &model.Config{Groups: []model.Group{{Name: "alias", Target: "direct", Entries: []string{"alias.test"}}}}
@@ -356,6 +415,18 @@ func TestDomainSchedulerRefreshesOneSecondTTLBetweenScans(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Feed synthetic observations through the same filter as Cache.ScheduleMetadata.
+func refreshDomainNames(cfg *model.Config, records []domaincache.Record, now time.Time) []string {
+	entries := make(map[string]domaincache.Record)
+	matcher := compile.NewDomainMatcher(cfg)
+	for _, r := range records {
+		if matcher.Match(r.Name) {
+			entries[r.Name] = r
+		}
+	}
+	return scheduledDomainNames(compile.DomainNames(cfg), entries, now)
 }
 
 func TestRefreshStopsUnusedObservedNames(t *testing.T) {

@@ -137,10 +137,17 @@ func (dev *Device) setRouting(manual map[string]model.Client, ndmsMembers map[st
 
 // readNeighbors builds the ARP snapshot for the eligible LAN interfaces.
 func (d *Daemon) readNeighbors(ingress []string, multiLAN bool) devices.Neighbors {
-	n, err := devices.ReadARP(d.opt.ARPPath, ingress, multiLAN)
+	n, err := d.observeNeighbors(ingress, multiLAN)
 	if err != nil {
 		d.log.Warn("ARP unavailable, clients without static IP are excluded", "err", err)
 		return devices.Neighbors{Unique: map[string]devices.ARPBinding{}}
 	}
 	return n
+}
+
+// observeNeighbors refreshes the ARP snapshot and distinguishes an unavailable
+// ARP table from an empty one so Apply can reject before installing a stale
+// MAC-only Off exclusion.
+func (d *Daemon) observeNeighbors(ingress []string, multiLAN bool) (devices.Neighbors, error) {
+	return devices.ReadARP(d.opt.ARPPath, ingress, multiLAN)
 }

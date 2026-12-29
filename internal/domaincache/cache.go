@@ -996,6 +996,14 @@ func (c *Cache) SnapshotWithRevision(names []string) ([]Record, uint64) {
 	return p.Records, p.Revision
 }
 
+// RoutingRevision includes expiry and reserve promotions without copying the cache.
+func (c *Cache) RoutingRevision() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pruneLocked(c.now())
+	return c.revision
+}
+
 // Projection returns the pruned records and the publication counters observed
 // under one lock.
 func (c *Cache) Projection(names []string) Projection {
@@ -1043,6 +1051,13 @@ type Deadlines struct {
 // every name. Records and address slices are never copied, and match must not
 // call back into the cache.
 func (c *Cache) DeadlineMetadata(match func(name string) bool) Deadlines {
+	return c.ScheduleMetadata(match, nil)
+}
+
+// ScheduleMetadata prunes expired answers and fills entries with renewal metadata.
+// Avoid cloning and sorting addresses on every scheduler wake; keep them private
+// to the cache. A nil destination only requests publication deadlines.
+func (c *Cache) ScheduleMetadata(match func(string) bool, entries map[string]Record) Deadlines {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -1058,6 +1073,10 @@ func (c *Cache) DeadlineMetadata(match func(name string) bool) Deadlines {
 			continue
 		}
 		at, until := recordOpening(r, now)
+		if entries != nil {
+			r.Addresses, r.overflow = nil, nil
+			entries[name] = r
+		}
 		if at.IsZero() {
 			continue
 		}
