@@ -14,6 +14,16 @@ import (
 	"github.com/n0namenull/axui/internal/journal"
 )
 
+func TestConfigFailureKeepsOneLogRecord(t *testing.T) {
+	stage := atConfigStage(errors.New("private cause"), "bad selector\r\ninjected")
+	if got := configFailureReason(stage); got != `bad selector\r\ninjected` {
+		t.Errorf("unsafe stage diagnostic: %q", got)
+	}
+	if got := configFailureReason(errors.Join(errPolicyRouteAcquisition, stage)); got != errPolicyRouteAcquisition.Error() {
+		t.Errorf("unexpected policy diagnostic: %q", got)
+	}
+}
+
 func TestConfigStageIdentifiesSanitizedEngineFailure(t *testing.T) {
 	cause := errors.New("profile path contains secret")
 	err := atConfigStage(cause, "sing-box apply")

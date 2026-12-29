@@ -14,8 +14,8 @@ cmake -S "usign-$rev" -B build -DUSE_LIBUBOX=OFF
 cmake --build build
 install -m 755 build/usign "$bin/usign"
 
-curl -fsSL --proto '=https' https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/apk-tools-static-3.0.12-r0.apk -o apk-tools.apk
-printf '%s  apk-tools.apk\n' fcae260cc4d023fa49bb1f525e9acfd784fdce79d1f32aaf2d794835ada02932 | sha256sum -c -
+curl -fsSL --proto '=https' https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/apk-tools-static-3.0.15-r0.apk -o apk-tools.apk
+printf '%s  apk-tools.apk\n' 3c82b5702b799eae126d4d4f5a794fa46e17d98d35512ef19f104593102994ca | sha256sum -c -
 tar --ignore-zeros -xzf apk-tools.apk sbin/apk.static
 install -m 755 sbin/apk.static "$bin/apk"
 "$bin/apk" --version

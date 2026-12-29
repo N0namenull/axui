@@ -45,13 +45,10 @@ func TestKernelModuleAutoloadFollowsExplicitOptInInBothModes(t *testing.T) {
 				}
 				activated := 0
 				var activatedMode model.InterceptMode
-				d.mu.Lock()
-				blocked, err := d.startLocked(t.Context(), func(_ context.Context, cfg *model.Config) error {
+				blocked, err := startModuleFixture(t.Context(), d, func(cfg *model.Config) {
 					activated++
 					activatedMode = cfg.Intercept.Mode
-					return nil
 				})
-				d.mu.Unlock()
 				if err != nil || blocked != nil || activated != 1 {
 					t.Fatalf("startup = blocked %t, err %v, activated %d; want active", blocked != nil, err, activated)
 				}
@@ -118,12 +115,7 @@ func TestKernelModuleAutoloadFailureBehaviorByMode(t *testing.T) {
 				return netfilter.TProxyReadiness{State: tc.readinessState}
 			}
 			activated := 0
-			d.mu.Lock()
-			blocked, err := d.startLocked(t.Context(), func(context.Context, *model.Config) error {
-				activated++
-				return nil
-			})
-			d.mu.Unlock()
+			blocked, err := startModuleFixture(t.Context(), d, func(*model.Config) { activated++ })
 			if err != nil || (blocked != nil) != tc.wantBlocked || activated != tc.wantActivated {
 				t.Fatalf("startup = blocked %t, err %v, activated %d; want blocked %t, activated %d",
 					blocked != nil, err, activated, tc.wantBlocked, tc.wantActivated)
@@ -203,12 +195,7 @@ func TestKernelModuleAutoloadCancellationDuringGuardStopsNextModule(t *testing.T
 					return tc.guardVerified, nil
 				}
 				activated := 0
-				d.mu.Lock()
-				blocked, err := d.startLocked(ctx, func(context.Context, *model.Config) error {
-					activated++
-					return nil
-				})
-				d.mu.Unlock()
+				blocked, err := startModuleFixture(ctx, d, func(*model.Config) { activated++ })
 				if err != nil || blocked != nil || activated != 0 {
 					t.Fatalf("canceled startup = blocked %t, err %v, activated %d; want no activation", blocked != nil, err, activated)
 				}

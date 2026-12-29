@@ -28,7 +28,7 @@ func TestObserveNeighborsDistinguishesFailureFromEmpty(t *testing.T) {
 	}
 	ingress := []string{"lan0"}
 
-	write(row)
+	write(header + row)
 	got, err := d.observeNeighbors(ingress, false)
 	if err != nil {
 		t.Fatalf("readable table: %v", err)

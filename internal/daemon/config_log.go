@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"syscall"
 
 	"github.com/n0namenull/axui/internal/compile"
@@ -54,6 +55,27 @@ func (e *savedRecoveryActivationError) Error() string {
 func (e *savedRecoveryActivationError) Unwrap() error { return e.cause }
 
 func configFailureReason(err error) string {
+	// A diagnostic can include a joined error. Keep it in one log record.
+	reason := describeConfigFailure(err)
+	return strings.ReplaceAll(strings.ReplaceAll(reason, "\r", `\r`), "\n", `\n`)
+}
+
+// Route errors may contain interface names and netlink details. Retain the
+// underlying error for the API, but expose only a fixed category to logs.
+func routeFailureReason(err error) string {
+	switch {
+	case errors.Is(err, syscall.EEXIST):
+		return "conflicting policy route"
+	case errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EACCES):
+		return "permission denied"
+	case errors.Is(err, syscall.ENODEV):
+		return "interface unavailable"
+	default:
+		return errPolicyRouteAcquisition.Error()
+	}
+}
+
+func describeConfigFailure(err error) string {
 	var staged *configStageError
 	var savedFailure *savedRecoveryActivationError
 	reason := "apply interception configuration"
@@ -76,12 +98,12 @@ func configFailureReason(err error) string {
 		return geoip.ErrInvalidTree.Error()
 	case compile.RejectedSavedConnection(err) != nil:
 		return compile.RejectedSavedConnection(err).Error()
+	case errors.Is(err, errPolicyRouteAcquisition):
+		return routeFailureReason(err)
 	case errors.As(err, &staged):
 		reason = staged.reason
 	case errors.Is(err, errProtectionPreflight):
 		reason = errProtectionPreflight.Error()
-	case errors.Is(err, errPolicyRouteAcquisition):
-		reason = errPolicyRouteAcquisition.Error()
 	case errors.Is(err, errInstallInterception):
 		reason = errInstallInterception.Error()
 	}

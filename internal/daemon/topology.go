@@ -140,7 +140,7 @@ func (d *Daemon) reconcileTopologyLocked(ctx context.Context, topology netfilter
 	if d.cfg.Intercept.Mode == model.InterceptTProxy {
 		// Recreate lost policy objects even when the firewall plan did not change.
 		if err := d.reconcileRouteLocked(d.cfg, ingress); err != nil {
-			d.log.Error("refresh TPROXY policy route", "err", err)
+			d.log.Error("refresh TPROXY policy route", "reason", routeFailureReason(err))
 			d.discardUnsafePlanLocked(ctx)
 			return netfilter.Topology{}, false
 		}
@@ -195,7 +195,7 @@ func (d *Daemon) reconcileTopologyLocked(ctx context.Context, topology netfilter
 	}
 	if len(ingress) != len(topology.Ingress.Interfaces) {
 		if err := d.reconcileRouteLocked(d.cfg, out.Plan.Interfaces); err != nil {
-			d.log.Error("retire TPROXY ingress", "err", err)
+			d.log.Error("retire TPROXY ingress", "reason", routeFailureReason(err))
 			d.discardUnsafePlanLocked(ctx)
 			return netfilter.Topology{}, false
 		}

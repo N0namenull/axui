@@ -120,6 +120,18 @@ func TestAutoloadUpdateGuardIgnoresAbsentOptIn(t *testing.T) {
 	}
 }
 
+// Exercise startup through its DNS readiness report without installing host
+// firewall rules or a TPROXY route. quietConfig binds DNS on loopback port 0.
+func startModuleFixture(ctx context.Context, d *Daemon, activated func(*model.Config)) (<-chan struct{}, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.startLocked(ctx, func(_ context.Context, cfg *model.Config) error {
+		activated(cfg)
+		d.cfg = cfg
+		return d.startDNS(0)
+	})
+}
+
 func TestKernelModuleAutoloadRunsBeforeStartupPreflight(t *testing.T) {
 	for _, tc := range []struct {
 		mode model.InterceptMode
@@ -150,12 +162,7 @@ func TestKernelModuleAutoloadRunsBeforeStartupPreflight(t *testing.T) {
 				return netfilter.TProxyReadiness{State: netfilter.TProxyUnknown}
 			}
 			activated := 0
-			d.mu.Lock()
-			blocked, err := d.startLocked(t.Context(), func(context.Context, *model.Config) error {
-				activated++
-				return nil
-			})
-			d.mu.Unlock()
+			blocked, err := startModuleFixture(t.Context(), d, func(*model.Config) { activated++ })
 			wantBlocked := tc.mode == model.InterceptTProxy
 			wantActivated := 1
 			if wantBlocked {
